@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -44,12 +45,36 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseSigning = keystoreProperties.getProperty("storeFile") != null
 
+val ciDebugKeystorePath: String = providers.environmentVariable("DEBUG_KEYSTORE_PATH")
+    .orElse("")
+    .get()
+    .trim()
+val ciDebugKeystoreFile: File? = if (ciDebugKeystorePath.isNotEmpty()) {
+    file(ciDebugKeystorePath).also { ks ->
+        if (!ks.isFile) {
+            throw GradleException(
+                "DEBUG_KEYSTORE_PATH is set to '$ciDebugKeystorePath' but does not exist or is not a regular file."
+            )
+        }
+    }
+} else {
+    null
+}
+
 android {
     namespace = "com.trevornk.ramblr"
     compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     signingConfigs {
+        if (ciDebugKeystoreFile != null) {
+            getByName("debug") {
+                storeFile = ciDebugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
@@ -70,6 +95,7 @@ android {
             // quality_log.jsonl (both under filesDir, private-app storage) can be pulled
             // directly over wireless adb instead of round-tripping through Data & Logs's
             // share-to-Gmail flow.
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             if (hasReleaseSigning) {
@@ -107,7 +133,7 @@ android {
         applicationId = "com.yeshua.rhemacadence"
         minSdk = 30
         targetSdk = 36
-        versionCode = 61
+        versionCode = 62
         versionName = "1.0.57"
 
         buildConfigField("String", "OMNIROUTE_BASE_URL", "\"$omniRouteBaseUrl\"")
