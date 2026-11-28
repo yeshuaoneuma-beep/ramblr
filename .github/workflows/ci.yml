@@ -155,7 +155,7 @@ jobs:
           fi
           APKSIGNER_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")
           printf '%s\n' "$APKSIGNER_OUT"
-          ACTUAL_SHA256=$(printf '%s\n' "$APKSIGNER_OUT" | sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]+).*/\1/p' | head -n 1 | tr '[:upper:]' '[:lower:]')
+          ACTUAL_SHA256=$(printf '%s\n' "$APKSIGNER_OUT" | sed -nE 's/.*(Signer #1|V[0-9]+ Signer:)[[:space:]]+certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]+).*/\2/p' | head -n 1 | tr '[:upper:]' '[:lower:]')
           if [ -z "$ACTUAL_SHA256" ]; then
             echo "::error::Failed to parse Signer #1 certificate SHA-256 digest from apksigner output"
             exit 1
