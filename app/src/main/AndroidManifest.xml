@@ -53,6 +53,7 @@
     </queries>
 
     <application
+        android:name=".RhemaApplication"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+Copyright (C) 2012 The Android Open Source Project
+modified
+SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.READ_USER_DICTIONARY" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WRITE_USER_DICTIONARY" />
+
+    <application>
+        <service
+            android:name="com.yeshua.rhemacadence.keyboard.RhemaLatinIME"
+            android:exported="true"
+            android:label="@string/kb_ime_name"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/kb_method" />
+        </service>
+
+        <!-- For pasting files from internal clipboard -->
+        <provider
+            android:name="helium314.keyboard.latin.database.ClipboardContentProvider"
+            android:authorities="${applicationId}.keyboard.clipboard"
+            android:enabled="true"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/clipboard_provider_path" />
+        </provider>
+    </application>
+
+</manifest>

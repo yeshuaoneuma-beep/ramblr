@@ -313,6 +313,8 @@ androidComponents {
 }
 
 dependencies {
+    implementation(project(":keyboard"))
+
     // Pin OkHttp 5.4.0: 5.5+ needs compileSdk 37; bump together with compileSdk later.
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("androidx.core:core-ktx:1.13.1")

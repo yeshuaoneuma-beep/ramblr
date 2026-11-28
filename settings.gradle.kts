@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ramblr"
 include(":app")
+include(":keyboard")
