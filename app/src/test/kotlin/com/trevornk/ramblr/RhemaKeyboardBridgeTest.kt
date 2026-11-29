@@ -63,7 +63,7 @@ class RhemaKeyboardBridgeTest {
     }
 
     @Test
-    fun `stub returns false for voice availability and opens MainActivity with NEW_TASK`() {
+    fun `stub returns false for voice availability and opens KeyboardSettingsActivity with NEW_TASK`() {
         val app = RuntimeEnvironment.getApplication()
         val stub = RhemaKeyboardBridgeStub(app)
         assertFalse(stub.isVoiceDictationAvailable())
@@ -74,8 +74,8 @@ class RhemaKeyboardBridgeTest {
         stub.onOpenKeyboardSettings()
 
         val startedIntent = shadowOf(app).nextStartedActivity
-        assertNotNull("onOpenKeyboardSettings should start MainActivity", startedIntent)
-        assertEquals(MainActivity::class.java.name, startedIntent.component?.className)
+        assertNotNull("onOpenKeyboardSettings should start KeyboardSettingsActivity", startedIntent)
+        assertEquals(KeyboardSettingsActivity::class.java.name, startedIntent.component?.className)
         assertTrue((startedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
     }
 }

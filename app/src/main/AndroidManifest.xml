@@ -132,6 +132,16 @@
         <activity android:name=".ExclusionListActivity" android:exported="false"
             android:configChanges="screenLayout|smallestScreenSize|screenSize|orientation|keyboardHidden" />
 
+        <!-- Dedicated One UI 9 Keyboard Settings screen (Phase K2.3): exported without a
+             LAUNCHER filter so Android System Settings can open it directly via kb_method.xml's
+             android:settingsActivity. -->
+        <activity
+            android:name=".KeyboardSettingsActivity"
+            android:exported="true"
+            android:label="Keyboard settings"
+            android:configChanges="screenLayout|smallestScreenSize|screenSize|orientation|keyboardHidden"
+            tools:ignore="ExportedActivity" />
+
         <!-- "Type to fix" selection-menu entry point (#157 Option B): the user selects text in
              any app, taps Ramblr in the Copy/Paste popup, picks a style, and the cleaned text is
              returned to the host for replacement (or copied to the clipboard when the host says

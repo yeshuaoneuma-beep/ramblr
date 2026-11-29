@@ -22,7 +22,7 @@ class RhemaKeyboardBridgeStub(context: Context) : RhemaKeyboardBridge {
     override fun onVoiceKeyTapped() = Unit
 
     override fun onOpenKeyboardSettings() {
-        val intent = Intent(appContext, MainActivity::class.java).apply {
+        val intent = Intent(appContext, KeyboardSettingsActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or

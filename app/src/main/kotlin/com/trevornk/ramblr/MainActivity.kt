@@ -52,6 +52,7 @@ class MainActivity : BaseSettingsActivity() {
     private lateinit var floatingIconRowSub: TextView
     private lateinit var diagnosticsRowSub: TextView
     private lateinit var diagnosticsBadge: TextView
+    private lateinit var keyboardSettingsRowSub: TextView
     private lateinit var sections: LinearLayout
     private lateinit var serviceKilledBanner: View
     private lateinit var staleComponentBanner: View
@@ -257,6 +258,16 @@ class MainActivity : BaseSettingsActivity() {
         diagnosticsRowSub = diagnosticsRow.findViewWithTag("subtitle")
         sections.addView(diagnosticsRow)
 
+        val keyboardSettingsRow = settingsRow(
+            "Keyboard settings",
+            "Checking...",
+            icon = R.drawable.ic_settings_keyboard,
+        ) {
+            startActivity(Intent(this, KeyboardSettingsActivity::class.java))
+        }
+        keyboardSettingsRowSub = keyboardSettingsRow.findViewWithTag("subtitle")
+        sections.addView(keyboardSettingsRow)
+
         // Self-update lives in the github flavor only, so it's looked up reflectively and the row
         // simply doesn't exist on storefront builds (see selfUpdateSettingsActivityClass).
         selfUpdateSettingsActivityClass()?.let { activityClass ->
@@ -446,6 +457,7 @@ class MainActivity : BaseSettingsActivity() {
         floatingIconRowSub.text = floatingIconSubtitle()
         diagnosticsRowSub.text = DataLogsActivity.diagnosticsSubtitle(this)
         OneUiComponents.updateUnreadBadge(diagnosticsBadge, DiagnosticErrorLog.unreadCount(this))
+        keyboardSettingsRowSub.text = KeyboardSettingsActivity.mainRowSubtitle(this)
         serviceKilledBanner.visibility =
             if (InvocationGuardRail.shouldShowBanner(this)) View.VISIBLE else View.GONE
 

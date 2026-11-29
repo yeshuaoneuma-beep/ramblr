@@ -206,6 +206,28 @@ object KeyboardSettingsController {
         RhemaLatinIME.requestLiveReload()
     }
 
+    fun isSuggestEmojisEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SUGGEST_EMOJIS, Defaults.PREF_SUGGEST_EMOJIS)
+
+    fun setSuggestEmojisEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SUGGEST_EMOJIS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isAutoSpacingEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_AUTOSPACE_AFTER_SUGGESTION,
+            Defaults.PREF_AUTOSPACE_AFTER_SUGGESTION,
+        )
+
+    fun setAutoSpacingEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit {
+            putBoolean(Settings.PREF_AUTOSPACE_AFTER_SUGGESTION, enabled)
+            putBoolean(Settings.PREF_AUTOSPACE_AFTER_PUNCTUATION, enabled)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
     // ---- Toolbar & 7-icon customization ----
 
     fun isToolbarEnabled(context: Context): Boolean {
