@@ -64,6 +64,12 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_USER_COLORS_PREFIX = "user_colors_";
     public static final String PREF_USER_ALL_COLORS_PREFIX = "user_all_colors_";
     public static final String PREF_USER_MORE_COLORS_PREFIX = "user_more_colors_";
+    public static final String PREF_ONEUI_THEME_MODE = "oneui_theme_mode";
+    public static final String PREF_HIGH_CONTRAST_ENABLED = "high_contrast_enabled";
+    public static final String PREF_HIGH_CONTRAST_PALETTE = "high_contrast_palette";
+    public static final String PREF_CUSTOM_THEME_JSON = "custom_theme_json";
+    public static final String PREF_KEY_FILL_ALPHA_PERCENT = "key_fill_alpha_percent";
+    public static final String PREF_RHEMA_KB_MIGRATION_VERSION = "rhema_kb_migration_version";
 
     public static final String PREF_CUSTOM_ICON_NAMES = "custom_icon_names";
     public static final String PREF_TOOLBAR_CUSTOM_KEY_CODES = "toolbar_custom_key_codes";
@@ -225,7 +231,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     private static boolean reloadOnChanged(String key) {
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
-                 PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE -> false;
+                 PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION -> false;
             default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX) && !key.startsWith("floating_pos");
         };
     }
@@ -264,21 +270,30 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (key != null && !reloadOnChanged(key))
             return;
+        boolean shouldInvalidateTheme = false;
         mSettingsValuesLock.lock();
         try {
             if (mSettingsValues == null) {
-                // TODO: Introduce a static function to register this class and ensure that
-                // loadSettings must be called before "onSharedPreferenceChanged" is called.
+                // Cold :app preference write before keyboard views/settings are loaded.
                 Log.w(TAG, "onSharedPreferenceChanged called before loadSettings.");
-                return;
+                shouldInvalidateTheme = true;
+            } else {
+                ToolbarUtilsKt.clearCustomToolbarKeyCodes();
+                loadSettings(mContext, mSettingsValues.mLocale, mSettingsValues.mInputAttributes);
+                StatsUtils.onLoadSettings(mSettingsValues);
+                shouldInvalidateTheme = true;
             }
-            ToolbarUtilsKt.clearCustomToolbarKeyCodes();
-            loadSettings(mContext, mSettingsValues.mLocale, mSettingsValues.mInputAttributes);
-            StatsUtils.onLoadSettings(mSettingsValues);
         } finally {
             mSettingsValuesLock.unlock();
         }
-        if (PREF_ADDITIONAL_SUBTYPES.equals(key)) {
+        if (shouldInvalidateTheme) {
+            try {
+                helium314.keyboard.keyboard.KeyboardSwitcher.getInstance().setThemeNeedsReload();
+            } catch (Throwable ignored) {
+                // Safe when called before views or IME initialization.
+            }
+        }
+        if (PREF_ADDITIONAL_SUBTYPES.equals(key) && mContext != null) {
             SubtypeSettings.INSTANCE.reloadEnabledSubtypes(mContext);
         }
     }

@@ -62,6 +62,7 @@ object KeyboardRuntimeInit {
             if (BuildConfig.DEBUG) {
                 upgradeToolbarPrefs(appContext.prefs())
             }
+            KeyboardPrefsMigration.migrateIfNeeded(appContext)
             transferOldPinnedClips(appContext)
             Defaults.initDynamicDefaults(appContext)
         } catch (t: Throwable) {

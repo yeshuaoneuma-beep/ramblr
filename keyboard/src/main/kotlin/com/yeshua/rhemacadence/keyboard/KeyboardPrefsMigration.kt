@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+package com.yeshua.rhemacadence.keyboard
+
+import android.content.Context
+import androidx.core.content.edit
+import helium314.keyboard.keyboard.KeyboardTheme
+import helium314.keyboard.latin.settings.Defaults
+import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.ToolbarMode
+import helium314.keyboard.latin.utils.defaultToolbarPref
+
+/**
+ * Idempotent preference migration upgrading K1 installs to K2 One UI 9 defaults while
+ * preserving K2.1 suggestions/autocorrect policies and subsequent user edits.
+ */
+object KeyboardPrefsMigration {
+    const val CURRENT_MIGRATION_VERSION = 2
+
+    fun migrateIfNeeded(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val currentVersion = prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0)
+        if (currentVersion >= CURRENT_MIGRATION_VERSION) {
+            return
+        }
+        applyK2Defaults(context)
+    }
+
+    fun applyK2Defaults(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit {
+            putString(Settings.PREF_THEME_STYLE, KeyboardTheme.STYLE_ROUNDED)
+            putString(Settings.PREF_ICON_STYLE, KeyboardTheme.STYLE_ROUNDED)
+            putBoolean(Settings.PREF_THEME_KEY_BORDERS, true)
+            putBoolean(Settings.PREF_THEME_DAY_NIGHT, false)
+            putString(Settings.PREF_THEME_COLORS, KeyboardTheme.THEME_ONEUI_DARK)
+            putString(Settings.PREF_THEME_COLORS_NIGHT, KeyboardTheme.THEME_ONEUI_DARK)
+            putString(Settings.PREF_ONEUI_THEME_MODE, OneUiThemeMode.DARK.key)
+            putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, false)
+            putString(Settings.PREF_HIGH_CONTRAST_PALETTE, HighContrastPalette.BLACK_ON_YELLOW.key)
+            putInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, 100)
+            putBoolean(Settings.PREF_SHOW_NUMBER_ROW, true)
+            putString(Settings.PREF_TOOLBAR_MODE, ToolbarMode.EXPANDABLE.name)
+            putBoolean(Settings.PREF_AUTO_SHOW_TOOLBAR, true)
+            putBoolean(Settings.PREF_AUTO_HIDE_TOOLBAR, true)
+            putString(Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+
+            // Preserve K2.1 suggestions & autocorrect policy.
+            putBoolean(Settings.PREF_SHOW_SUGGESTIONS, true)
+            putBoolean(Settings.PREF_AUTO_CORRECTION, true)
+            putBoolean(Settings.PREF_MORE_AUTO_CORRECTION, Defaults.PREF_MORE_AUTO_CORRECTION)
+            putBoolean(Settings.PREF_BIGRAM_PREDICTIONS, true)
+
+            putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION)
+        }
+    }
+}

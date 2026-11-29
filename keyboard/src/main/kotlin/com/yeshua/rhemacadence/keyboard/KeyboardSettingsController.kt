@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+package com.yeshua.rhemacadence.keyboard
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import androidx.core.content.edit
+import helium314.keyboard.keyboard.KeyboardActionListener
+import helium314.keyboard.keyboard.KeyboardTheme
+import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.common.Constants.Separators
+import helium314.keyboard.latin.personalization.PersonalizationHelper
+import helium314.keyboard.latin.settings.Defaults
+import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.settings.createPrefKeyForBooleanSettings
+import helium314.keyboard.latin.settings.findIndexOfDefaultSetting
+import helium314.keyboard.latin.settings.isFloatingKeyboardEnabled
+import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
+import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.FoldableUtils
+import helium314.keyboard.latin.utils.SubtypeLocaleUtils
+import helium314.keyboard.latin.utils.SubtypeSettings
+import helium314.keyboard.latin.utils.SubtypeUtilsAdditional
+import helium314.keyboard.latin.utils.ToolbarKey
+import helium314.keyboard.latin.utils.ToolbarMode
+import helium314.keyboard.latin.utils.clearCustomToolbarKeyCodes
+import helium314.keyboard.latin.utils.getEnabledToolbarKeys
+import helium314.keyboard.latin.utils.locale
+import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
+import java.util.Locale
+
+enum class PortraitKeyboardMode {
+    STANDARD,
+    ONE_HANDED,
+    FLOATING,
+}
+
+enum class LandscapeKeyboardMode {
+    STANDARD,
+    SPLIT,
+    FLOATING,
+}
+
+/**
+ * Clean Kotlin settings facade over HeliBoard's DeviceProtected SharedPreferences for `:app`.
+ * Every mutator triggers [RhemaLatinIME.requestLiveReload].
+ */
+object KeyboardSettingsController {
+
+    private const val MIN_SCALE = 0.80f
+    private const val MAX_SCALE = 1.30f
+
+    private fun prefs(context: Context): SharedPreferences =
+        DeviceProtectedUtils.getSharedPreferences(context)
+
+    private fun ensureSubtypesInitialized(context: Context) {
+        if (SubtypeSettings.getAllAvailableSubtypes().isEmpty()) {
+            val appContext = context.applicationContext ?: context
+            SubtypeLocaleUtils.init(appContext)
+            SubtypeSettings.init(appContext)
+        }
+    }
+
+    private fun isFoldedSafe(): Boolean =
+        runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+
+    private fun isLandscape(context: Context): Boolean =
+        context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    private fun portraitWidthPx(context: Context): Int {
+        val dm = context.resources.displayMetrics
+        return minOf(dm.widthPixels, dm.heightPixels)
+    }
+
+    private fun landscapeWidthPx(context: Context): Int {
+        val dm = context.resources.displayMetrics
+        return maxOf(dm.widthPixels, dm.heightPixels)
+    }
+
+    // ---- Language (en-GB / en-US) ----
+
+    fun getAvailableLanguageTags(): List<String> = listOf("en-US", "en-GB")
+
+    fun getActiveLanguageTag(context: Context): String {
+        ensureSubtypesInitialized(context)
+        val tag = SubtypeSettings.getSelectedSubtype(prefs(context)).locale().toLanguageTag()
+        return when {
+            tag.equals("en-GB", ignoreCase = true) -> "en-GB"
+            tag.equals("en-US", ignoreCase = true) -> "en-US"
+            tag.isNotBlank() -> tag
+            else -> "en-US"
+        }
+    }
+
+    fun setActiveLanguageTag(context: Context, languageTag: String) {
+        ensureSubtypesInitialized(context)
+        val sharedPrefs = prefs(context)
+        val targetLocale = if (
+            languageTag.equals("en-GB", ignoreCase = true) ||
+            languageTag.equals("en_GB", ignoreCase = true)
+        ) {
+            Locale.UK
+        } else {
+            Locale.US
+        }
+
+        val subtype = SubtypeSettings.getResourceSubtypesForLocale(targetLocale).firstOrNull()
+            ?: SubtypeSettings.getAllAvailableSubtypes().firstOrNull {
+                it.locale().language == targetLocale.language && it.locale().country == targetLocale.country
+            }
+            ?: SubtypeUtilsAdditional.createDefaultSubtype(targetLocale)
+
+        if (!SubtypeSettings.isEnabled(subtype)) {
+            SubtypeSettings.addEnabledSubtype(sharedPrefs, subtype)
+        }
+        SubtypeSettings.setSelectedSubtype(sharedPrefs, subtype)
+        if (RichInputMethodManager.isInitialized()) {
+            RichInputMethodManager.getInstance().onSubtypeChanged(subtype)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Smart typing toggles ----
+
+    fun isShowSuggestionsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SHOW_SUGGESTIONS, Defaults.PREF_SHOW_SUGGESTIONS)
+
+    fun setShowSuggestionsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SHOW_SUGGESTIONS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isAutoCorrectEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_AUTO_CORRECTION, Defaults.PREF_AUTO_CORRECTION)
+
+    fun setAutoCorrectEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_AUTO_CORRECTION, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isMoreAutoCorrectEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_MORE_AUTO_CORRECTION, Defaults.PREF_MORE_AUTO_CORRECTION)
+
+    fun setMoreAutoCorrectEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_MORE_AUTO_CORRECTION, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isNextWordPredictionEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_BIGRAM_PREDICTIONS, Defaults.PREF_BIGRAM_PREDICTIONS)
+
+    fun setNextWordPredictionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_BIGRAM_PREDICTIONS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isAutoCapEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_AUTO_CAP, Defaults.PREF_AUTO_CAP)
+
+    fun setAutoCapEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_AUTO_CAP, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isDoubleSpacePeriodEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD,
+            Defaults.PREF_KEY_USE_DOUBLE_SPACE_PERIOD,
+        )
+
+    fun setDoubleSpacePeriodEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isPersonalizedPredictionsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_KEY_USE_PERSONALIZED_DICTS,
+            Defaults.PREF_KEY_USE_PERSONALIZED_DICTS,
+        )
+
+    fun setPersonalizedPredictionsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isBlockOffensiveEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_BLOCK_POTENTIALLY_OFFENSIVE,
+            Defaults.PREF_BLOCK_POTENTIALLY_OFFENSIVE,
+        )
+
+    fun setBlockOffensiveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_BLOCK_POTENTIALLY_OFFENSIVE, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isClipboardSuggestionsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_SUGGEST_CLIPBOARD_CONTENT,
+            Defaults.PREF_SUGGEST_CLIPBOARD_CONTENT,
+        )
+
+    fun setClipboardSuggestionsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SUGGEST_CLIPBOARD_CONTENT, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Toolbar & 7-icon customization ----
+
+    fun isToolbarEnabled(context: Context): Boolean {
+        val mode = runCatching { Settings.readToolbarMode(prefs(context)) }.getOrDefault(ToolbarMode.EXPANDABLE)
+        return mode != ToolbarMode.SUGGESTION_STRIP && mode != ToolbarMode.HIDDEN
+    }
+
+    fun setToolbarEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit {
+            putString(
+                Settings.PREF_TOOLBAR_MODE,
+                if (enabled) ToolbarMode.EXPANDABLE.name else ToolbarMode.SUGGESTION_STRIP.name,
+            )
+            putBoolean(Settings.PREF_AUTO_SHOW_TOOLBAR, enabled)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getToolbarKeys(context: Context): List<ToolbarKey> =
+        getEnabledToolbarKeys(prefs(context))
+
+    fun getAvailableToolbarKeys(): List<ToolbarKey> =
+        ToolbarKey.entries.filterNot {
+            it == ToolbarKey.CLOSE_HISTORY || it == ToolbarKey.BACKGROUND_GATHERING
+        }
+
+    fun setToolbarKeys(context: Context, keys: List<ToolbarKey>) {
+        val allowed = getAvailableToolbarKeys().toSet()
+        val enabled = keys.filter { it in allowed }.distinct().take(MAX_TOOLBAR_ICONS)
+        val disabled = getAvailableToolbarKeys().filterNot { it in enabled }
+        val serialized = (enabled.map { "${it.name}${Separators.KV}true" } +
+            disabled.map { "${it.name}${Separators.KV}false" })
+            .joinToString(Separators.ENTRY)
+        prefs(context).edit { putString(Settings.PREF_TOOLBAR_KEYS, serialized) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Themes, High-Contrast, Theme Park Custom Colors & Key Cap Style ----
+
+    fun isHighContrastEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)
+
+    fun setHighContrastEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getHighContrastPalette(context: Context): HighContrastPalette =
+        HighContrastPalette.fromKey(
+            prefs(context).getString(Settings.PREF_HIGH_CONTRAST_PALETTE, Defaults.PREF_HIGH_CONTRAST_PALETTE)
+        )
+
+    fun setHighContrastPalette(context: Context, palette: HighContrastPalette) {
+        prefs(context).edit { putString(Settings.PREF_HIGH_CONTRAST_PALETTE, palette.key) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getThemeMode(context: Context): OneUiThemeMode =
+        OneUiThemeMode.fromKey(
+            prefs(context).getString(Settings.PREF_ONEUI_THEME_MODE, Defaults.PREF_ONEUI_THEME_MODE)
+        )
+
+    fun setThemeMode(context: Context, mode: OneUiThemeMode) {
+        val themeColorKey = when (mode) {
+            OneUiThemeMode.DARK, OneUiThemeMode.SYSTEM -> KeyboardTheme.THEME_ONEUI_DARK
+            OneUiThemeMode.SOLID_DARK -> KeyboardTheme.THEME_ONEUI_SOLID_DARK
+            OneUiThemeMode.LIGHT -> KeyboardTheme.THEME_ONEUI_LIGHT
+            OneUiThemeMode.SOLID_LIGHT -> KeyboardTheme.THEME_ONEUI_SOLID_LIGHT
+            OneUiThemeMode.CUSTOM -> KeyboardTheme.THEME_ONEUI_CUSTOM
+        }
+        prefs(context).edit {
+            putString(Settings.PREF_ONEUI_THEME_MODE, mode.key)
+            putString(Settings.PREF_THEME_COLORS, themeColorKey)
+            putString(Settings.PREF_THEME_COLORS_NIGHT, themeColorKey)
+            putString(Settings.PREF_THEME_STYLE, KeyboardTheme.STYLE_ROUNDED)
+            putString(Settings.PREF_ICON_STYLE, KeyboardTheme.STYLE_ROUNDED)
+            putBoolean(Settings.PREF_THEME_DAY_NIGHT, false)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getCustomThemeColors(context: Context): CustomThemeColors {
+        val sharedPrefs = prefs(context)
+        val parsed = CustomThemeColors.fromJson(
+            sharedPrefs.getString(Settings.PREF_CUSTOM_THEME_JSON, Defaults.PREF_CUSTOM_THEME_JSON)
+        )
+        return if (sharedPrefs.contains(Settings.PREF_KEY_FILL_ALPHA_PERCENT)) {
+            parsed.copy(keyFillAlphaPercent = getKeyFillAlphaPercent(context)).normalized()
+        } else {
+            parsed.normalized()
+        }
+    }
+
+    fun setCustomThemeColors(context: Context, colors: CustomThemeColors) {
+        val normalized = colors.normalized()
+        prefs(context).edit {
+            putString(Settings.PREF_CUSTOM_THEME_JSON, normalized.toJson())
+            putInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, normalized.keyFillAlphaPercent)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getKeyCapStyle(context: Context): OneUiKeyCapStyle =
+        getCustomThemeColors(context).keyCapStyle
+
+    fun setKeyCapStyle(context: Context, style: OneUiKeyCapStyle) {
+        val updated = getCustomThemeColors(context).copy(keyCapStyle = style).normalized()
+        prefs(context).edit {
+            putString(Settings.PREF_CUSTOM_THEME_JSON, updated.toJson())
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getKeyFillAlphaPercent(context: Context): Int =
+        prefs(context).getInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, Defaults.PREF_KEY_FILL_ALPHA_PERCENT)
+            .coerceIn(CustomThemeColors.MIN_ALPHA_PERCENT, CustomThemeColors.MAX_ALPHA_PERCENT)
+
+    fun setKeyFillAlphaPercent(context: Context, percent: Int) {
+        val clamped = percent.coerceIn(CustomThemeColors.MIN_ALPHA_PERCENT, CustomThemeColors.MAX_ALPHA_PERCENT)
+        val sharedPrefs = prefs(context)
+        val currentCustom = CustomThemeColors.fromJson(
+            sharedPrefs.getString(Settings.PREF_CUSTOM_THEME_JSON, Defaults.PREF_CUSTOM_THEME_JSON)
+        )
+        val updatedCustom = currentCustom.copy(keyFillAlphaPercent = clamped).normalized()
+        sharedPrefs.edit {
+            putInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, clamped)
+            putString(Settings.PREF_CUSTOM_THEME_JSON, updatedCustom.toJson())
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Portrait & Landscape layout modes ----
+
+    fun getPortraitMode(context: Context): PortraitKeyboardMode {
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val floatingActive = if (!isLandscape(context)) {
+            isFloatingKeyboardEnabled(context)
+        } else {
+            sharedPrefs.getBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + portraitWidthPx(context), false)
+        }
+        if (floatingActive) return PortraitKeyboardMode.FLOATING
+        val split = Settings.readSplitKeyboardEnabled(sharedPrefs, false, folded)
+        if (Settings.readOneHandedModeEnabled(sharedPrefs, false, split, folded)) {
+            return PortraitKeyboardMode.ONE_HANDED
+        }
+        return PortraitKeyboardMode.STANDARD
+    }
+
+    fun setPortraitMode(context: Context, mode: PortraitKeyboardMode) {
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val oneHandedNoSplitKey = createPrefKeyForBooleanSettings(
+            Settings.PREF_ONE_HANDED_MODE_PREFIX,
+            findIndexOfDefaultSetting(false, false, folded),
+            3,
+        )
+        val oneHandedSplitKey = createPrefKeyForBooleanSettings(
+            Settings.PREF_ONE_HANDED_MODE_PREFIX,
+            findIndexOfDefaultSetting(false, true, folded),
+            3,
+        )
+        val portraitSplitKey = if (folded) Settings.PREF_ENABLE_SPLIT_KEYBOARD_FOLDED else Settings.PREF_ENABLE_SPLIT_KEYBOARD
+        val portraitFloatingKey = if (!isLandscape(context)) {
+            Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels
+        } else {
+            Settings.PREF_FLOATING_ENABLED_PREFIX + portraitWidthPx(context)
+        }
+
+        if (!isLandscape(context)) {
+            setFloatingKeyboardEnabled(context, mode == PortraitKeyboardMode.FLOATING)
+        }
+        sharedPrefs.edit {
+            putBoolean(portraitFloatingKey, mode == PortraitKeyboardMode.FLOATING)
+            putBoolean(portraitSplitKey, false)
+            putBoolean(oneHandedNoSplitKey, mode == PortraitKeyboardMode.ONE_HANDED)
+            putBoolean(oneHandedSplitKey, false)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getLandscapeMode(context: Context): LandscapeKeyboardMode {
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val floatingActive = if (isLandscape(context)) {
+            isFloatingKeyboardEnabled(context)
+        } else {
+            sharedPrefs.getBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + landscapeWidthPx(context), false)
+        }
+        if (floatingActive) return LandscapeKeyboardMode.FLOATING
+        if (Settings.readSplitKeyboardEnabled(sharedPrefs, true, folded)) {
+            return LandscapeKeyboardMode.SPLIT
+        }
+        return LandscapeKeyboardMode.STANDARD
+    }
+
+    fun setLandscapeMode(context: Context, mode: LandscapeKeyboardMode) {
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val landscapeSplitKey = if (folded) {
+            Settings.PREF_ENABLE_SPLIT_KEYBOARD_FOLDED_LANDSCAPE
+        } else {
+            Settings.PREF_ENABLE_SPLIT_KEYBOARD_LANDSCAPE
+        }
+        val landscapeFloatingKey = if (isLandscape(context)) {
+            Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels
+        } else {
+            Settings.PREF_FLOATING_ENABLED_PREFIX + landscapeWidthPx(context)
+        }
+        val oneHandedNoSplitKey = createPrefKeyForBooleanSettings(
+            Settings.PREF_ONE_HANDED_MODE_PREFIX,
+            findIndexOfDefaultSetting(true, false, folded),
+            3,
+        )
+        val oneHandedSplitKey = createPrefKeyForBooleanSettings(
+            Settings.PREF_ONE_HANDED_MODE_PREFIX,
+            findIndexOfDefaultSetting(true, true, folded),
+            3,
+        )
+
+        if (isLandscape(context)) {
+            setFloatingKeyboardEnabled(context, mode == LandscapeKeyboardMode.FLOATING)
+        }
+        sharedPrefs.edit {
+            putBoolean(landscapeFloatingKey, mode == LandscapeKeyboardMode.FLOATING)
+            putBoolean(landscapeSplitKey, mode == LandscapeKeyboardMode.SPLIT)
+            putBoolean(oneHandedNoSplitKey, false)
+            putBoolean(oneHandedSplitKey, false)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Layout & Keys ----
+
+    fun isNumberRowEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SHOW_NUMBER_ROW, Defaults.PREF_SHOW_NUMBER_ROW)
+
+    fun setNumberRowEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SHOW_NUMBER_ROW, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isKeyBordersEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
+
+    fun setKeyBordersEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_THEME_KEY_BORDERS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isKeyHintsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS)
+
+    fun setKeyHintsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SHOW_HINTS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Size, Fonts & Feedback ----
+
+    fun getKeyboardHeightScale(context: Context, landscape: Boolean = isLandscape(context)): Float =
+        Settings.readHeightScale(prefs(context), landscape, isFoldedSafe())
+            .coerceIn(MIN_SCALE, MAX_SCALE)
+
+    fun setKeyboardHeightScale(
+        context: Context,
+        scale: Float,
+        landscape: Boolean = isLandscape(context),
+    ) {
+        val clamped = scale.coerceIn(MIN_SCALE, MAX_SCALE)
+        val index = findIndexOfDefaultSetting(landscape, isFoldedSafe())
+        val key = createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, index, 2)
+        prefs(context).edit { putFloat(key, clamped) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getFontSizeScale(context: Context): Float =
+        prefs(context).getFloat(Settings.PREF_FONT_SCALE, Defaults.PREF_FONT_SCALE)
+            .coerceIn(MIN_SCALE, MAX_SCALE)
+
+    fun setFontSizeScale(context: Context, scale: Float) {
+        val clamped = scale.coerceIn(MIN_SCALE, MAX_SCALE)
+        prefs(context).edit { putFloat(Settings.PREF_FONT_SCALE, clamped) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getTouchAndHoldDelayMs(context: Context): Int =
+        prefs(context).getInt(Settings.PREF_KEY_LONGPRESS_TIMEOUT, Defaults.PREF_KEY_LONGPRESS_TIMEOUT)
+
+    fun setTouchAndHoldDelayMs(context: Context, delayMs: Int) {
+        val normalized = when {
+            delayMs <= 250 -> 200
+            delayMs <= 400 -> 300
+            else -> 500
+        }
+        prefs(context).edit { putInt(Settings.PREF_KEY_LONGPRESS_TIMEOUT, normalized) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isVibrationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_VIBRATE_ON, Defaults.PREF_VIBRATE_ON)
+
+    fun setVibrationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_VIBRATE_ON, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isSoundEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SOUND_ON, Defaults.PREF_SOUND_ON)
+
+    fun setSoundEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SOUND_ON, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isSpacebarCursorControlEnabled(context: Context): Boolean =
+        Settings.readHorizontalSpaceSwipe(prefs(context)) == KeyboardActionListener.SwipeAction.MOVE_CURSOR
+
+    fun setSpacebarCursorControlEnabled(context: Context, enabled: Boolean) {
+        val swipeAction = if (enabled) {
+            KeyboardActionListener.SwipeAction.MOVE_CURSOR
+        } else {
+            KeyboardActionListener.SwipeAction.NONE
+        }
+        prefs(context).edit {
+            putString(Settings.PREF_SPACE_HORIZONTAL_SWIPE, swipeAction.name)
+            putBoolean(Settings.PREF_GESTURE_INPUT, false)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Reset & Erase ----
+
+    fun resetKeyboardSettings(context: Context) {
+        val sharedPrefs = prefs(context)
+        sharedPrefs.edit { clear() }
+        Settings.clearCachedBackgroundImages()
+        clearCustomToolbarKeyCodes()
+        KeyboardPrefsMigration.applyK2Defaults(context)
+        if (SubtypeSettings.getAllAvailableSubtypes().isNotEmpty()) {
+            SubtypeSettings.reloadEnabledSubtypes(context)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun erasePersonalizedPredictions(context: Context) {
+        PersonalizationHelper.removeAllUserHistoryDictionaries(context)
+        RhemaLatinIME.clearPersonalizedHistoryIfActive()
+        RhemaLatinIME.requestLiveReload()
+    }
+}

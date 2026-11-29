@@ -919,6 +919,11 @@ public class Key implements Comparable<Key> {
         };
     }
 
+    @NonNull
+    public final int[] getCurrentDrawableState() {
+        return KeyBackgroundState.STATES[mBackgroundType].getState(mPressed || mLocked);
+    }
+
     /**
      * Returns the background drawable for the key, based on the current state and type of the key.
      * @return the background drawable of the key.
@@ -939,8 +944,7 @@ public class Key implements Comparable<Key> {
         } else {
             background = keyBackground;
         }
-        final int[] state = KeyBackgroundState.STATES[mBackgroundType].getState(mPressed || mLocked);
-        background.setState(state);
+        background.setState(getCurrentDrawableState());
         return background;
     }
 

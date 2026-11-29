@@ -85,6 +85,20 @@ interface Colors {
         setColor(drawable, color)
         return drawable
     }
+
+    fun selectActiveShiftBackground(context: Context): Drawable? = null
+
+    fun selectNumberRowKeyBackground(context: Context): Drawable? = null
+
+    @ColorInt
+    fun getNumberRowTextColor(): Int? = null
+
+    @ColorInt
+    fun getToolbarIconBadgeColor(): Int? = null
+
+    fun useExactPaletteTextColors(): Boolean = false
+
+    fun useNormalKeyStyleForPunctuation(): Boolean = false
 }
 
 @RequiresApi(Build.VERSION_CODES.S)

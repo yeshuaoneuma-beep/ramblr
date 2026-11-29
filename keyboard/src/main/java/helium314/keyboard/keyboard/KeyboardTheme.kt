@@ -14,6 +14,11 @@ import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.yeshua.rhemacadence.keyboard.CustomThemeColors
+import com.yeshua.rhemacadence.keyboard.HighContrastPalette
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardPalettes
+import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.common.AllColors
 import helium314.keyboard.latin.common.ColorType
@@ -64,6 +69,11 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
         const val THEME_PINK = "pink"
         const val THEME_SAND = "sand"
         const val THEME_VIOLETTE = "violette"
+        const val THEME_ONEUI_DARK = "oneui_dark"
+        const val THEME_ONEUI_SOLID_DARK = "oneui_solid_dark"
+        const val THEME_ONEUI_LIGHT = "oneui_light"
+        const val THEME_ONEUI_SOLID_LIGHT = "oneui_solid_light"
+        const val THEME_ONEUI_CUSTOM = "oneui_custom"
         fun getAvailableDefaultColors(prefs: SharedPreferences, isNight: Boolean) = listOfNotNull(
             if (!isNight) THEME_LIGHT else null, THEME_DARK,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) THEME_DYNAMIC else null,
@@ -115,8 +125,15 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
         @JvmStatic
         fun getKeyboardTheme(context: Context): KeyboardTheme {
             val prefs = context.prefs()
-            val style = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
             val borders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
+            if (prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)) {
+                return KEYBOARD_THEMES[THEME_ID_ROUNDED_BASE_BORDER]
+            }
+            if (isOneUiThemeActive(context, prefs)) {
+                val matchingId = if (borders) THEME_ID_ROUNDED_BASE_BORDER else THEME_ID_ROUNDED_BASE
+                return KEYBOARD_THEMES.firstOrNull { it.themeId == matchingId } ?: KEYBOARD_THEMES[DEFAULT_THEME_ID]
+            }
+            val style = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
             val matchingId = when (style) {
                 STYLE_HOLO -> THEME_ID_HOLO_BASE
                 STYLE_ROUNDED -> if (borders) THEME_ID_ROUNDED_BASE_BORDER else THEME_ID_ROUNDED_BASE
@@ -132,20 +149,110 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
         @JvmStatic
         fun getColorsForCurrentTheme(context: Context): Colors {
             val prefs = context.prefs()
+            val hasBorders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
+            if (prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)) {
+                val palette = HighContrastPalette.fromKey(
+                    prefs.getString(Settings.PREF_HIGH_CONTRAST_PALETTE, Defaults.PREF_HIGH_CONTRAST_PALETTE)
+                )
+                return OneUiKeyboardColors(
+                    context = context,
+                    spec = OneUiKeyboardPalettes.highContrastSpec(palette),
+                    hasKeyBorders = hasBorders,
+                    followSystemNightMode = false,
+                    keyboardBackground = null,
+                )
+            }
+
             val isNight = ResourceUtils.isNight(context.resources) && prefs.getBoolean(Settings.PREF_THEME_DAY_NIGHT, Defaults.PREF_THEME_DAY_NIGHT)
             val themeName = if (isNight)
                 prefs.getString(Settings.PREF_THEME_COLORS_NIGHT, Defaults.PREF_THEME_COLORS_NIGHT)
             else
                 prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS)
+
+            if (prefs.contains(Settings.PREF_ONEUI_THEME_MODE) || isOneUiThemeName(themeName)) {
+                val mode = if (prefs.contains(Settings.PREF_ONEUI_THEME_MODE)) {
+                    OneUiThemeMode.fromKey(prefs.getString(Settings.PREF_ONEUI_THEME_MODE, Defaults.PREF_ONEUI_THEME_MODE))
+                } else {
+                    oneUiModeFromThemeName(themeName)
+                }
+                return buildOneUiColors(context, prefs, mode, hasBorders, isNight)
+            }
+
             val themeStyle = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
 
             return getThemeColors(themeName!!, themeStyle!!, context, prefs, isNight)
+        }
+
+        private fun isOneUiThemeName(themeName: String?): Boolean = when (themeName) {
+            THEME_ONEUI_DARK,
+            THEME_ONEUI_SOLID_DARK,
+            THEME_ONEUI_LIGHT,
+            THEME_ONEUI_SOLID_LIGHT,
+            THEME_ONEUI_CUSTOM -> true
+            else -> false
+        }
+
+        private fun oneUiModeFromThemeName(themeName: String?): OneUiThemeMode = when (themeName) {
+            THEME_ONEUI_SOLID_DARK -> OneUiThemeMode.SOLID_DARK
+            THEME_ONEUI_LIGHT -> OneUiThemeMode.LIGHT
+            THEME_ONEUI_SOLID_LIGHT -> OneUiThemeMode.SOLID_LIGHT
+            THEME_ONEUI_CUSTOM -> OneUiThemeMode.CUSTOM
+            else -> OneUiThemeMode.DARK
+        }
+
+        private fun isOneUiThemeActive(context: Context, prefs: SharedPreferences): Boolean {
+            if (prefs.contains(Settings.PREF_ONEUI_THEME_MODE)) return true
+            val isNight = ResourceUtils.isNight(context.resources) && prefs.getBoolean(Settings.PREF_THEME_DAY_NIGHT, Defaults.PREF_THEME_DAY_NIGHT)
+            val themeName = if (isNight) {
+                prefs.getString(Settings.PREF_THEME_COLORS_NIGHT, Defaults.PREF_THEME_COLORS_NIGHT)
+            } else {
+                prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS)
+            }
+            return isOneUiThemeName(themeName)
+        }
+
+        private fun buildOneUiColors(
+            context: Context,
+            prefs: SharedPreferences,
+            mode: OneUiThemeMode,
+            hasBorders: Boolean,
+            isNight: Boolean,
+        ): Colors {
+            val customColors = CustomThemeColors.fromJson(
+                prefs.getString(Settings.PREF_CUSTOM_THEME_JSON, Defaults.PREF_CUSTOM_THEME_JSON)
+            )
+            val alphaPercent = if (prefs.contains(Settings.PREF_KEY_FILL_ALPHA_PERCENT)) {
+                prefs.getInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, Defaults.PREF_KEY_FILL_ALPHA_PERCENT)
+            } else {
+                customColors.keyFillAlphaPercent
+            }
+            val systemNight = ResourceUtils.isNight(context.resources)
+            val spec = OneUiKeyboardPalettes.oneUiSpec(
+                mode = mode,
+                isSystemNight = systemNight,
+                customColors = customColors,
+                keyCapStyle = customColors.keyCapStyle,
+                keyFillAlphaPercent = alphaPercent,
+            )
+            val backgroundImage = Settings.readUserBackgroundImage(context, isNight)
+            return OneUiKeyboardColors(
+                context = context,
+                spec = spec,
+                hasKeyBorders = hasBorders,
+                followSystemNightMode = (mode == OneUiThemeMode.SYSTEM),
+                keyboardBackground = backgroundImage,
+            )
         }
 
         private fun getThemeColors(themeName: String, themeStyle: String, context: Context, prefs: SharedPreferences, isNight: Boolean): Colors {
             val hasBorders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
             val backgroundImage = Settings.readUserBackgroundImage(context, isNight)
             return when (themeName) {
+                THEME_ONEUI_DARK,
+                THEME_ONEUI_SOLID_DARK,
+                THEME_ONEUI_LIGHT,
+                THEME_ONEUI_SOLID_LIGHT,
+                THEME_ONEUI_CUSTOM -> buildOneUiColors(context, prefs, oneUiModeFromThemeName(themeName), hasBorders, isNight)
                 THEME_DYNAMIC -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) DynamicColors(context, themeStyle, hasBorders, backgroundImage)
                     else getThemeColors(THEME_LIGHT, themeStyle, context, prefs, isNight)

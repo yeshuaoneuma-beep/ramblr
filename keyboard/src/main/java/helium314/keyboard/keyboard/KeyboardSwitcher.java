@@ -32,6 +32,9 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView;
+import com.yeshua.rhemacadence.keyboard.RhemaLatinIME;
+
 import helium314.keyboard.event.Event;
 import helium314.keyboard.keyboard.clipboard.ClipboardHistoryView;
 import helium314.keyboard.keyboard.emoji.EmojiPalettesView;
@@ -62,6 +65,8 @@ import helium314.keyboard.latin.utils.ScriptUtils;
 import helium314.keyboard.latin.utils.SubtypeUtilsAdditional;
 import helium314.keyboard.latin.utils.ToolbarMode;
 
+import kotlin.Unit;
+
 public final class KeyboardSwitcher {
     private static final String TAG = KeyboardSwitcher.class.getSimpleName();
 
@@ -76,6 +81,7 @@ public final class KeyboardSwitcher {
     private SuggestionStripView mSuggestionStripView;
     private FrameLayout mStripContainer;
     private ClipboardHistoryView mClipboardHistoryView;
+    private KeyboardOverflowPanelView mOverflowToolsView;
     private TextView mFakeToastView;
     private ImageView mBackgroundGatheringIndicator;
     private LatinIME mLatinIME;
@@ -120,10 +126,15 @@ public final class KeyboardSwitcher {
                 displayContext, KeyboardTheme.getKeyboardTheme(displayContext));
         if (themeUpdated) {
             Settings settings = Settings.getInstance();
-            settings.loadSettings(displayContext, settings.getCurrent().mLocale, settings.getCurrent().mInputAttributes);
+            final SettingsValues current = settings.getCurrent();
+            if (current != null) {
+                settings.loadSettings(displayContext, current.mLocale, current.mInputAttributes);
+            } else {
+                settings.loadSettings(displayContext);
+            }
             if (mKeyboardView != null)
                 mLatinIME.setInputView(onCreateInputView(displayContext, mIsHardwareAcceleratedDrawingEnabled));
-        } else if (mCurrentInputView != null && mLatinIME.hasSuggestionStripView()
+        } else if (mCurrentInputView != null && Settings.getValues() != null && mLatinIME.hasSuggestionStripView()
                     == (Settings.getValues().mToolbarMode == ToolbarMode.HIDDEN || mLatinIME.isEmojiSearch())) {
             mLatinIME.updateSuggestionStripView(mCurrentInputView);
         }
@@ -184,6 +195,7 @@ public final class KeyboardSwitcher {
     }
 
     public void onHideWindow() {
+        dismissOverflowToolsPanel();
         if (mKeyboardView != null) {
             mKeyboardView.onHideWindow();
         }
@@ -251,6 +263,7 @@ public final class KeyboardSwitcher {
         mSuggestionStripView.setVisibility(stripVisibility);
         mClipboardHistoryView.setVisibility(View.GONE);
         mClipboardHistoryView.stopClipboardHistory();
+        dismissOverflowToolsPanel();
     }
 
     public void toggleLayout(@NonNull LayoutDirective.Utility layout, int autoCapsFlags, @Nullable RecapitalizeMode recapitalizeMode) {
@@ -474,6 +487,33 @@ public final class KeyboardSwitcher {
         return mClipboardHistoryView != null && mClipboardHistoryView.isShown();
     }
 
+    public boolean isShowingOverflowToolsPanel() {
+        return mOverflowToolsView != null && mOverflowToolsView.getVisibility() == View.VISIBLE;
+    }
+
+    public void toggleOverflowToolsPanel() {
+        if (mOverflowToolsView == null) return;
+        if (isShowingOverflowToolsPanel()) {
+            dismissOverflowToolsPanel();
+            return;
+        }
+        if (mKeyboardView != null) {
+            mKeyboardView.closing();
+        }
+        mOverflowToolsView.refreshTools();
+        mOverflowToolsView.setVisibility(View.VISIBLE);
+        mOverflowToolsView.bringToFront();
+        if (mKeyboardViewWrapper != null) {
+            mKeyboardViewWrapper.requestLayout();
+        }
+    }
+
+    public void dismissOverflowToolsPanel() {
+        if (mOverflowToolsView != null && mOverflowToolsView.getVisibility() != View.GONE) {
+            mOverflowToolsView.setVisibility(View.GONE);
+        }
+    }
+
     public boolean isShowingPopupKeysPanel() {
         if (isShowingEmojiPalettes() || isShowingClipboardHistory()) {
             return false;
@@ -543,14 +583,36 @@ public final class KeyboardSwitcher {
             prefs.unregisterOnSharedPreferenceChangeListener(mSuggestionStripView);
         if (mClipboardHistoryView != null)
             prefs.unregisterOnSharedPreferenceChangeListener(mClipboardHistoryView);
-        if (mThemeNeedsReload) // necessary in some cases (e.g. theme switch) when mThemeNeedsReload is set before first keyboard load
-            Settings.getInstance().loadSettings(displayContext, Settings.getValues().mLocale, Settings.getValues().mInputAttributes);
+        if (mThemeNeedsReload) { // necessary in some cases (e.g. theme switch) when mThemeNeedsReload is set before first keyboard load
+            final SettingsValues values = Settings.getValues();
+            if (values != null) {
+                Settings.getInstance().loadSettings(displayContext, values.mLocale, values.mInputAttributes);
+            } else {
+                Settings.getInstance().loadSettings(displayContext);
+            }
+        }
 
         updateKeyboardThemeAndContextThemeWrapper(displayContext, KeyboardTheme.getKeyboardTheme(displayContext));
         mCurrentInputView = (InputView)LayoutInflater.from(mThemeContext).inflate(R.layout.input_view, null);
         mMainKeyboardFrame = mCurrentInputView.findViewById(R.id.main_keyboard_frame);
         mEmojiPalettesView = mCurrentInputView.findViewById(R.id.emoji_palettes_view);
         mClipboardHistoryView = mCurrentInputView.findViewById(R.id.clipboard_history_view);
+        mOverflowToolsView = mCurrentInputView.findViewById(R.id.kb_overflow_tools_view);
+        if (mOverflowToolsView != null) {
+            mOverflowToolsView.setVisibility(View.GONE);
+            mOverflowToolsView.setOnDismissRequested(() -> {
+                dismissOverflowToolsPanel();
+                return Unit.INSTANCE;
+            });
+            mOverflowToolsView.setOnToolSelected(item -> {
+                if (mLatinIME != null) {
+                    mLatinIME.onOverflowToolSelected(item);
+                } else {
+                    dismissOverflowToolsPanel();
+                }
+                return Unit.INSTANCE;
+            });
+        }
         mFakeToastView = mCurrentInputView.findViewById(R.id.fakeToast);
 
         mKeyboardViewWrapper = mCurrentInputView.findViewById(R.id.keyboard_view_wrapper);
@@ -599,12 +661,21 @@ public final class KeyboardSwitcher {
         return mLatinIME.getLocaleAndConfidenceInfo();
     }
 
+    public void markThemeNeedsReloadOnly() {
+        mThemeNeedsReload = true;
+    }
+
     /** Marks the theme as outdated. The theme will be reloaded next time the keyboard is shown.
      *  If the keyboard is currently showing, theme will be reloaded immediately. */
     public void setThemeNeedsReload() {
         mThemeNeedsReload = true;
-        if (mLatinIME == null || !mLatinIME.isInputViewShown())
+        if (mLatinIME == null || mCurrentInputView == null || mKeyboardView == null || !mLatinIME.isInputViewShown())
             return; // will be reloaded right before showing IME
+
+        if (mLatinIME instanceof RhemaLatinIME) {
+            RhemaLatinIME.requestLiveReload();
+            return;
+        }
 
         // Hide and show IME, showing will trigger the reload.
         // Reloading while IME is shown is glitchy, and hiding / showing is so fast the user shouldn't notice.
@@ -647,6 +718,7 @@ public final class KeyboardSwitcher {
             if (DEBUG_ACTION) {
                 Log.d(TAG, "setEmojiKeyboard");
             }
+            dismissOverflowToolsPanel();
             mMainKeyboardFrame.setVisibility(View.VISIBLE);
             // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
             // @see #getVisibleKeyboardView() and
@@ -667,6 +739,7 @@ public final class KeyboardSwitcher {
             if (DEBUG_ACTION) {
                 Log.d(TAG, "setClipboardKeyboard");
             }
+            dismissOverflowToolsPanel();
             mMainKeyboardFrame.setVisibility(View.VISIBLE);
             // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
             // @see #getVisibleKeyboardView() and

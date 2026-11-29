@@ -36,6 +36,8 @@ import android.view.inputmethod.InlineSuggestionsRequest;
 import android.view.inputmethod.InlineSuggestionsResponse;
 import android.view.inputmethod.InputMethodSubtype;
 
+import com.yeshua.rhemacadence.keyboard.OverflowToolItem;
+
 import helium314.keyboard.accessibility.AccessibilityUtils;
 import helium314.keyboard.compat.ConfigurationCompatKt;
 import helium314.keyboard.compat.EditorInfoCompatUtils;
@@ -141,7 +143,7 @@ public class LatinIME extends InputMethodService implements
     private SuggestionStripView mSuggestionStripView;
 
     private RichInputMethodManager mRichImm;
-    final KeyboardSwitcher mKeyboardSwitcher;
+    protected final KeyboardSwitcher mKeyboardSwitcher;
     private final SubtypeState mSubtypeState = new SubtypeState((InputMethodSubtype subtype) -> { switchToSubtype(subtype); return Unit.INSTANCE; });
     private final StatsUtilsManager mStatsUtilsManager;
     // Working variable for {@link #startShowingInputView()} and
@@ -559,7 +561,7 @@ public class LatinIME extends InputMethodService implements
         StatsUtils.onCreate(mSettings.getCurrent(), mRichImm);
     }
 
-    private void loadSettings() {
+    protected void loadSettings() {
         final Locale locale = mRichImm.getCurrentSubtypeLocale();
         final EditorInfo editorInfo = getCurrentInputEditorInfo();
         final InputAttributes inputAttributes = new InputAttributes(
@@ -858,6 +860,7 @@ public class LatinIME extends InputMethodService implements
         mGestureConsumer = GestureConsumer.NULL_GESTURE_CONSUMER;
         mRichImm.refreshSubtypeCaches();
         final KeyboardSwitcher switcher = mKeyboardSwitcher;
+        switcher.dismissOverflowToolsPanel();
 
         // If we are starting input in a different text field from before, we'll have to reload
         // settings, so currentSettingsValues can't be final.
@@ -981,9 +984,6 @@ public class LatinIME extends InputMethodService implements
         if (!mHandler.hasPendingResumeSuggestions()) {
             mHandler.cancelUpdateSuggestionStrip();
             setNeutralSuggestionStrip();
-            if (hasSuggestionStripView() && currentSettingsValues.mAutoShowToolbar && !tryShowClipboardSuggestion()) {
-                mSuggestionStripView.setToolbarVisibility(true);
-            }
         }
 
         mainKeyboardView.setMainDictionaryAvailability(mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
@@ -1012,6 +1012,7 @@ public class LatinIME extends InputMethodService implements
     public void onWindowHidden() {
         super.onWindowHidden();
         Log.i(TAG, "onWindowHidden");
+        mKeyboardSwitcher.dismissOverflowToolsPanel();
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.closing();
@@ -1033,6 +1034,7 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
+        mKeyboardSwitcher.dismissOverflowToolsPanel();
         cleanupInternalStateForFinishInput();
     }
 
@@ -1408,6 +1410,10 @@ public class LatinIME extends InputMethodService implements
     // This method is public for testability of LatinIME, but also in the future it should
     // completely replace #onCodeInput.
     public void onEvent(@NonNull final Event event) {
+        if (KeyCode.MORE_TOOLS == event.getKeyCode()) {
+            mKeyboardSwitcher.toggleOverflowToolsPanel();
+            return;
+        }
         if (KeyCode.VOICE_INPUT == event.getKeyCode()) {
             onVoiceInputKeyTapped();
         }
@@ -1549,7 +1555,7 @@ public class LatinIME extends InputMethodService implements
         if (!hasSuggestionStripView()) return false;
         View clipboardView = mClipboardHistoryManager.getClipboardSuggestionView(getCurrentInputEditorInfo(), mSuggestionStripView);
         if (clipboardView != null) {
-            mSuggestionStripView.setExternalSuggestionView(clipboardView, false);
+            mSuggestionStripView.setExternalSuggestionView(clipboardView, true);
             return true;
         }
         return false;
@@ -1558,8 +1564,7 @@ public class LatinIME extends InputMethodService implements
     // This will first try showing a clipboard suggestion. On success, the toolbar will be hidden
     // if the "Auto hide toolbar" is enabled. Otherwise, an empty suggestion strip (if prediction
     // is enabled) or punctuation suggestions (if it's disabled) will be set.
-    // Then, the toolbar will be shown automatically if the relevant setting is enabled
-    // and there is a selection of text or it's the start of a line.
+    // Then, in One UI 9 mode, the toolbar is always shown in neutral state when auto-show is enabled.
     @Override
     public void setNeutralSuggestionStrip() {
         final SettingsValues currentSettings = mSettings.getCurrent();
@@ -1574,12 +1579,7 @@ public class LatinIME extends InputMethodService implements
                 : SuggestedWords.getEmptyInstance();
         setSuggestedWords(neutralSuggestions);
         if (hasSuggestionStripView() && currentSettings.mAutoShowToolbar) {
-            final int codePointBeforeCursor = mInputLogic.mConnection.getCodePointBeforeCursor();
-            if (mInputLogic.mConnection.hasSelection()
-                    || codePointBeforeCursor == Constants.NOT_A_CODE
-                    || codePointBeforeCursor == Constants.CODE_ENTER) {
-                mSuggestionStripView.setToolbarVisibility(true);
-            }
+            mSuggestionStripView.setToolbarVisibility(true);
         }
     }
 
@@ -1590,8 +1590,37 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void removeExternalSuggestions() {
+        mClipboardHistoryManager.dismissCurrentClipboardSuggestion();
         setNeutralSuggestionStrip();
         mHandler.postResumeSuggestions(false);
+    }
+
+    public void onOverflowToolSelected(@NonNull final OverflowToolItem item) {
+        mKeyboardSwitcher.dismissOverflowToolsPanel();
+        if (item.getOnInvoke() != null) {
+            item.getOnInvoke().invoke(this);
+            return;
+        }
+        final int code = item.getKeyCode();
+        if (code != KeyCode.UNSPECIFIED) {
+            mKeyboardActionListener.onCodeInput(
+                    code, Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE, false);
+        }
+    }
+
+    protected void refreshSuggestionStripAfterLiveReload() {
+        if (hasSuggestionStripView()) {
+            if (mInputLogic.getComposingLength() == 0) {
+                setNeutralSuggestionStrip();
+            } else {
+                mSuggestionStripView.updateVoiceKey();
+            }
+        }
+        setNavigationBarColor();
+    }
+
+    protected void clearPersonalizedHistory() {
+        mDictionaryFacilitator.clearUserHistoryDictionary(this);
     }
 
     private void loadKeyboard() {
@@ -1780,7 +1809,7 @@ public class LatinIME extends InputMethodService implements
 
     // slightly modified from Simple Keyboard: https://github.com/rkkr/simple-keyboard/blob/master/app/src/main/java/rkr/simplekeyboard/inputmethod/latin/LatinIME.java
     @SuppressWarnings("deprecation")
-    private void setNavigationBarColor() {
+    protected void setNavigationBarColor() {
         final SettingsValues settingsValues = mSettings.getCurrent();
         if (!settingsValues.mCustomNavBarColor)
             return;

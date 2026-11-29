@@ -61,6 +61,10 @@ public class KeyboardView extends View {
     private final Drawable mFunctionalKeyBackground;
     private final Drawable mActionKeyBackground;
     private final Drawable mSpacebarBackground;
+    @Nullable
+    private final Drawable mActiveShiftKeyBackground;
+    @Nullable
+    private final Drawable mNumberRowKeyBackground;
     private final float mSpacebarIconWidthRatio;
     private final Rect mKeyBackgroundPadding = new Rect();
     private static final float KET_TEXT_SHADOW_RADIUS_DISABLED = -1.0f;
@@ -122,6 +126,8 @@ public class KeyboardView extends View {
             mActionKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.ACTION_KEY_POPUP_KEYS_BACKGROUND);
         else
             mActionKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.ACTION_KEY_BACKGROUND);
+        mActiveShiftKeyBackground = mColors.selectActiveShiftBackground(context);
+        mNumberRowKeyBackground = mColors.selectNumberRowKeyBackground(context);
 
         mSpacebarIconWidthRatio = keyboardViewAttr.getFloat(
                 R.styleable.KeyboardView_spacebarIconWidthRatio, 1.0f);
@@ -340,13 +346,44 @@ public class KeyboardView extends View {
         params.mAnimAlpha = Constants.Color.ALPHA_OPAQUE;
 
         if (!key.isSpacer()) {
-            final Drawable background = key.selectBackgroundDrawable(
-                    mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
+            final Keyboard keyboard = getKeyboard();
+            final Drawable background;
+            if (mActiveShiftKeyBackground != null
+                    && key.isShift()
+                    && keyboard != null
+                    && keyboard.mId.getElement().isAlphabetShifted()) {
+                mActiveShiftKeyBackground.setState(key.getCurrentDrawableState());
+                background = mActiveShiftKeyBackground;
+            } else if (mNumberRowKeyBackground != null && isNumberRowKey(key, keyboard)) {
+                mNumberRowKeyBackground.setState(key.getCurrentDrawableState());
+                background = mNumberRowKeyBackground;
+            } else if (mColors.useNormalKeyStyleForPunctuation() && isCommaOrPeriodKey(key)) {
+                mKeyBackground.setState(key.getCurrentDrawableState());
+                background = mKeyBackground;
+            } else {
+                background = key.selectBackgroundDrawable(
+                        mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
+            }
             onDrawKeyBackground(key, canvas, background);
         }
         onDrawKeyTopVisuals(key, canvas, paint, params);
 
         canvas.translate(-keyDrawX, -keyDrawY);
+    }
+
+    private static boolean isNumberRowKey(@NonNull final Key key, @Nullable final Keyboard keyboard) {
+        return keyboard != null
+                && keyboard.mId.getNumberRowEnabled()
+                && keyboard.mId.getElement().isAlphabet()
+                && key.getBackgroundType() == Key.BACKGROUND_TYPE_NORMAL
+                && key.getCode() >= '0'
+                && key.getCode() <= '9'
+                && key.getY() < keyboard.mMostCommonKeyHeight;
+    }
+
+    private static boolean isCommaOrPeriodKey(@NonNull final Key key) {
+        final int code = key.getCode();
+        return (code == ',' || code == '.') && key.hasFunctionalBackground();
     }
 
     // Draw key background.
@@ -357,7 +394,9 @@ public class KeyboardView extends View {
         final int bgWidth, bgHeight, bgX, bgY;
         if (key.needsToKeepBackgroundAspectRatio(mDefaultKeyLabelFlags)
                 // HACK: To disable expanding normal/functional key background.
-                && !key.hasCustomActionLabel()) {
+                && !key.hasCustomActionLabel()
+                && background.getIntrinsicWidth() > 0
+                && background.getIntrinsicHeight() > 0) {
             bgWidth = (int) (background.getIntrinsicWidth() * mIconScaleFactor);
             bgHeight = (int) (background.getIntrinsicHeight() * mIconScaleFactor);
             bgX = (keyWidth - bgWidth) / 2;
@@ -415,7 +454,8 @@ public class KeyboardView extends View {
                 if (key.needsToKeepBackgroundAspectRatio(mDefaultKeyLabelFlags)) {
                     // make sure the text stays inside bounds of background drawable
                     Drawable bg = key.selectBackgroundDrawable(mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
-                    width = Math.min(bg.getBounds().bottom, bg.getBounds().right);
+                    int boundMin = Math.min(bg.getBounds().bottom, bg.getBounds().right);
+                    width = boundMin > 0 ? boundMin : keyWidth;
                 } else width = keyWidth;
                 final float ratio = Math.min(1.0f, (width * MAX_LABEL_RATIO) / TypefaceUtils.getStringWidth(label, paint));
                 if (key.needsAutoScale()) {
@@ -435,6 +475,14 @@ public class KeyboardView extends View {
                     paint.setColor(mColors.get(ColorType.EMOJI_KEY_TEXT));
                 else if (this instanceof PopupKeysKeyboardView)
                     paint.setColor(mColors.get(ColorType.POPUP_KEY_TEXT));
+                else if (mColors.getNumberRowTextColor() != null && isNumberRowKey(key, keyboard))
+                    paint.setColor(mColors.getNumberRowTextColor());
+                else if (mColors.useNormalKeyStyleForPunctuation() && isCommaOrPeriodKey(key))
+                    paint.setColor(mColors.get(ColorType.KEY_TEXT));
+                else if (key.hasFunctionalBackground())
+                    paint.setColor(mColors.get(ColorType.FUNCTIONAL_KEY_TEXT));
+                else if (mColors.useExactPaletteTextColors())
+                    paint.setColor(mColors.get(ColorType.KEY_TEXT));
                 else
                     paint.setColor(key.selectTextColor(params));
                 // Set a drop shadow for the text if the shadow radius is positive value.
@@ -461,7 +509,9 @@ public class KeyboardView extends View {
                         : key.getHintIcon(keyboard.mIconsSet, params.mAnimAlpha);
         if (hintLabel != null && mShowsHints) {
             paint.setTextSize(key.selectHintTextSize(params) * mHintFontSizeMultiplier);
-            paint.setColor(key.selectHintTextColor(params));
+            paint.setColor(mColors.useExactPaletteTextColors()
+                    ? mColors.get(ColorType.KEY_HINT_TEXT)
+                    : key.selectHintTextColor(params));
             // TODO: Should add a way to specify type face for hint letters
             paint.setTypeface(KeyboardTypeface.resolve(hintLabel, Typeface.DEFAULT_BOLD));
             blendAlpha(paint, params.mAnimAlpha);
@@ -527,7 +577,11 @@ public class KeyboardView extends View {
             float adjustmentY = isFunctionalKeyAndRoundedStyle
                                       ? iconSize * 0.5f
                                       : params.mHintLabelVerticalAdjustment * iconSize;
-            hintIcon.setColorFilter(key.selectHintTextColor(params), PorterDuff.Mode.MULTIPLY);
+            if (mColors.useExactPaletteTextColors()) {
+                mColors.setColor(hintIcon, ColorType.KEY_HINT_TEXT);
+            } else {
+                hintIcon.setColorFilter(key.selectHintTextColor(params), PorterDuff.Mode.MULTIPLY);
+            }
             drawIcon(canvas, hintIcon, (int)hintX, (int)(hintBaseline + adjustmentY), iconSize, iconSize);
         } else if (key.getPopupKeys() != null && ! key.hasNoPanelAutoPopupKey()
                         && (key.hasActionKeyBackground() || key.getBackgroundType() == Key.BACKGROUND_TYPE_FUNCTIONAL)) {
@@ -562,7 +616,9 @@ public class KeyboardView extends View {
         final float hintBaseline = paint.ascent();
         paint.setTypeface(params.mTypeface);
         paint.setTextSize(params.mHintLetterSize);
-        paint.setColor(params.mHintLabelColor);
+        paint.setColor(mColors.useExactPaletteTextColors()
+                ? mColors.get(ColorType.KEY_HINT_TEXT)
+                : params.mHintLabelColor);
         paint.setTextAlign(Align.CENTER);
         if (mColors.getThemeStyle().equals(STYLE_ROUNDED)) {
             if (key.getBackgroundType() == Key.BACKGROUND_TYPE_SPACEBAR)
@@ -651,7 +707,11 @@ public class KeyboardView extends View {
             mColors.setColor(icon, ColorType.POPUP_KEY_ICON);
         } else if (key.getCode() == Constants.CODE_SPACE || key.getCode() == KeyCode.ZWNJ) {
             // set color of default number pad space bar icon for Holo style, or for zero-width non-joiner (zwnj) on some layouts like nepal
-            mColors.setColor(icon, ColorType.KEY_ICON);
+            if (mColors.useExactPaletteTextColors() && key.getCode() == Constants.CODE_SPACE) {
+                mColors.setColor(icon, ColorType.SPACE_BAR_TEXT);
+            } else {
+                mColors.setColor(icon, ColorType.KEY_ICON);
+            }
         } else {
             mColors.setColor(icon, ColorType.KEY_TEXT);
         }

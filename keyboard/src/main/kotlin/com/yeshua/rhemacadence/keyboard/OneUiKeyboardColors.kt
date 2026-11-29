@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+package com.yeshua.rhemacadence.keyboard
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.TypedArray
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
+import android.view.View
+import android.widget.ImageView
+import androidx.annotation.ColorInt
+import androidx.core.graphics.BlendModeColorFilterCompat
+import androidx.core.graphics.BlendModeCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.drawable.toDrawable
+import helium314.keyboard.keyboard.KeyboardTheme
+import helium314.keyboard.latin.R
+import helium314.keyboard.latin.common.ColorType
+import helium314.keyboard.latin.common.ColorType.*
+import helium314.keyboard.latin.common.Colors
+import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.utils.ResourceUtils
+
+/**
+ * [Colors] implementation rendering One UI 9 / 9.5, 4 High-Contrast, and Theme Park palettes
+ * with pure Android rounded-card drawables and SRC_IN icon tinting (no PorterDuff.MULTIPLY on key cards).
+ */
+class OneUiKeyboardColors(
+    context: Context,
+    val spec: OneUiPaletteSpec,
+    override val hasKeyBorders: Boolean,
+    private val followSystemNightMode: Boolean = false,
+    private var keyboardBackground: Drawable? = null,
+) : Colors {
+
+    override val themeStyle: String = KeyboardTheme.STYLE_ROUNDED
+
+    private val initialNightMode: Boolean = ResourceUtils.isNight(context.resources)
+    private var backgroundSetupDone = false
+
+    val effectiveFillAlphaPercent: Int =
+        if (spec.isHighContrast) 100
+        else spec.keyFillAlphaPercent.coerceIn(CustomThemeColors.MIN_ALPHA_PERCENT, CustomThemeColors.MAX_ALPHA_PERCENT)
+
+    val effectiveKeyCapStyle: OneUiKeyCapStyle =
+        if (spec.isHighContrast) OneUiKeyCapStyle.DEFAULT else spec.keyCapStyle
+
+    private val toolbarBadgeColor: Int = spec.toolbarBadge
+
+    private val toolbarKeyStateList: ColorStateList = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_activated), intArrayOf(-android.R.attr.state_activated)),
+        intArrayOf(spec.toolbarIcon, ColorUtils.setAlphaComponent(spec.toolbarIcon, 140)),
+    )
+
+    private val iconColorFilters = HashMap<Int, android.graphics.ColorFilter?>()
+
+    override fun haveColorsChanged(context: Context): Boolean =
+        followSystemNightMode && ResourceUtils.isNight(context.resources) != initialNightMode
+
+    override fun getToolbarIconBadgeColor(): Int = toolbarBadgeColor
+
+    override fun useExactPaletteTextColors(): Boolean = true
+
+    override fun useNormalKeyStyleForPunctuation(): Boolean = spec.punctuationUsesNormalKeyStyle
+
+    override fun getNumberRowTextColor(): Int? = spec.numberRowText
+
+    @ColorInt
+    override fun get(color: ColorType): Int = when (color) {
+        MAIN_BACKGROUND, NAVIGATION_BAR -> spec.canvasBackground
+        STRIP_BACKGROUND -> spec.stripBackground
+        AUTOFILL_BACKGROUND_CHIP -> spec.keyFill
+        TOOL_BAR_KEY -> spec.toolbarIcon
+        TOOL_BAR_KEY_ENABLED_BACKGROUND -> spec.accent
+        TOOL_BAR_EXPAND_KEY -> spec.toolbarIcon
+        TOOL_BAR_EXPAND_KEY_BACKGROUND -> spec.toolbarBadge
+
+        KEY_BACKGROUND -> spec.keyFill
+        KEY_TEXT -> spec.keyText
+        KEY_HINT_TEXT -> spec.keyHintText
+
+        FUNCTIONAL_KEY_BACKGROUND -> spec.functionalFill
+        FUNCTIONAL_KEY_TEXT -> spec.functionalText
+        KEY_ICON -> spec.functionalText
+        SHIFT_KEY_ICON -> spec.activeShiftIcon
+
+        SPACE_BAR_BACKGROUND -> spec.spacebarFill
+        SPACE_BAR_TEXT -> spec.spacebarText
+
+        ACTION_KEY_BACKGROUND -> spec.actionFill
+        ACTION_KEY_ICON -> spec.actionIcon
+        ACTION_KEY_POPUP_KEYS_BACKGROUND -> spec.actionFill
+
+        SUGGESTED_WORD, SUGGESTION_TYPED_WORD, SUGGESTION_VALID_WORD -> spec.suggestionText
+        SUGGESTION_AUTO_CORRECT -> spec.suggestionAutoCorrectText
+        MORE_SUGGESTIONS_HINT -> spec.keyHintText
+        MORE_SUGGESTIONS_BACKGROUND -> spec.popupBackground
+        MORE_SUGGESTIONS_WORD_BACKGROUND -> spec.popupKeyFill
+
+        POPUP_KEYS_BACKGROUND -> spec.popupBackground
+        POPUP_KEY_TEXT, POPUP_KEY_ICON -> spec.popupKeyText
+
+        KEY_PREVIEW_BACKGROUND -> spec.keyPreviewBackground
+        KEY_PREVIEW_TEXT -> spec.keyPreviewText
+
+        GESTURE_TRAIL, GESTURE_PREVIEW -> spec.accent
+        CLIPBOARD_PIN, EMOJI_CATEGORY_SELECTED -> spec.accent
+        EMOJI_KEY_TEXT, EMOJI_SEARCH_TEXT -> spec.keyText
+        EMOJI_SEARCH_BACKGROUND -> spec.functionalFill
+        EMOJI_CATEGORY, REMOVE_SUGGESTION_ICON, ONE_HANDED_MODE_BUTTON -> spec.toolbarIcon
+        CLIPBOARD_SUGGESTION_BACKGROUND -> spec.keyFill
+        CLIPBOARD_SUGGESTION_ICON -> spec.keyText
+    }
+
+    override fun selectAndColorDrawable(attr: TypedArray, color: ColorType): Drawable = when (color) {
+        KEY_BACKGROUND -> buildKeyCardDrawable(attr.resources, KeySlot.NORMAL)
+        FUNCTIONAL_KEY_BACKGROUND -> buildKeyCardDrawable(attr.resources, KeySlot.FUNCTIONAL)
+        SPACE_BAR_BACKGROUND -> buildKeyCardDrawable(attr.resources, KeySlot.SPACEBAR)
+        ACTION_KEY_BACKGROUND, ACTION_KEY_POPUP_KEYS_BACKGROUND -> buildKeyCardDrawable(attr.resources, KeySlot.ACTION)
+        POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_WORD_BACKGROUND -> buildKeyCardDrawable(attr.resources, KeySlot.POPUP_KEY)
+        else -> buildKeyCardDrawable(attr.resources, KeySlot.NORMAL)
+    }
+
+    override fun selectActiveShiftBackground(context: Context): Drawable =
+        buildKeyCardDrawable(context.resources, KeySlot.ACTIVE_SHIFT)
+
+    override fun selectNumberRowKeyBackground(context: Context): Drawable? =
+        if (spec.numberRowFill != null) buildKeyCardDrawable(context.resources, KeySlot.NUMBER_ROW) else null
+
+    override fun setColor(drawable: Drawable, color: ColorType) {
+        if (color == TOOL_BAR_KEY) {
+            val mutated = DrawableCompat.wrap(drawable.mutate())
+            DrawableCompat.setTintMode(mutated, PorterDuff.Mode.SRC_IN)
+            DrawableCompat.setTintList(mutated, toolbarKeyStateList)
+            return
+        }
+        drawable.colorFilter = srcInFilter(get(color))
+    }
+
+    override fun setColor(view: ImageView, color: ColorType) {
+        if (color == TOOL_BAR_KEY) {
+            view.drawable?.let { setColor(it, color) }
+            view.imageTintMode = PorterDuff.Mode.SRC_IN
+            view.imageTintList = toolbarKeyStateList
+            return
+        }
+        view.imageTintList = null
+        view.colorFilter = srcInFilter(get(color))
+    }
+
+    override fun setBackground(view: View, color: ColorType) {
+        val res = view.resources
+        when (color) {
+            MAIN_BACKGROUND -> {
+                if (keyboardBackground != null) {
+                    if (!backgroundSetupDone && view.width > 0 && view.height > 0) {
+                        keyboardBackground = keyboardBackground!!
+                            .toBitmap(view.width, view.height)
+                            .toDrawable(res)
+                        backgroundSetupDone = true
+                    }
+                    view.background = keyboardBackground
+                } else {
+                    view.background = ColorDrawable(spec.canvasBackground)
+                }
+            }
+            STRIP_BACKGROUND -> {
+                if (view.id == R.id.suggestions_strip_toolbar_key && view.background != null) {
+                    view.background.clearColorFilter()
+                } else if (view is android.widget.ImageButton || view is ImageView || view is android.widget.TextView) {
+                    view.background = buildPressedOverlayDrawable(
+                        normalColor = Color.TRANSPARENT,
+                        pressedColor = spec.toolbarBadge,
+                        cornerDp = 16f,
+                        res = res,
+                    )
+                } else {
+                    view.background = ColorDrawable(spec.stripBackground)
+                }
+            }
+            CLIPBOARD_SUGGESTION_BACKGROUND -> {
+                val pill = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(res, 24f)
+                    setColor(spec.keyFill)
+                    val borderColor = spec.keyBorder ?: ColorUtils.setAlphaComponent(spec.accent, 110)
+                    setStroke(dpPx(res, 1f).coerceAtLeast(1), borderColor)
+                }
+                view.background = pill
+            }
+            KEY_PREVIEW_BACKGROUND -> {
+                val bg = view.background
+                if (bg != null) {
+                    bg.mutate().colorFilter = srcInFilter(spec.keyPreviewBackground)
+                } else {
+                    view.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(res, 10f)
+                        setColor(spec.keyPreviewBackground)
+                    }
+                }
+            }
+            POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND -> {
+                val panel = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(res, 12f)
+                    setColor(spec.popupBackground)
+                    val borderColor = spec.keyBorder ?: ColorUtils.setAlphaComponent(spec.keyText, 40)
+                    setStroke(dpPx(res, 1f).coerceAtLeast(1), borderColor)
+                }
+                view.background = panel
+            }
+            KEY_BACKGROUND -> view.background = buildKeyCardDrawable(res, KeySlot.NORMAL)
+            FUNCTIONAL_KEY_BACKGROUND -> view.background = buildKeyCardDrawable(res, KeySlot.FUNCTIONAL)
+            SPACE_BAR_BACKGROUND -> view.background = buildKeyCardDrawable(res, KeySlot.SPACEBAR)
+            ACTION_KEY_BACKGROUND -> view.background = buildKeyCardDrawable(res, KeySlot.ACTION)
+            MORE_SUGGESTIONS_WORD_BACKGROUND -> view.background = buildKeyCardDrawable(res, KeySlot.POPUP_KEY)
+            ONE_HANDED_MODE_BUTTON -> view.background = buildPressedOverlayDrawable(
+                normalColor = Color.TRANSPARENT,
+                pressedColor = spec.toolbarBadge,
+                cornerDp = 18f,
+                res = res,
+            )
+            else -> view.background = ColorDrawable(get(color))
+        }
+    }
+
+    private fun srcInFilter(@ColorInt colorInt: Int): android.graphics.ColorFilter? =
+        iconColorFilters.getOrPut(colorInt) {
+            BlendModeColorFilterCompat.createBlendModeColorFilterCompat(colorInt, BlendModeCompat.SRC_IN)
+        }
+
+    private enum class KeySlot {
+        NORMAL,
+        FUNCTIONAL,
+        SPACEBAR,
+        ACTION,
+        ACTIVE_SHIFT,
+        NUMBER_ROW,
+        POPUP_KEY,
+    }
+
+    private fun buildKeyCardDrawable(res: android.content.res.Resources, slot: KeySlot): StateListDrawable {
+        val (normalColor, pressedColor, rawBorderColor, rawBorderWidthDp) = when (slot) {
+            KeySlot.NORMAL -> Quad(spec.keyFill, spec.keyPressedFill, spec.keyBorder, spec.keyBorderWidthDp)
+            KeySlot.FUNCTIONAL -> Quad(spec.functionalFill, spec.functionalPressedFill, spec.functionalBorder, spec.functionalBorderWidthDp)
+            KeySlot.SPACEBAR -> Quad(spec.spacebarFill, spec.spacebarPressedFill, spec.spacebarBorder, spec.keyBorderWidthDp)
+            KeySlot.ACTION -> Quad(spec.actionFill, spec.actionPressedFill, spec.actionBorder, spec.actionBorderWidthDp)
+            KeySlot.ACTIVE_SHIFT -> Quad(spec.activeShiftFill, spec.activeShiftPressedFill, spec.activeShiftBorder, spec.activeShiftBorderWidthDp)
+            KeySlot.NUMBER_ROW -> Quad(
+                spec.numberRowFill ?: spec.keyFill,
+                spec.numberRowPressedFill ?: spec.keyPressedFill,
+                spec.numberRowBorder ?: spec.keyBorder,
+                spec.keyBorderWidthDp,
+            )
+            KeySlot.POPUP_KEY -> Quad(spec.popupKeyFill, spec.keyPressedFill, spec.keyBorder, spec.keyBorderWidthDp)
+        }
+
+        val showBorder = when {
+            spec.isHighContrast -> rawBorderColor != null && rawBorderWidthDp > 0f
+            effectiveKeyCapStyle == OneUiKeyCapStyle.OUTLINE ||
+                effectiveKeyCapStyle == OneUiKeyCapStyle.PILL_OUTLINE -> true
+            else -> hasKeyBorders && rawBorderColor != null && rawBorderWidthDp > 0f
+        }
+
+        val effectiveBorderColor = when {
+            !showBorder -> null
+            rawBorderColor != null -> rawBorderColor
+            slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT -> spec.accent
+            else -> spec.keyText
+        }
+
+        val effectiveBorderWidthDp = when {
+            !showBorder -> 0f
+            effectiveKeyCapStyle == OneUiKeyCapStyle.OUTLINE ||
+                effectiveKeyCapStyle == OneUiKeyCapStyle.PILL_OUTLINE -> 1.5f
+            rawBorderWidthDp > 0f -> rawBorderWidthDp
+            else -> 1f
+        }
+
+        val normalCard = createKeyCapCard(
+            res = res,
+            slot = slot,
+            fillColor = normalColor,
+            borderColor = effectiveBorderColor,
+            borderWidthDp = effectiveBorderWidthDp,
+            isPressed = false,
+        )
+        val pressedCard = createKeyCapCard(
+            res = res,
+            slot = slot,
+            fillColor = pressedColor,
+            borderColor = effectiveBorderColor,
+            borderWidthDp = effectiveBorderWidthDp,
+            isPressed = true,
+        )
+
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_empty, android.R.attr.state_pressed), pressedCard)
+            addState(intArrayOf(android.R.attr.state_empty), ColorDrawable(Color.TRANSPARENT))
+            addState(intArrayOf(android.R.attr.state_pressed), pressedCard)
+            addState(intArrayOf(), normalCard)
+        }
+    }
+
+    private fun createKeyCapCard(
+        res: android.content.res.Resources,
+        slot: KeySlot,
+        @ColorInt fillColor: Int,
+        @ColorInt borderColor: Int?,
+        borderWidthDp: Float,
+        isPressed: Boolean,
+    ): Drawable {
+        val isRestingBorderlessDefault =
+            !isPressed &&
+                !spec.isHighContrast &&
+                !spec.forceBorders &&
+                !hasKeyBorders &&
+                effectiveKeyCapStyle == OneUiKeyCapStyle.DEFAULT &&
+                (slot == KeySlot.NORMAL || slot == KeySlot.FUNCTIONAL || slot == KeySlot.NUMBER_ROW)
+
+        val resolvedFill = if (isRestingBorderlessDefault) {
+            Color.TRANSPARENT
+        } else {
+            applyKeyFillAlpha(fillColor, effectiveKeyCapStyle)
+        }
+
+        val radiusPx = dp(
+            res,
+            when (effectiveKeyCapStyle) {
+                OneUiKeyCapStyle.PILL_FILLED, OneUiKeyCapStyle.PILL_OUTLINE -> 20f
+                else -> 9f
+            },
+        )
+
+        val card: Drawable = when (effectiveKeyCapStyle) {
+            OneUiKeyCapStyle.SOFT_DEPTH -> {
+                val topShape = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(resolvedFill)
+                    if (borderColor != null && borderWidthDp > 0f) {
+                        setStroke(dpPx(res, borderWidthDp).coerceAtLeast(1), borderColor)
+                    }
+                }
+                if (isPressed) {
+                    topShape
+                } else {
+                    val lipColor = ColorUtils.blendARGB(fillColor, Color.BLACK, 0.32f)
+                    val lipShape = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radiusPx
+                        setColor(applyKeyFillAlpha(lipColor, OneUiKeyCapStyle.DEFAULT))
+                    }
+                    LayerDrawable(arrayOf(lipShape, topShape)).apply {
+                        setLayerInset(1, 0, 0, 0, dpPx(res, 1.5f).coerceAtLeast(1))
+                    }
+                }
+            }
+
+            OneUiKeyCapStyle.GLASS -> {
+                val specularColor = ColorUtils.setAlphaComponent(borderColor ?: Color.WHITE, 72)
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(resolvedFill)
+                    setStroke(dpPx(res, 1f).coerceAtLeast(1), specularColor)
+                }
+            }
+
+            OneUiKeyCapStyle.BOTTOM_BORDER -> {
+                val barColor = when {
+                    slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT -> spec.accent
+                    borderColor != null -> borderColor
+                    else -> spec.accent
+                }
+                val barShape = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(barColor)
+                }
+                val faceShape = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(resolvedFill)
+                }
+                LayerDrawable(arrayOf(barShape, faceShape)).apply {
+                    setLayerInset(1, 0, 0, 0, dpPx(res, 2f).coerceAtLeast(2))
+                }
+            }
+
+            OneUiKeyCapStyle.OUTLINE, OneUiKeyCapStyle.PILL_OUTLINE -> {
+                val outlineFillAlpha = if (isPressed) 110 else 36
+                val outlineStrokeColor = borderColor ?: if (slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT) spec.accent else spec.keyText
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(ColorUtils.setAlphaComponent(fillColor, outlineFillAlpha))
+                    setStroke(dpPx(res, borderWidthDp.coerceAtLeast(1.5f)).coerceAtLeast(2), outlineStrokeColor)
+                }
+            }
+
+            OneUiKeyCapStyle.DEFAULT, OneUiKeyCapStyle.PILL_FILLED -> {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(resolvedFill)
+                    if (!isRestingBorderlessDefault && borderColor != null && borderWidthDp > 0f) {
+                        setStroke(dpPx(res, borderWidthDp).coerceAtLeast(1), borderColor)
+                    }
+                }
+            }
+        }
+
+        return InsetDrawable(card, 0)
+    }
+
+    @ColorInt
+    private fun applyKeyFillAlpha(@ColorInt color: Int, style: OneUiKeyCapStyle): Int {
+        if (spec.isHighContrast) return color
+        val percent = when (style) {
+            OneUiKeyCapStyle.GLASS -> minOf(effectiveFillAlphaPercent, 82)
+            else -> effectiveFillAlphaPercent
+        }
+        if (percent >= 100) return color
+        val alpha = ((Color.alpha(color) * percent) / 100f).toInt().coerceIn(0, 255)
+        return ColorUtils.setAlphaComponent(color, alpha)
+    }
+
+    private fun buildPressedOverlayDrawable(
+        @ColorInt normalColor: Int,
+        @ColorInt pressedColor: Int,
+        cornerDp: Float,
+        res: android.content.res.Resources,
+    ): StateListDrawable {
+        val radius = dp(res, cornerDp)
+        val normal = if (normalColor == Color.TRANSPARENT) {
+            ColorDrawable(Color.TRANSPARENT)
+        } else {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(normalColor)
+            }
+        }
+        val pressed = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(pressedColor)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun dp(res: android.content.res.Resources, dpValue: Float): Float =
+        dpValue * res.displayMetrics.density
+
+    private fun dpPx(res: android.content.res.Resources, dpValue: Float): Int =
+        (dpValue * res.displayMetrics.density + 0.5f).toInt()
+}

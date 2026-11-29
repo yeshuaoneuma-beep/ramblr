@@ -162,5 +162,10 @@ class KeyboardWrapperView @JvmOverloads constructor(
         stopOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.2f).toInt())
         switchOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.5f).toInt())
         resizeOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.8f).toInt())
+
+        val overflowPanel = findViewById<View?>(R.id.kb_overflow_tools_view)
+        if (overflowPanel != null && overflowPanel.visibility == VISIBLE) {
+            overflowPanel.layout(0, 0, width, keyboardView.measuredHeight)
+        }
     }
 }
