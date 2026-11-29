@@ -27,6 +27,8 @@ def valid_classes() -> dict[str, str]:
         classes[f"Lcom/k2fsa/sherpa/onnx/{owner};"] = block(("<init>", descriptor))
     for owner, members in VERIFY.REFLECTION_CONTRACT.items():
         classes[f"Lcom/trevornk/ramblr/{owner};"] = block(*members.items())
+    for owner_descriptor, members in VERIFY.LATINIME_JNI_DEX_CONTRACT.items():
+        classes[owner_descriptor] = block(*members.items())
     return classes
 
 
@@ -62,6 +64,22 @@ class R8ContractFixturesTest(unittest.TestCase):
         classes["Lcom/trevornk/ramblr/SelfUpdatePrefs;"] = block(
             ("INSTANCE", "Lcom/trevornk/ramblr/SelfUpdatePrefs;"),
             ("isNotifyEnabled", "(Landroid/content/Context;)V"))
+        self.assert_rejected(classes)
+
+    def test_rejects_missing_latinime_personalization_field(self):
+        classes = valid_classes()
+        owner = "Lcom/android/inputmethod/latin/utils/WordInputEventForPersonalization;"
+        fields = dict(VERIFY.LATINIME_JNI_DEX_CONTRACT[owner])
+        fields.pop("mTargetWord")
+        classes[owner] = block(*fields.items())
+        self.assert_rejected(classes)
+
+    def test_rejects_retyped_latinime_native_method(self):
+        classes = valid_classes()
+        owner = "Lcom/android/inputmethod/latin/BinaryDictionary;"
+        methods = dict(VERIFY.LATINIME_JNI_DEX_CONTRACT[owner])
+        methods["openNative"] = "(Ljava/lang/String;)J"
+        classes[owner] = block(*methods.items())
         self.assert_rejected(classes)
 
 

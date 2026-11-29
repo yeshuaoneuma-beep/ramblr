@@ -9,6 +9,7 @@ import android.Manifest
 import android.content.Context
 import android.provider.UserDictionary
 import android.util.LruCache
+import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.emoji.SupportedEmojis
 import helium314.keyboard.latin.DictionaryFacilitator.DictionaryInitializationListener
@@ -29,14 +30,18 @@ import helium314.keyboard.latin.dictionary.ExpandableBinaryDictionary
 import helium314.keyboard.latin.dictionary.UserBinaryDictionary
 import helium314.keyboard.latin.permissions.PermissionsUtil
 import helium314.keyboard.latin.personalization.UserHistoryDictionary
+import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.SettingsValuesForSuggestion
+import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.JniUtils
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.SubtypeSettings
 import helium314.keyboard.latin.utils.SuggestionResults
 import helium314.keyboard.latin.utils.getSecondaryLocales
 import helium314.keyboard.latin.utils.locale
 import helium314.keyboard.latin.utils.prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +51,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Facilitates interaction with different kinds of dictionaries. Provides APIs
@@ -79,6 +86,24 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     private var mValidSpellingWordWriteCache: LruCache<String, Boolean>? = null
 
     private val scope = CoroutineScope(Dispatchers.Default)
+
+    @Volatile
+    private var lastMainDictStatus: MainDictStatus = MainDictStatus.UNKNOWN
+
+    @Volatile
+    private var lastMainDictError: String? = null
+
+    @Volatile
+    private var lastSubDictError: String? = null
+
+    private val activeMainDictLoads = AtomicInteger(0)
+    private val loadGeneration = AtomicLong(0L)
+
+    override fun getMainDictStatus(): MainDictStatus = lastMainDictStatus
+
+    override fun getLastMainDictError(): String? = lastMainDictError
+
+    override fun getLastSubDictError(): String? = lastSubDictError
 
     override fun setValidSpellingWordReadCache(cache: LruCache<String, Boolean>) {
         mValidSpellingWordReadCache = cache
@@ -115,6 +140,12 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     }
 
     override fun usesSameSettings(locales: List<Locale>, contacts: Boolean, apps: Boolean, personalization: Boolean): Boolean {
+        if (lastMainDictStatus == MainDictStatus.ERROR &&
+            JniUtils.isNativeLibraryLoaded() &&
+            activeMainDictLoads.get() == 0
+        ) {
+            return false
+        }
         val dictGroup = dictionaryGroups[0] // settings are the same for all groups
         return contacts == dictGroup.hasDict(Dictionary.TYPE_CONTACTS)
                 && apps == dictGroup.hasDict(Dictionary.TYPE_APPS)
@@ -136,6 +167,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         listener: DictionaryInitializationListener?
     ) {
         Log.i(TAG, "resetDictionaries, force reloading main dictionary: $forceReloadMainDictionary")
+        lastSubDictError = null
 
         val locales = getUsedLocales(newLocale, context)
 
@@ -157,6 +189,9 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             dictionaryGroups = newDictionaryGroups
             if (hasAtLeastOneUninitializedMainDictionary()) {
                 asyncReloadUninitializedMainDictionaries(context, locales, listener)
+            } else if (hasAtLeastOneInitializedMainDictionary()) {
+                lastMainDictStatus = MainDictStatus.LOADED
+                lastMainDictError = null
             }
         }
 
@@ -200,7 +235,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             // create new or re-use already loaded main dict
             val mainDict: Dictionary?
             if (forceReload || oldDictGroupForLocale == null
-                || !oldDictGroupForLocale.hasDict(Dictionary.TYPE_MAIN)
+                || oldDictGroupForLocale.getDict(Dictionary.TYPE_MAIN)?.isInitialized != true
             ) {
                 mainDict = null // null main dicts will be loaded later in asyncReloadUninitializedMainDictionaries
             } else {
@@ -233,30 +268,75 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     private fun asyncReloadUninitializedMainDictionaries(
         context: Context, locales: Collection<Locale>, listener: DictionaryInitializationListener?
     ) {
+        val generation = loadGeneration.incrementAndGet()
+        activeMainDictLoads.incrementAndGet()
+        lastMainDictStatus = MainDictStatus.LOADING
+        lastMainDictError = null
         val latchForWaitingLoadingMainDictionary = CountDownLatch(1)
         mLatchForWaitingLoadingMainDictionaries = latchForWaitingLoadingMainDictionary
         scope.launch {
+            val pendingResults = mutableListOf<Pair<DictionaryGroup, DictionaryFactory.MainDictLoadResult>>()
             try {
-                val useEmojiDict = Settings.getValues().mSuggestEmojis
-                val dictGroupsWithNewMainDict = locales.mapNotNull {
-                    val dictionaryGroup = findDictionaryGroupWithLocale(dictionaryGroups, it)
+                val useEmojiDict = Settings.getValues()?.mSuggestEmojis ?: Defaults.PREF_SUGGEST_EMOJIS
+                val currentGroups = synchronized(this@DictionaryFacilitatorImpl) { dictionaryGroups }
+                for (locale in locales) {
+                    val dictionaryGroup = findDictionaryGroupWithLocale(currentGroups, locale)
                     if (dictionaryGroup == null) {
-                        Log.w(TAG, "Expected a dictionary group for $it but none found")
-                        return@mapNotNull null // This should never happen
+                        Log.w(TAG, "Expected a dictionary group for $locale but none found")
+                        continue
                     }
-                    if (dictionaryGroup.getDict(Dictionary.TYPE_MAIN)?.isInitialized == true) null
-                    else dictionaryGroup to DictionaryFactory.createMainDictionaryCollection(context, it, useEmojiDict)
+                    if (dictionaryGroup.getDict(Dictionary.TYPE_MAIN)?.isInitialized == true) {
+                        continue
+                    }
+                    val loadResult = DictionaryFactory.createMainDictionaryCollectionWithDiagnostics(
+                        context, locale, useEmojiDict
+                    )
+                    pendingResults.add(dictionaryGroup to loadResult)
                 }
-                synchronized(this) {
-                    dictGroupsWithNewMainDict.forEach { (dictGroup, mainDict) ->
-                        dictGroup.setMainDict(mainDict)
+                synchronized(this@DictionaryFacilitatorImpl) {
+                    if (generation == loadGeneration.get()) {
+                        pendingResults.forEach { (dictGroup, loadResult) ->
+                            dictGroup.setMainDict(loadResult.collection)
+                        }
+                        if (hasAtLeastOneInitializedMainDictionary()) {
+                            lastMainDictStatus = MainDictStatus.LOADED
+                            lastMainDictError = null
+                        } else {
+                            val failure = selectPrimaryFailure(pendingResults.map { it.second })
+                            lastMainDictStatus = failure?.status ?: MainDictStatus.ERROR
+                            lastMainDictError = failure?.error ?: "Main dictionary not initialized"
+                        }
+                    } else {
+                        pendingResults.forEach { (_, loadResult) ->
+                            runCatching { loadResult.collection.close() }
+                        }
                     }
                 }
-
-                listener?.onUpdateMainDictionaryAvailability(hasAtLeastOneInitializedMainDictionary())
-                latchForWaitingLoadingMainDictionary.countDown()
+            } catch (e: CancellationException) {
+                pendingResults.forEach { (_, loadResult) ->
+                    runCatching { loadResult.collection.close() }
+                }
+                throw e
             } catch (e: Throwable) {
+                pendingResults.forEach { (_, loadResult) ->
+                    runCatching { loadResult.collection.close() }
+                }
                 Log.e(TAG, "could not initialize main dictionaries for $locales", e)
+                synchronized(this@DictionaryFacilitatorImpl) {
+                    if (generation == loadGeneration.get()) {
+                        lastMainDictStatus = MainDictStatus.ERROR
+                        lastMainDictError = formatThrowable(e)
+                    }
+                }
+            } finally {
+                activeMainDictLoads.decrementAndGet()
+                try {
+                    listener?.onUpdateMainDictionaryAvailability(hasAtLeastOneInitializedMainDictionary())
+                } catch (e: Throwable) {
+                    Log.e(TAG, "onUpdateMainDictionaryAvailability listener failed", e)
+                } finally {
+                    latchForWaitingLoadingMainDictionary.countDown()
+                }
             }
         }
     }
@@ -265,6 +345,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         onFinishInput() // the dictionaries will save updates to file
         val dictionaryGroupsToClose: List<DictionaryGroup>
         synchronized(this) {
+            loadGeneration.incrementAndGet()
             dictionaryGroupsToClose = dictionaryGroups
             dictionaryGroups = listOf(DictionaryGroup())
         }
@@ -273,6 +354,35 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 dictionaryGroup.closeDict(dictType)
             }
         }
+    }
+
+    private fun createSubDict(
+        dictType: String, context: Context, locale: Locale, dictFile: File?, dictNamePrefix: String
+    ): ExpandableBinaryDictionary? {
+        return try {
+            when (dictType) {
+                Dictionary.TYPE_USER_HISTORY -> UserHistoryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
+                Dictionary.TYPE_USER -> UserBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
+                Dictionary.TYPE_CONTACTS -> ContactsBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
+                Dictionary.TYPE_APPS -> AppsBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
+                else -> throw IllegalArgumentException("unknown dictionary type $dictType")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            recordSubDictError(dictType, e)
+            null
+        } catch (e: LinkageError) {
+            recordSubDictError(dictType, e)
+            null
+        }
+    }
+
+    private fun recordSubDictError(dictType: String, error: Throwable) {
+        Log.e(TAG, "Cannot create dictionary: $dictType", error)
+        val entry = "$dictType: ${formatThrowable(error)}"
+        val previous = lastSubDictError
+        lastSubDictError = if (previous.isNullOrBlank()) entry else "$previous; $entry"
     }
 
     // The main dictionaries are loaded asynchronously. Don't cache the return value of these methods.
@@ -621,23 +731,26 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         // HACK: This threshold is being used when adding a capitalized entry in the User History dictionary.
         private const val CAPITALIZED_FORM_MAX_PROBABILITY_FOR_INSERT = 140
 
-        private fun createSubDict(
-            dictType: String, context: Context, locale: Locale, dictFile: File?, dictNamePrefix: String
-        ): ExpandableBinaryDictionary? {
-            try {
-                return when (dictType) {
-                    Dictionary.TYPE_USER_HISTORY -> UserHistoryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
-                    Dictionary.TYPE_USER -> UserBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
-                    Dictionary.TYPE_CONTACTS -> ContactsBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
-                    Dictionary.TYPE_APPS -> AppsBinaryDictionary.getDictionary(context, locale, dictFile, dictNamePrefix)
-                    else -> throw IllegalArgumentException("unknown dictionary type $dictType")
+        private fun formatThrowable(t: Throwable): String {
+            val msg = t.message?.trim()
+            return if (msg.isNullOrEmpty()) t.javaClass.simpleName else "${t.javaClass.simpleName}: $msg"
+        }
+
+        private fun selectPrimaryFailure(
+            results: List<DictionaryFactory.MainDictLoadResult>
+        ): DictionaryFactory.MainDictLoadResult? {
+            if (results.isEmpty()) return null
+            val rank = { status: MainDictStatus ->
+                when (status) {
+                    MainDictStatus.ERROR -> 3
+                    MainDictStatus.INVALID_DICT -> 2
+                    MainDictStatus.MISSING_ASSET -> 1
+                    MainDictStatus.UNKNOWN,
+                    MainDictStatus.LOADING,
+                    MainDictStatus.LOADED -> 0
                 }
-            } catch (e: SecurityException) {
-                Log.e(TAG, "Cannot create dictionary: $dictType", e)
-            } catch (e: IllegalArgumentException) {
-                Log.e(TAG, "Cannot create dictionary: $dictType", e)
             }
-            return null
+            return results.maxByOrNull { rank(it.status) }
         }
 
         private fun findDictionaryGroupWithLocale(dictGroups: List<DictionaryGroup>?, locale: Locale): DictionaryGroup? {
@@ -646,18 +759,24 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
         private fun getUsedLocales(mainLocale: Locale, context: Context): Collection<Locale> {
             val locales = hashSetOf(mainLocale)
-            // adding secondary locales is a bit tricky since they depend on the subtype
-            // but usually this is called with the selected subtype locale
-            val selectedSubtype = SubtypeSettings.getSelectedSubtype(context.prefs())
-            if (selectedSubtype.locale() == mainLocale) {
-                locales.addAll(getSecondaryLocales(selectedSubtype.extraValue))
-            } else {
-                // probably we're called from the spell checker when using a different app as keyboard
-                // so best bet is adding all secondary locales for matching main locale
-                SubtypeSettings.getEnabledSubtypes(false).forEach {
-                    if (it.locale() == mainLocale)
-                        locales.addAll(getSecondaryLocales(it.extraValue))
+            try {
+                // adding secondary locales is a bit tricky since they depend on the subtype
+                // but usually this is called with the selected subtype locale
+                val selectedSubtype = SubtypeSettings.getSelectedSubtype(context.prefs())
+                if (selectedSubtype.locale() == mainLocale) {
+                    locales.addAll(getSecondaryLocales(selectedSubtype.extraValue))
+                } else {
+                    // probably we're called from the spell checker when using a different app as keyboard
+                    // so best bet is adding all secondary locales for matching main locale
+                    SubtypeSettings.getEnabledSubtypes(false).forEach {
+                        if (it.locale() == mainLocale)
+                            locales.addAll(getSecondaryLocales(it.extraValue))
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "SubtypeSettings unavailable while resolving used locales for $mainLocale", e)
             }
             return locales
         }
@@ -784,12 +903,14 @@ private class DictionaryGroup(
     private val scope = CoroutineScope(Dispatchers.IO)
 
     // words cannot be (permanently) removed from some dictionaries, so we use a blacklist for "removing" words
-    private val blacklistFile = if (context?.filesDir == null) null
-    else {
-        val file = File(context.filesDir.absolutePath + File.separator + "blacklists" + File.separator + locale.toLanguageTag() + ".txt")
-        if (file.isDirectory) file.delete() // this apparently was an issue in some versions
-        if (file.parentFile?.exists() == true || file.parentFile?.mkdirs() == true) file
-        else null
+    private val blacklistFile = context?.let { ctx ->
+        runCatching {
+            val baseDir = DeviceProtectedUtils.getFilesDir(ctx)
+            val file = File(baseDir.absolutePath + File.separator + "blacklists" + File.separator + locale.toLanguageTag() + ".txt")
+            if (file.isDirectory) file.delete() // this apparently was an issue in some versions
+            if (file.parentFile?.exists() == true || file.parentFile?.mkdirs() == true) file
+            else null
+        }.getOrNull()
     }
 
     private val blacklist = hashSetOf<String>().apply {

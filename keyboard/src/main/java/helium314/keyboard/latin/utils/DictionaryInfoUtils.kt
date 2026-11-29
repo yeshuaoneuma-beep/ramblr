@@ -63,9 +63,10 @@ object DictionaryInfoUtils {
         return sb.toString()
     }
 
-    // we cache the extracted dictionaries in filesDir, because actual cache might be cleared at
-    // any time, and we can't permanently check whether the dictionary still exists
-    fun getWordListCacheDirectory(context: Context): String = context.filesDir?.toString() + File.separator + "dicts"
+    // we cache the extracted dictionaries in filesDir (or device-protected filesDir under Direct Boot),
+    // because actual cache might be cleared at any time, and we can't permanently check whether the dictionary still exists
+    fun getWordListCacheDirectory(context: Context): String =
+        File(DeviceProtectedUtils.getFilesDir(context), ASSETS_DICTIONARY_FOLDER).absolutePath
 
     /** Reverse escaping done by replaceFileNameDangerousCharacters. */
     fun getWordListIdFromFileName(fname: String): String {
@@ -110,7 +111,9 @@ object DictionaryInfoUtils {
 
     @JvmStatic
     fun getCachedDictForLocaleAndType(locale: Locale, type: String, context: Context): File? =
-        getCachedDictsForLocale(locale, context).firstOrNull { it.name.substringBefore("_") == type }
+        getCachedDictsForLocale(locale, context).firstOrNull {
+            it.name == "$type.dict" || it.name.substringBefore("_") == type
+        }
 
     fun getCachedDictsForLocale(locale: Locale, context: Context) =
         getCacheDirectoryForLocale(locale, context)?.let { File(it).listFiles() }.orEmpty()

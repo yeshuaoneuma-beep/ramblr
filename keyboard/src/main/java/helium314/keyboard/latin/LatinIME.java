@@ -131,6 +131,8 @@ public class LatinIME extends InputMethodService implements
     public final UIHandler mHandler = new UIHandler(this);
     private final DictionaryFacilitator mDictionaryFacilitator =
             DictionaryFacilitatorProvider.getDictionaryFacilitator(false);
+    @Nullable
+    protected volatile String mLastFacilitatorResetError = null;
     final InputLogic mInputLogic = new InputLogic(this, this, mDictionaryFacilitator);
 
     // TODO: Move these {@link View}s to {@link KeyboardSwitcher}.
@@ -575,7 +577,14 @@ public class LatinIME extends InputMethodService implements
         mInputLogic.mSuggest.clearNextWordSuggestionsCache();
         mInputLogic.updateEmojiDictionary(locale);
         mStatsUtilsManager.onLoadSettings(this, currentSettingsValues);
+        onEngineStatusChanged();
     }
+
+    protected DictionaryFacilitator getDictionaryFacilitator() {
+        return mDictionaryFacilitator;
+    }
+
+    protected void onEngineStatusChanged() {}
 
     private void refreshPersonalizationDictionarySession(
             final SettingsValues currentSettingsValues) {
@@ -597,6 +606,7 @@ public class LatinIME extends InputMethodService implements
             mHandler.cancelWaitForDictionaryLoad();
             mHandler.postResumeSuggestions(false /* shouldDelay */);
         }
+        onEngineStatusChanged();
     }
 
     void resetDictionaryFacilitatorIfNecessary() {
@@ -639,9 +649,15 @@ public class LatinIME extends InputMethodService implements
             mDictionaryFacilitator.resetDictionaries(this, locale,
                 settingsValues.mUseContactsDictionary, settingsValues.mUseAppsDictionary,
                 settingsValues.mUsePersonalizedDicts, false, "", this);
+            mLastFacilitatorResetError = null;
         } catch (Throwable e) {
             // this should not happen, but in case it does we at least want to show a keyboard
+            final String message = e.getMessage();
+            mLastFacilitatorResetError = (message == null || message.trim().isEmpty())
+                    ? e.getClass().getSimpleName()
+                    : e.getClass().getSimpleName() + ": " + message.trim();
             Log.e(TAG, "Could not reset dictionary facilitator, please fix ASAP", e);
+            onEngineStatusChanged();
         }
         mInputLogic.mSuggest.setAutoCorrectionThreshold(settingsValues.mAutoCorrectionThreshold);
     }
@@ -651,9 +667,19 @@ public class LatinIME extends InputMethodService implements
      */
     /* package private */ void resetSuggestMainDict() {
         final SettingsValues settingsValues = mSettings.getCurrent();
-        mDictionaryFacilitator.resetDictionaries(this, mDictionaryFacilitator.getMainLocale(),
-                settingsValues.mUseContactsDictionary, settingsValues.mUseAppsDictionary,
-                settingsValues.mUsePersonalizedDicts, true, "", this);
+        try {
+            mDictionaryFacilitator.resetDictionaries(this, mDictionaryFacilitator.getMainLocale(),
+                    settingsValues.mUseContactsDictionary, settingsValues.mUseAppsDictionary,
+                    settingsValues.mUsePersonalizedDicts, true, "", this);
+            mLastFacilitatorResetError = null;
+        } catch (Throwable e) {
+            final String message = e.getMessage();
+            mLastFacilitatorResetError = (message == null || message.trim().isEmpty())
+                    ? e.getClass().getSimpleName()
+                    : e.getClass().getSimpleName() + ": " + message.trim();
+            Log.e(TAG, "Could not reset suggest main dictionary", e);
+            onEngineStatusChanged();
+        }
         mKeyboardSwitcher.setThemeNeedsReload(); // necessary for emoji search
         EmojiPalettesView.closeDictionaryFacilitator();
     }
@@ -777,7 +803,7 @@ public class LatinIME extends InputMethodService implements
     public void onCurrentInputMethodSubtypeChanged(InputMethodSubtype subtype) {
         // Note that the calling sequence of onCreate() and onCurrentInputMethodSubtypeChanged()
         // is not guaranteed. It may even be called at the same time on a different thread.
-        if (subtype.hashCode() == 0x7000000f) {
+        if (subtype == null || subtype.hashCode() == 0x7000000f || "dummy".equals(subtype.getExtraValue())) {
             // For some reason sometimes the system wants to set the dummy subtype, which messes with the currently enabled subtype.
             // Now that the dummy subtype has a fixed id, we can easily avoid enabling it.
             return;

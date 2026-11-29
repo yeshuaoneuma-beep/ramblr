@@ -13,6 +13,7 @@ interface RhemaKeyboardBridge {
     fun onEditorChanged(packageName: String?, inputType: Int, imeOptions: Int)
     fun onKeyboardHidden()
     fun isVoiceDictationAvailable(): Boolean
+    fun onEngineStatusUpdated(status: KeyboardEngineStatus) = Unit
 
     companion object {
         val NO_OP: RhemaKeyboardBridge = object : RhemaKeyboardBridge {

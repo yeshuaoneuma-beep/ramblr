@@ -12,6 +12,8 @@ import android.util.LruCache;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.yeshua.rhemacadence.keyboard.MainDictStatus;
+
 import helium314.keyboard.keyboard.Keyboard;
 import helium314.keyboard.latin.common.ComposedData;
 import helium314.keyboard.latin.dictionary.Dictionary;
@@ -118,6 +120,21 @@ public interface DictionaryFacilitator {
     /** main dictionaries are loaded asynchronously after resetDictionaries */
     void waitForLoadingMainDictionaries(final long timeout, final TimeUnit unit)
             throws InterruptedException;
+
+    @NonNull
+    default MainDictStatus getMainDictStatus() {
+        return hasAtLeastOneInitializedMainDictionary() ? MainDictStatus.LOADED : MainDictStatus.UNKNOWN;
+    }
+
+    @Nullable
+    default String getLastMainDictError() {
+        return null;
+    }
+
+    @Nullable
+    default String getLastSubDictError() {
+        return null;
+    }
 
     /** adds the word to user history dictionary, calls adjustConfindences, and might add it to personal dictionary if the setting is enabled */
     void addToUserHistory(final String suggestion, final boolean wasAutoCapitalized,

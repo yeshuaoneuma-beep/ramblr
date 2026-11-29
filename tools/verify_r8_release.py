@@ -76,6 +76,47 @@ REFLECTION_CONTRACT = {
     },
     "SelfUpdateCheckWorker$Companion": {"schedule": "(Landroid/content/Context;)V"},
 }
+LATINIME_JNI_CLASSES = (
+    "Lcom/android/inputmethod/latin/BinaryDictionary;",
+    "Lcom/android/inputmethod/latin/utils/BinaryDictionaryUtils;",
+    "Lcom/android/inputmethod/latin/DicTraverseSession;",
+    "Lcom/android/inputmethod/keyboard/ProximityInfo;",
+    "Lcom/android/inputmethod/latin/utils/WordInputEventForPersonalization;",
+)
+LATINIME_JNI_DEX_CONTRACT = {
+    "Lcom/android/inputmethod/latin/utils/WordInputEventForPersonalization;": {
+        "mTargetWord": "[I",
+        "mPrevWordsCount": "I",
+        "mPrevWordArray": "[[I",
+        "mIsPrevWordBeginningOfSentenceArray": "[Z",
+        "mTimestamp": "I",
+    },
+    "Lcom/android/inputmethod/latin/BinaryDictionary;": {
+        "openNative": "(Ljava/lang/String;JJZ)J",
+        "createOnMemoryNative": "(JLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)J",
+        "closeNative": "(J)V",
+        "getHeaderInfoNative": "(J[I[ILjava/util/ArrayList;Ljava/util/ArrayList;)V",
+        "getSuggestionsNative": "(JJJ[I[I[I[I[II[I[[I[ZI[I[I[I[I[I[I[F)V",
+        "getProbabilityNative": "(J[I)I",
+        "flushNative": "(JLjava/lang/String;)Z",
+        "flushWithGCNative": "(JLjava/lang/String;)Z",
+        "updateEntriesForInputEventsNative": "(J[Lcom/android/inputmethod/latin/utils/WordInputEventForPersonalization;I)I",
+    },
+    "Lcom/android/inputmethod/latin/utils/BinaryDictionaryUtils;": {
+        "createEmptyDictFileNative": "(Ljava/lang/String;JLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)Z",
+        "calcNormalizedScoreNative": "([I[II)F",
+        "setCurrentTimeForTestNative": "(I)I",
+    },
+    "Lcom/android/inputmethod/latin/DicTraverseSession;": {
+        "setDicTraverseSessionNative": "(Ljava/lang/String;J)J",
+        "initDicTraverseSessionNative": "(JJ[II)V",
+        "releaseDicTraverseSessionNative": "(J)V",
+    },
+    "Lcom/android/inputmethod/keyboard/ProximityInfo;": {
+        "setProximityInfoNative": "(IIIIII[II[I[I[I[I[I[F[F[F)J",
+        "releaseProximityInfoNative": "(J)V",
+    },
+}
 
 
 def fail(message: str) -> None:
@@ -90,14 +131,18 @@ def require(condition: bool, message: str) -> None:
 
 def source_checks() -> None:
     build = (ROOT / "app/build.gradle.kts").read_text()
+    keyboard_build = (ROOT / "keyboard/build.gradle.kts").read_text()
     props = (ROOT / "gradle.properties").read_text()
     rules = (ROOT / "app/proguard-rules.pro").read_text()
+    keyboard_rules = (ROOT / "keyboard/consumer-rules.pro").read_text()
     release_workflow = (ROOT / ".github/workflows/reproducible-build.yml").read_text()
     require("isMinifyEnabled = true" in build, "release minification is not enabled")
     require("isShrinkResources = true" in build, "release resource shrinking is not enabled")
     require('getDefaultProguardFile("proguard-android-optimize.txt")' in build,
             "release does not use the optimized Android R8 baseline")
     require('"proguard-rules.pro"' in build, "release does not load app R8 rules")
+    require('consumerProguardFiles("consumer-rules.pro")' in keyboard_build,
+            "keyboard module does not load consumer-rules.pro")
     require("android.r8.optimizedResourceShrinking=true" in props,
             "optimized resource shrinking is not enabled")
     require("app/build/outputs/mapping/*Release/mapping.txt" in release_workflow,
@@ -107,6 +152,13 @@ def source_checks() -> None:
         require(class_name in rules, f"missing JNI keep rule for {class_name}")
     for name in ("SelfUpdatePrefs", "SelfUpdateCheckWorker", "SelfUpdateSettingsActivity"):
         require(name in rules, f"missing reflection keep rule for {name}")
+    for descriptor in LATINIME_JNI_CLASSES:
+        class_name = descriptor[1:-1].replace("/", ".")
+        pattern = rf"-keep\s+class\s+{re.escape(class_name)}\s*\{{[^}}]*\*;\s*\}}"
+        require(
+            re.search(pattern, keyboard_rules) is not None,
+            f"missing LatinIME JNI keep rule in keyboard/consumer-rules.pro for {class_name}",
+        )
     print("source R8 configuration: PASS")
 
 
@@ -157,6 +209,19 @@ def verify_jni(apk: Path) -> None:
                     f"{apk}: native symbol missing for {descriptor}.{member}")
 
 
+def verify_latinime_jni(apk: Path) -> None:
+    dex = dex_bytes(apk)
+    latinime = archive_bytes(apk, "lib/arm64-v8a/libjni_latinime.so")
+    require(b"JNI_OnLoad" in latinime, f"{apk}: libjni_latinime.so missing JNI_OnLoad")
+    for descriptor in LATINIME_JNI_CLASSES:
+        jni_class_path = descriptor[1:-1].encode()
+        require(
+            jni_class_path in latinime,
+            f"{apk}: libjni_latinime.so missing RegisterNatives path {jni_class_path.decode()}",
+        )
+        require(descriptor.encode() in dex, f"{apk}: missing LatinIME JNI class {descriptor}")
+
+
 def mapping_class_block(text: str, class_name: str) -> str:
     match = re.search(
         rf"^{re.escape(class_name)} -> {re.escape(class_name)}:\n(.*?)(?=^[^ \t].* -> .*:$|\Z)",
@@ -171,7 +236,7 @@ def mapping_class_block(text: str, class_name: str) -> str:
 def verify_mapping(mapping: Path) -> None:
     text = mapping.read_text()
     require("# compiler: R8" in text, f"{mapping}: R8 marker absent")
-    for descriptor in JNI_SURFACES:
+    for descriptor in tuple(JNI_SURFACES) + LATINIME_JNI_CLASSES:
         class_name = descriptor[1:-1].replace("/", ".")
         mapping_class_block(text, class_name)
 
@@ -228,6 +293,18 @@ def verify_dex_contract_from_classes(classes: dict[str, str], github: bool) -> N
         block = classes.get(descriptor)
         require(block is not None and signature in dexdump_members(block).get("<init>", set()),
                 f"JNI constructor missing or descriptor changed: {class_name}{signature}")
+    for descriptor, required_members in LATINIME_JNI_DEX_CONTRACT.items():
+        block = classes.get(descriptor)
+        if block is None:
+            fail(f"LatinIME JNI class missing: {descriptor}")
+        assert block is not None
+        members = dexdump_members(block)
+        for member, member_descriptor in required_members.items():
+            require(
+                member_descriptor in members.get(member, set()),
+                f"LatinIME JNI member missing, renamed, or retyped in owner {descriptor}: "
+                f"{member} {member_descriptor}",
+            )
     if github:
         for owner, required_members in REFLECTION_CONTRACT.items():
             block = classes.get(f"Lcom/trevornk/ramblr/{owner};")
@@ -265,6 +342,7 @@ def verify_variant(apk: Path, mapping: Path, github: bool) -> None:
         require((permission in permission_dump) == github,
                 f"{apk}: permission policy failure for {permission}")
     verify_jni(apk)
+    verify_latinime_jni(apk)
     verify_dex_contract(apk, github=github)
     verify_mapping(mapping)
     print(f"{'github' if github else 'storefront'} artifact policy and JNI surface: PASS")

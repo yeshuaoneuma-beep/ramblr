@@ -87,7 +87,11 @@ public class UserBinaryDictionary extends ExpandableBinaryDictionary {
     @Override
     public synchronized void close() {
         if (mObserver != null) {
-            mContext.getContentResolver().unregisterContentObserver(mObserver);
+            try {
+                mContext.getContentResolver().unregisterContentObserver(mObserver);
+            } catch (final Exception e) {
+                Log.w(TAG, "Failed to unregister UserDictionary observer", e);
+            }
             mObserver = null;
         }
         super.close();
@@ -147,7 +151,13 @@ public class UserBinaryDictionary extends ExpandableBinaryDictionary {
         } catch (IllegalArgumentException e) {
             // This may happen on some non-compliant devices where the declared API is JB+ but
             // the SHORTCUT column is not present for some reason.
-            addWordsFromProjectionLocked(PROJECTION_QUERY_WITHOUT_SHORTCUT, requestString, requestArguments);
+            try {
+                addWordsFromProjectionLocked(PROJECTION_QUERY_WITHOUT_SHORTCUT, requestString, requestArguments);
+            } catch (final Exception fallbackException) {
+                Log.w(TAG, "Cannot query UserDictionary without shortcut column", fallbackException);
+            }
+        } catch (final Exception e) {
+            Log.w(TAG, "Cannot query UserDictionary", e);
         }
     }
 
@@ -188,13 +198,14 @@ public class UserBinaryDictionary extends ExpandableBinaryDictionary {
             final int indexWord = cursor.getColumnIndex(Words.WORD);
             final int indexShortcut = hasShortcutColumn ? cursor.getColumnIndex(Words.SHORTCUT) : 0;
             final int indexFrequency = cursor.getColumnIndex(Words.FREQUENCY);
+            if (indexWord < 0 || indexFrequency < 0) return;
             while (!cursor.isAfterLast()) {
                 final String word = cursor.getString(indexWord);
-                final String shortcut = hasShortcutColumn ? cursor.getString(indexShortcut) : null;
+                final String shortcut = (hasShortcutColumn && indexShortcut >= 0) ? cursor.getString(indexShortcut) : null;
                 final int frequency = cursor.getInt(indexFrequency);
                 final int adjustedFrequency = scaleFrequencyFromDefaultToLatinIme(frequency);
                 // Safeguard against adding really long words.
-                if (word.length() <= MAX_WORD_LENGTH) {
+                if (word != null && word.length() <= MAX_WORD_LENGTH) {
                     runGCIfRequiredLocked(true /* mindsBlockByGC */);
                     addUnigramLocked(word, adjustedFrequency, null /* shortcutTarget */,
                             0 /* shortcutFreq */, false /* isNotAWord */,
