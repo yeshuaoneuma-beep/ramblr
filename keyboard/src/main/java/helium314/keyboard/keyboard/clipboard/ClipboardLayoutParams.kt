@@ -35,9 +35,9 @@ class ClipboardLayoutParams(ctx: Context) {
 
         val rowCount = KeyboardParams.DEFAULT_KEYBOARD_ROWS + if (sv.mShowsNumberRow) 1 else 0
         bottomRowKeyboardHeight = (defaultKeyboardHeight - bottomPadding - topPadding) / rowCount - keyVerticalGap / 2
-        // height calculation is not good enough, probably also because keyboard top padding might be off by a pixel (see KeyboardParser)
+        // bottom_row_keyboard is hidden in K2.4C Samsung-style Clipboard, so the 3-column grid uses full height.
         val offset = 1.25f * res.displayMetrics.density * sv.mKeyboardHeightScale
-        listHeight = defaultKeyboardHeight - bottomRowKeyboardHeight - bottomPadding + offset.toInt()
+        listHeight = (defaultKeyboardHeight - bottomPadding + offset.toInt()).coerceAtLeast(1)
     }
 
     fun setListProperties(recycler: RecyclerView) {

@@ -758,7 +758,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private fun buildHighContrastContent(): LinearLayout {
         val root = vertical(0, 0)
 
-        val (hcRow, hcSwitch) = KeyboardSettingsPickers.switchRow(
+        val (hcRow, hcToggle) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "High contrast keyboard",
             subtitle = "Override theme colors with high-visibility key palettes",
@@ -802,8 +802,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                     ) {
                         // In-place selection update: never calls renderPage() so open IME stays visible.
                         KeyboardSettingsController.setHighContrastPalette(this, palette)
-                        if (!hcSwitch.isChecked) {
-                            hcSwitch.isChecked = true
+                        if (!hcToggle.isChecked) {
+                            hcToggle.isChecked = true
                             KeyboardSettingsController.setHighContrastEnabled(this, true)
                         }
                         tileHandles.forEach { (p, h) -> h.updateSelected(p == palette) }
@@ -1375,9 +1375,11 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             setPadding(dp(24), dp(14), dp(24), dp(16))
         }
         resetRow.addView(
-            KeyboardSettingsPickers.buildPillButton(this, "Reset") {
+            KeyboardSettingsPickers.buildPillButton(this, "Reset", primary = false) {
                 KeyboardSettingsController.setKeyboardHeightScale(this, 1.0f)
                 KeyboardSettingsController.setSidePaddingScale(this, 0f)
+                KeyboardSettingsController.setDockedBottomOffsetDp(this, 0)
+                KeyboardSettingsController.resetFloatingGeometry(this)
                 if (!KeyboardSettingsController.isHighContrastEnabled(this)) {
                     KeyboardSettingsController.setFloatingAlphaPercent(
                         this,

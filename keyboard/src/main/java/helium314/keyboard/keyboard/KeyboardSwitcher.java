@@ -14,17 +14,22 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AnimationUtils;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodSubtype;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -32,18 +37,27 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.BlendModeColorFilterCompat;
+import androidx.core.graphics.BlendModeCompat;
+import androidx.core.graphics.ColorUtils;
 
+import com.yeshua.rhemacadence.keyboard.EmojiSearchEngine;
 import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView;
 import com.yeshua.rhemacadence.keyboard.KeyboardResizeOverlayView;
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME;
 
 import helium314.keyboard.event.Event;
+import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.clipboard.ClipboardHistoryView;
 import helium314.keyboard.keyboard.emoji.EmojiPalettesView;
 import helium314.keyboard.keyboard.internal.KeyboardState;
 import helium314.keyboard.keyboard.internal.LayoutDirective;
 import helium314.keyboard.keyboard.internal.ShiftMode;
 import helium314.keyboard.keyboard.internal.keyboard_parser.EmojiParserKt;
+import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
+import helium314.keyboard.latin.AudioAndHapticFeedbackManager;
 import helium314.keyboard.latin.CapsMode;
 import helium314.keyboard.latin.InputView;
 import helium314.keyboard.latin.KeyboardWrapperView;
@@ -53,6 +67,7 @@ import helium314.keyboard.latin.RichInputMethodManager;
 import helium314.keyboard.latin.RichInputMethodSubtype;
 import helium314.keyboard.latin.common.ColorType;
 import helium314.keyboard.latin.common.Colors;
+import helium314.keyboard.latin.common.Constants;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.settings.SettingsKt;
 import helium314.keyboard.latin.settings.SettingsValues;
@@ -69,6 +84,8 @@ import helium314.keyboard.latin.utils.ScriptUtils;
 import helium314.keyboard.latin.utils.SubtypeUtilsAdditional;
 import helium314.keyboard.latin.utils.ToolbarMode;
 
+import java.util.List;
+
 import kotlin.Unit;
 
 public final class KeyboardSwitcher {
@@ -83,6 +100,14 @@ public final class KeyboardSwitcher {
     private LinearLayout mClipboardStripView;
     private HorizontalScrollView mClipboardStripScrollView;
     private SuggestionStripView mSuggestionStripView;
+    private LinearLayout mStripRow;
+    private View mOneHandedRailTopCap;
+    private View mDockedBottomSpacer;
+    private LinearLayout mEmojiSearchPanel;
+    private TextView mEmojiSearchQueryView;
+    private LinearLayout mEmojiSearchResultsRow;
+    private boolean mEmojiSearchActive = false;
+    private String mEmojiSearchQuery = "";
     private FrameLayout mStripContainer;
     private ClipboardHistoryView mClipboardHistoryView;
     private KeyboardOverflowPanelView mOverflowToolsView;
@@ -199,7 +224,8 @@ public final class KeyboardSwitcher {
     }
 
     public void onHideWindow() {
-        dismissOverflowToolsPanel();
+        exitEmojiSearchMode(false);
+        dismissOverflowToolsPanelImmediate();
         dismissResizeOverlay();
         if (mKeyboardView != null) {
             mKeyboardView.onHideWindow();
@@ -253,6 +279,9 @@ public final class KeyboardSwitcher {
             @NonNull final KeyboardSwitchState toggleState) {
         final int visibility = isImeSuppressedByHardwareKeyboard(settingsValues, toggleState) ? View.GONE : View.VISIBLE;
         final int stripVisibility = mLatinIME.hasSuggestionStripView()? View.VISIBLE : View.GONE;
+        if (mStripRow != null) {
+            mStripRow.setVisibility(isShowingResizeOverlay() && settingsValues.mIsFloatingKeyboard ? View.GONE : View.VISIBLE);
+        }
         mStripContainer.setVisibility(stripVisibility);
         PointerTracker.switchTo(mKeyboardView);
         mKeyboardView.setVisibility(visibility);
@@ -268,8 +297,9 @@ public final class KeyboardSwitcher {
         mSuggestionStripView.setVisibility(stripVisibility);
         mClipboardHistoryView.setVisibility(View.GONE);
         mClipboardHistoryView.stopClipboardHistory();
-        dismissOverflowToolsPanel();
+        dismissOverflowToolsPanelImmediate();
         updateOneHandedStripAlignment(settingsValues);
+        applyDockedBottomOffset(settingsValues);
     }
 
     @SuppressLint("RtlHardcoded")
@@ -277,20 +307,311 @@ public final class KeyboardSwitcher {
         if (mStripContainer == null) return;
         final ViewGroup.LayoutParams rawLp = mStripContainer.getLayoutParams();
         if (!(rawLp instanceof LinearLayout.LayoutParams lp)) return;
+        final boolean oneHandedActive = settingsValues.mOneHandedModeEnabled && !settingsValues.mIsFloatingKeyboard;
         final int targetWidth;
         final int targetGravity;
-        if (settingsValues.mOneHandedModeEnabled && !settingsValues.mIsFloatingKeyboard) {
+        if (oneHandedActive) {
             final Context ctx = mThemeContext != null ? mThemeContext : mStripContainer.getContext();
-            targetWidth = ResourceUtils.getKeyboardWidth(ctx, settingsValues);
-            targetGravity = settingsValues.mOneHandedModeGravity == Gravity.LEFT ? Gravity.LEFT : Gravity.RIGHT;
+            final int totalWidth = ResourceUtils.getDefaultKeyboardWidth(ctx);
+            targetWidth = Math.min(totalWidth, ResourceUtils.getKeyboardWidth(ctx, settingsValues));
+            final int spareWidth = Math.max(0, totalWidth - targetWidth);
+            final boolean dockedLeft = settingsValues.mOneHandedModeGravity == Gravity.LEFT;
+            targetGravity = Gravity.NO_GRAVITY;
+
+            if (mOneHandedRailTopCap != null) {
+                final ViewGroup.LayoutParams capRawLp = mOneHandedRailTopCap.getLayoutParams();
+                if (capRawLp instanceof LinearLayout.LayoutParams capLp) {
+                    capLp.width = spareWidth;
+                    capLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    mOneHandedRailTopCap.setLayoutParams(capLp);
+                }
+                mOneHandedRailTopCap.setVisibility(spareWidth > 0 ? View.VISIBLE : View.GONE);
+                final Colors colors = settingsValues.mColors;
+                final int railFill;
+                if (colors instanceof OneUiKeyboardColors oneUiColors) {
+                    railFill = oneUiColors.getSideDockRailColor();
+                } else {
+                    final int canvas = colors.get(ColorType.MAIN_BACKGROUND);
+                    railFill = ColorUtils.calculateLuminance(canvas) < 0.45 ? 0xFF24262B : 0xFFDDE1E8;
+                }
+                mOneHandedRailTopCap.setBackgroundColor(railFill);
+
+                if (mStripRow != null) {
+                    final int capIndex = mStripRow.indexOfChild(mOneHandedRailTopCap);
+                    final int stripIndex = mStripRow.indexOfChild(mStripContainer);
+                    if (dockedLeft && capIndex < stripIndex) {
+                        mStripRow.removeView(mOneHandedRailTopCap);
+                        mStripRow.addView(mOneHandedRailTopCap);
+                    } else if (!dockedLeft && capIndex > stripIndex) {
+                        mStripRow.removeView(mOneHandedRailTopCap);
+                        mStripRow.addView(mOneHandedRailTopCap, 0);
+                    }
+                }
+            }
         } else {
             targetWidth = ViewGroup.LayoutParams.MATCH_PARENT;
             targetGravity = Gravity.NO_GRAVITY;
+            if (mOneHandedRailTopCap != null) {
+                mOneHandedRailTopCap.setVisibility(View.GONE);
+            }
         }
         if (lp.width != targetWidth || lp.gravity != targetGravity) {
             lp.width = targetWidth;
             lp.gravity = targetGravity;
             mStripContainer.setLayoutParams(lp);
+        }
+    }
+
+    private void applyDockedBottomOffset(@Nullable final SettingsValues settingsValues) {
+        if (mDockedBottomSpacer == null || settingsValues == null) return;
+        final ViewGroup.LayoutParams lp = mDockedBottomSpacer.getLayoutParams();
+        if (!settingsValues.mIsFloatingKeyboard && settingsValues.mDockedBottomOffsetDp > 0) {
+            final float density = mDockedBottomSpacer.getResources().getDisplayMetrics().density;
+            final int heightPx = Math.max(0, Math.round(settingsValues.mDockedBottomOffsetDp * density));
+            if (lp != null && lp.height != heightPx) {
+                lp.height = heightPx;
+                mDockedBottomSpacer.setLayoutParams(lp);
+            }
+            if (settingsValues.mColors != null) {
+                settingsValues.mColors.setBackground(mDockedBottomSpacer, ColorType.MAIN_BACKGROUND);
+            }
+            mDockedBottomSpacer.setVisibility(View.VISIBLE);
+        } else {
+            if (lp != null && lp.height != 0) {
+                lp.height = 0;
+                mDockedBottomSpacer.setLayoutParams(lp);
+            }
+            mDockedBottomSpacer.setVisibility(View.GONE);
+        }
+    }
+
+    public int getDockedBottomSpacerHeight() {
+        if (mDockedBottomSpacer == null || mDockedBottomSpacer.getVisibility() != View.VISIBLE) {
+            return 0;
+        }
+        final int measured = mDockedBottomSpacer.getHeight();
+        if (measured > 0) return measured;
+        final ViewGroup.LayoutParams lp = mDockedBottomSpacer.getLayoutParams();
+        return lp != null ? Math.max(0, lp.height) : 0;
+    }
+
+    public int getMainKeyboardFrameWidth() {
+        return mMainKeyboardFrame != null ? mMainKeyboardFrame.getWidth() : 0;
+    }
+
+    public int getEmojiSearchPanelHeight() {
+        if (!mEmojiSearchActive || mEmojiSearchPanel == null || mEmojiSearchPanel.getVisibility() != View.VISIBLE) {
+            return 0;
+        }
+        return Math.max(0, mEmojiSearchPanel.getHeight());
+    }
+
+    public boolean isInEmojiSearchMode() {
+        return mEmojiSearchActive;
+    }
+
+    public void enterEmojiSearchMode() {
+        if (mEmojiSearchPanel == null || mLatinIME == null) return;
+        mEmojiSearchActive = true;
+        mEmojiSearchQuery = "";
+        mState.onResetKeyboardStateToAlphabet(mLatinIME.getCurrentAutoCapsState(), mLatinIME.getCurrentRecapitalizeState());
+        renderEmojiSearchPanel();
+        mEmojiSearchPanel.setVisibility(View.VISIBLE);
+    }
+
+    public void exitEmojiSearchMode(final boolean returnToEmojiPanel) {
+        if (!mEmojiSearchActive && (mEmojiSearchPanel == null || mEmojiSearchPanel.getVisibility() == View.GONE)) {
+            return;
+        }
+        mEmojiSearchActive = false;
+        mEmojiSearchQuery = "";
+        if (mEmojiSearchPanel != null) {
+            mEmojiSearchPanel.setVisibility(View.GONE);
+        }
+        if (returnToEmojiPanel) {
+            setEmojiKeyboard();
+        }
+    }
+
+    /**
+     * Handles typing keys locally while offline in-IME Emoji search is active so the host
+     * application's InputConnection is never mutated by search keywords.
+     *
+     * @return true if the event was consumed by emoji search, false to forward normally.
+     */
+    public boolean handleEmojiSearchEvent(@NonNull final Event event) {
+        if (!mEmojiSearchActive) return false;
+        final int code = event.getKeyCode();
+        if (code == KeyCode.EMOJI || code == KeyCode.ALPHA) {
+            exitEmojiSearchMode(code == KeyCode.EMOJI);
+            return true;
+        }
+        if (code == KeyCode.MORE_TOOLS || code == KeyCode.CLIPBOARD || code == KeyCode.VOICE_INPUT) {
+            exitEmojiSearchMode(false);
+            return false;
+        }
+        if (code == KeyCode.SHIFT || code == KeyCode.CAPS_LOCK
+                || code == KeyCode.SYMBOL || code == KeyCode.SYMBOL_ALPHA) {
+            mState.onEvent(event, mLatinIME.getCurrentAutoCapsState(), mLatinIME.getCurrentRecapitalizeState());
+            return true;
+        }
+        if (code == KeyCode.DELETE) {
+            if (!mEmojiSearchQuery.isEmpty()) {
+                final int prevIdx = mEmojiSearchQuery.offsetByCodePoints(mEmojiSearchQuery.length(), -1);
+                mEmojiSearchQuery = mEmojiSearchQuery.substring(0, prevIdx);
+                updateEmojiSearchResults();
+            }
+            return true;
+        }
+        if (code == Constants.CODE_ENTER) {
+            exitEmojiSearchMode(false);
+            return true;
+        }
+        final int cp = event.getCodePoint();
+        if (cp > 0 && !Character.isISOControl(cp)) {
+            mEmojiSearchQuery += new String(Character.toChars(cp));
+            updateEmojiSearchResults();
+            return true;
+        }
+        return true;
+    }
+
+    private void renderEmojiSearchPanel() {
+        if (mEmojiSearchPanel == null) return;
+        final Context ctx = mThemeContext != null ? mThemeContext : mEmojiSearchPanel.getContext();
+        final float density = ctx.getResources().getDisplayMetrics().density;
+        final SettingsValues sv = Settings.getValues();
+        final Colors colors = sv != null ? sv.mColors : null;
+        final int surfaceBg = colors != null ? colors.get(ColorType.STRIP_BACKGROUND) : 0xFF17191E;
+        final int pillBg = colors != null ? colors.get(ColorType.EMOJI_SEARCH_BACKGROUND) : 0xFF232730;
+        final int textColor = colors != null ? colors.get(ColorType.EMOJI_SEARCH_TEXT) : Color.WHITE;
+        final int iconColor = colors != null ? colors.get(ColorType.TOOL_BAR_KEY) : Color.WHITE;
+        final int hintColor = ColorUtils.setAlphaComponent(textColor, 150);
+
+        mEmojiSearchPanel.removeAllViews();
+        mEmojiSearchPanel.setBackgroundColor(surfaceBg);
+        final int padH = Math.round(8f * density);
+        final int padV = Math.round(6f * density);
+        mEmojiSearchPanel.setPadding(padH, padV, padH, padV);
+
+        // Row 1: Search bar (< | query text / hint | X clear)
+        final LinearLayout searchRow = new LinearLayout(ctx);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        final GradientDrawable barBg = new GradientDrawable();
+        barBg.setShape(GradientDrawable.RECTANGLE);
+        barBg.setCornerRadius(16f * density);
+        barBg.setColor(pillBg);
+        searchRow.setBackground(barBg);
+        searchRow.setPadding(Math.round(6f * density), Math.round(4f * density), Math.round(6f * density), Math.round(4f * density));
+
+        final ImageButton backBtn = new ImageButton(ctx, null, 0);
+        final int btnSize = Math.round(30f * density);
+        backBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSize, btnSize));
+        backBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        final int btnPad = Math.round(5f * density);
+        backBtn.setPadding(btnPad, btnPad, btnPad, btnPad);
+        backBtn.setBackgroundColor(Color.TRANSPARENT);
+        final Drawable backIcon = ContextCompat.getDrawable(ctx, R.drawable.kb_ic_chevron_left);
+        if (backIcon != null) {
+            final Drawable m = backIcon.mutate();
+            m.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(iconColor, BlendModeCompat.SRC_IN));
+            backBtn.setImageDrawable(m);
+        }
+        backBtn.setContentDescription(ctx.getString(R.string.kb_emoji_back_to_keyboard_desc));
+        backBtn.setOnClickListener(v -> {
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, v, HapticEvent.KEY_PRESS);
+            exitEmojiSearchMode(true);
+        });
+        searchRow.addView(backBtn);
+
+        mEmojiSearchQueryView = new TextView(ctx);
+        final LinearLayout.LayoutParams queryLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        queryLp.setMarginStart(Math.round(6f * density));
+        queryLp.setMarginEnd(Math.round(6f * density));
+        mEmojiSearchQueryView.setLayoutParams(queryLp);
+        mEmojiSearchQueryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        mEmojiSearchQueryView.setSingleLine(true);
+        mEmojiSearchQueryView.setEllipsize(TextUtils.TruncateAt.END);
+        mEmojiSearchQueryView.setHint(ctx.getString(R.string.kb_emoji_search_hint));
+        mEmojiSearchQueryView.setHintTextColor(hintColor);
+        mEmojiSearchQueryView.setTextColor(textColor);
+        searchRow.addView(mEmojiSearchQueryView);
+
+        final ImageButton clearBtn = new ImageButton(ctx, null, 0);
+        clearBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSize, btnSize));
+        clearBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        clearBtn.setPadding(btnPad, btnPad, btnPad, btnPad);
+        clearBtn.setBackgroundColor(Color.TRANSPARENT);
+        final Drawable clearIcon = ContextCompat.getDrawable(ctx, R.drawable.kb_ic_close);
+        if (clearIcon != null) {
+            final Drawable m = clearIcon.mutate();
+            m.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(iconColor, BlendModeCompat.SRC_IN));
+            clearBtn.setImageDrawable(m);
+        }
+        clearBtn.setContentDescription(ctx.getString(R.string.kb_overflow_close));
+        clearBtn.setOnClickListener(v -> {
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, v, HapticEvent.KEY_PRESS);
+            if (mEmojiSearchQuery.isEmpty()) {
+                exitEmojiSearchMode(true);
+            } else {
+                mEmojiSearchQuery = "";
+                updateEmojiSearchResults();
+            }
+        });
+        searchRow.addView(clearBtn);
+        mEmojiSearchPanel.addView(searchRow);
+
+        // Row 2: Horizontal scrollable filtered emoji chips
+        final HorizontalScrollView resultsScroll = new HorizontalScrollView(ctx);
+        resultsScroll.setHorizontalScrollBarEnabled(false);
+        final LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42f * density));
+        scrollLp.topMargin = Math.round(6f * density);
+        resultsScroll.setLayoutParams(scrollLp);
+
+        mEmojiSearchResultsRow = new LinearLayout(ctx);
+        mEmojiSearchResultsRow.setOrientation(LinearLayout.HORIZONTAL);
+        mEmojiSearchResultsRow.setGravity(Gravity.CENTER_VERTICAL);
+        resultsScroll.addView(mEmojiSearchResultsRow);
+        mEmojiSearchPanel.addView(resultsScroll);
+
+        updateEmojiSearchResults();
+    }
+
+    private void updateEmojiSearchResults() {
+        if (mEmojiSearchQueryView != null) {
+            mEmojiSearchQueryView.setText(mEmojiSearchQuery);
+        }
+        if (mEmojiSearchResultsRow == null || mEmojiSearchPanel == null) return;
+        final Context ctx = mEmojiSearchResultsRow.getContext();
+        final float density = ctx.getResources().getDisplayMetrics().density;
+        final List<String> matches = EmojiSearchEngine.INSTANCE.search(ctx, mEmojiSearchQuery, 36);
+        mEmojiSearchResultsRow.removeAllViews();
+        final int chipWidth = Math.round(40f * density);
+        final int chipHeight = Math.round(38f * density);
+        final int gap = Math.round(4f * density);
+        for (String emoji : matches) {
+            final TextView chip = new TextView(ctx);
+            chip.setText(emoji);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+            chip.setGravity(Gravity.CENTER);
+            final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(chipWidth, chipHeight);
+            lp.setMarginEnd(gap);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, v, HapticEvent.KEY_PRESS);
+                if (mLatinIME != null) {
+                    mLatinIME.onTextInput(emoji);
+                }
+                if (mEmojiPalettesView != null) {
+                    mEmojiPalettesView.recordRecentEmojiText(emoji);
+                }
+            });
+            mEmojiSearchResultsRow.addView(chip);
         }
     }
 
@@ -367,6 +688,9 @@ public final class KeyboardSwitcher {
     }
 
     public void updateShiftState(final int autoCapsFlags, @Nullable final RecapitalizeMode recapitalizeMode) {
+        if (isShowingOverflowToolsPanel() || isShowingEmojiPalettes() || isShowingClipboardHistory()) {
+            return;
+        }
         if (SwitchActions.DEBUG_ACTION) {
             Log.d(TAG, "updateShiftState: " + " autoCapsFlags=" + CapsModeUtils.flagsToString(autoCapsFlags) + " recapitalizeMode=" + recapitalizeMode);
         }
@@ -417,13 +741,27 @@ public final class KeyboardSwitcher {
         } else {
             settings.loadSettings(ctx);
         }
+        final SettingsValues updated = Settings.getValues();
+        applyDockedBottomOffset(updated);
         reloadMainKeyboard();
+        if (updated != null && updated.mIsFloatingKeyboard) {
+            FloatingKeyboardUtils.setFloating(mCurrentInputView);
+        }
         if (mResizeOverlayView != null && mResizeOverlayView.getVisibility() == View.VISIBLE) {
             mResizeOverlayView.bringToFront();
             mResizeOverlayView.invalidate();
         }
         if (mKeyboardViewWrapper != null) {
             mKeyboardViewWrapper.requestLayout();
+        }
+    }
+
+    public void refreshToolbarKeysInPlace() {
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.refreshToolbarKeys();
+        }
+        if (mOverflowToolsView != null && mOverflowToolsView.getVisibility() == View.VISIBLE) {
+            mOverflowToolsView.refreshTools();
         }
     }
 
@@ -545,13 +883,24 @@ public final class KeyboardSwitcher {
 
     public void showResizeOverlay() {
         if (mResizeOverlayView == null) return;
-        dismissOverflowToolsPanel();
+        dismissOverflowToolsPanelImmediate();
+        exitEmojiSearchMode(false);
         if (mKeyboardView != null) {
             mKeyboardView.closing();
         }
         mResizeOverlayView.refreshVisualState();
         mResizeOverlayView.setVisibility(View.VISIBLE);
         mResizeOverlayView.bringToFront();
+        final SettingsValues sv = Settings.getValues();
+        if (sv != null && sv.mIsFloatingKeyboard) {
+            if (mStripRow != null) {
+                mStripRow.setVisibility(View.GONE);
+            }
+            final boolean isHighContrast = (sv.mColors instanceof OneUiKeyboardColors)
+                    && ((OneUiKeyboardColors) sv.mColors).getSpec().isHighContrast();
+            FloatingKeyboardUtils.applyFloatingResizeAlphaIsolation(mMainKeyboardFrame, sv.mFloatingAlphaPercent, isHighContrast);
+            FloatingKeyboardUtils.setFloating(mCurrentInputView);
+        }
         if (mKeyboardViewWrapper != null) {
             mKeyboardViewWrapper.requestLayout();
         }
@@ -560,6 +909,13 @@ public final class KeyboardSwitcher {
     public void dismissResizeOverlay() {
         if (mResizeOverlayView != null && mResizeOverlayView.getVisibility() != View.GONE) {
             mResizeOverlayView.setVisibility(View.GONE);
+        }
+        if (mStripRow != null && mStripRow.getVisibility() != View.VISIBLE) {
+            mStripRow.setVisibility(View.VISIBLE);
+        }
+        FloatingKeyboardUtils.clearFloatingResizeAlphaIsolation(mMainKeyboardFrame);
+        if (Settings.getValues() != null && Settings.getValues().mIsFloatingKeyboard && mCurrentInputView != null) {
+            FloatingKeyboardUtils.setFloating(mCurrentInputView);
         }
     }
 
@@ -570,12 +926,13 @@ public final class KeyboardSwitcher {
             return;
         }
         dismissResizeOverlay();
+        exitEmojiSearchMode(false);
         if (mKeyboardView != null) {
             mKeyboardView.closing();
         }
         mOverflowToolsView.refreshTools();
-        mOverflowToolsView.setVisibility(View.VISIBLE);
         mOverflowToolsView.bringToFront();
+        animatePanelIn(mOverflowToolsView);
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setToolsPanelOpen(true);
         }
@@ -586,11 +943,85 @@ public final class KeyboardSwitcher {
 
     public void dismissOverflowToolsPanel() {
         if (mOverflowToolsView != null && mOverflowToolsView.getVisibility() != View.GONE) {
-            mOverflowToolsView.setVisibility(View.GONE);
+            animatePanelOut(mOverflowToolsView, null);
         }
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setToolsPanelOpen(false);
         }
+    }
+
+    private void dismissOverflowToolsPanelImmediate() {
+        if (mOverflowToolsView != null) {
+            mOverflowToolsView.animate().setListener(null).withEndAction(null).cancel();
+            mOverflowToolsView.setAlpha(1f);
+            mOverflowToolsView.setTranslationY(0f);
+            if (mOverflowToolsView.getVisibility() != View.GONE) {
+                mOverflowToolsView.setVisibility(View.GONE);
+            }
+        }
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setToolsPanelOpen(false);
+        }
+    }
+
+    private boolean arePanelAnimationsEnabled(@NonNull Context context) {
+        try {
+            return android.provider.Settings.Global.getFloat(
+                    context.getContentResolver(),
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1.0f) != 0.0f;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void animatePanelIn(@Nullable View view) {
+        if (view == null) return;
+        view.animate().setListener(null).withEndAction(null).cancel();
+        view.setVisibility(View.VISIBLE);
+        if (!arePanelAnimationsEnabled(view.getContext())) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            return;
+        }
+        final float slidePx = 10f * view.getResources().getDisplayMetrics().density;
+        view.setAlpha(0f);
+        view.setTranslationY(slidePx);
+        view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(160L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    view.setAlpha(1f);
+                    view.setTranslationY(0f);
+                })
+                .start();
+    }
+
+    private void animatePanelOut(@Nullable View view, @Nullable Runnable onHidden) {
+        if (view == null || view.getVisibility() == View.GONE) return;
+        view.animate().setListener(null).withEndAction(null).cancel();
+        if (!arePanelAnimationsEnabled(view.getContext())) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            view.setVisibility(View.GONE);
+            if (onHidden != null) onHidden.run();
+            return;
+        }
+        final float slidePx = 8f * view.getResources().getDisplayMetrics().density;
+        view.animate()
+                .alpha(0f)
+                .translationY(slidePx)
+                .setDuration(140L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    view.setAlpha(1f);
+                    view.setTranslationY(0f);
+                    view.setVisibility(View.GONE);
+                    if (onHidden != null) onHidden.run();
+                })
+                .start();
     }
 
     public boolean isShowingPopupKeysPanel() {
@@ -699,6 +1130,13 @@ public final class KeyboardSwitcher {
                 reloadKeyboardInPlace();
                 return Unit.INSTANCE;
             });
+            mResizeOverlayView.setOnFloatingAlphaChanged(pct -> {
+                final SettingsValues sv = Settings.getValues();
+                final boolean isHighContrast = (sv != null && sv.mColors instanceof OneUiKeyboardColors)
+                        && ((OneUiKeyboardColors) sv.mColors).getSpec().isHighContrast();
+                FloatingKeyboardUtils.applyFloatingResizeAlphaIsolation(mMainKeyboardFrame, pct, isHighContrast);
+                return Unit.INSTANCE;
+            });
             mResizeOverlayView.setOnDoneRequested(() -> {
                 dismissResizeOverlay();
                 return Unit.INSTANCE;
@@ -720,6 +1158,10 @@ public final class KeyboardSwitcher {
         mClipboardStripView = mCurrentInputView.findViewById(R.id.clipboard_strip);
         mClipboardStripScrollView = mCurrentInputView.findViewById(R.id.clipboard_strip_scroll_view);
         mSuggestionStripView = mCurrentInputView.findViewById(R.id.suggestion_strip_view);
+        mStripRow = mCurrentInputView.findViewById(R.id.kb_strip_row);
+        mOneHandedRailTopCap = mCurrentInputView.findViewById(R.id.kb_one_handed_rail_top_cap);
+        mDockedBottomSpacer = mCurrentInputView.findViewById(R.id.kb_docked_bottom_spacer);
+        mEmojiSearchPanel = mCurrentInputView.findViewById(R.id.kb_emoji_search_panel);
         mStripContainer = mCurrentInputView.findViewById(R.id.strip_container);
         mBackgroundGatheringIndicator = mCurrentInputView.findViewById(R.id.backgroundGatheringIndicator);
         if (mBackgroundGatheringIndicator != null) {
@@ -735,6 +1177,8 @@ public final class KeyboardSwitcher {
             colors.setBackground(mStripContainer, ColorType.STRIP_BACKGROUND);
             colors.setBackground(mEmojiTabStripView, ColorType.STRIP_BACKGROUND);
             colors.setBackground(mClipboardStripScrollView, ColorType.STRIP_BACKGROUND);
+            updateOneHandedStripAlignment(currentValues);
+            applyDockedBottomOffset(currentValues);
         }
 
         prefs.registerOnSharedPreferenceChangeListener(mSuggestionStripView);
@@ -824,9 +1268,11 @@ public final class KeyboardSwitcher {
             if (DEBUG_ACTION) {
                 Log.d(TAG, "setEmojiKeyboard");
             }
-            dismissOverflowToolsPanel();
+            dismissOverflowToolsPanelImmediate();
             dismissResizeOverlay();
+            exitEmojiSearchMode(false);
             mMainKeyboardFrame.setVisibility(View.VISIBLE);
+            if (mStripRow != null) mStripRow.setVisibility(View.VISIBLE);
             // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
             // @see #getVisibleKeyboardView() and
             // @see LatinIME#onComputeInset(android.inputmethodservice.InputMethodService.Insets)
@@ -836,9 +1282,14 @@ public final class KeyboardSwitcher {
             mClipboardStripScrollView.setVisibility(View.GONE);
             mEmojiTabStripView.setVisibility(View.VISIBLE);
             mClipboardHistoryView.setVisibility(View.GONE);
+            final SettingsValues sv = Settings.getValues();
+            if (sv != null) {
+                updateOneHandedStripAlignment(sv);
+                applyDockedBottomOffset(sv);
+            }
             mEmojiPalettesView.startEmojiPalettes(mKeyboardView.getKeyVisualAttribute(),
                 mLatinIME.getCurrentInputEditorInfo(), mLatinIME.mKeyboardActionListener);
-            mEmojiPalettesView.setVisibility(View.VISIBLE);
+            animatePanelIn(mEmojiPalettesView);
         }
 
         @Override
@@ -846,9 +1297,11 @@ public final class KeyboardSwitcher {
             if (DEBUG_ACTION) {
                 Log.d(TAG, "setClipboardKeyboard");
             }
-            dismissOverflowToolsPanel();
+            dismissOverflowToolsPanelImmediate();
             dismissResizeOverlay();
+            exitEmojiSearchMode(false);
             mMainKeyboardFrame.setVisibility(View.VISIBLE);
+            if (mStripRow != null) mStripRow.setVisibility(View.VISIBLE);
             // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
             // @see #getVisibleKeyboardView() and
             // @see LatinIME#onComputeInset(android.inputmethodservice.InputMethodService.Insets)
@@ -856,12 +1309,16 @@ public final class KeyboardSwitcher {
             mEmojiTabStripView.setVisibility(View.GONE);
             mSuggestionStripView.setVisibility(View.GONE);
             mStripContainer.setVisibility(getSecondaryStripVisibility());
-            mClipboardStripScrollView.post(() -> mClipboardStripScrollView.fullScroll(HorizontalScrollView.FOCUS_RIGHT));
             mClipboardStripScrollView.setVisibility(View.VISIBLE);
             mEmojiPalettesView.setVisibility(View.GONE);
+            final SettingsValues sv = Settings.getValues();
+            if (sv != null) {
+                updateOneHandedStripAlignment(sv);
+                applyDockedBottomOffset(sv);
+            }
             mClipboardHistoryView.startClipboardHistory(mLatinIME.getClipboardHistoryManager(), mKeyboardView.getKeyVisualAttribute(),
                 mLatinIME.getCurrentInputEditorInfo(), mLatinIME.mKeyboardActionListener);
-            mClipboardHistoryView.setVisibility(View.VISIBLE);
+            animatePanelIn(mClipboardHistoryView);
         }
 
         @Override

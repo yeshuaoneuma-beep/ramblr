@@ -23,6 +23,22 @@ import kotlin.math.sqrt
 class EmojiParser(private val params: KeyboardParams, private val context: Context) {
 
     fun parse(): ArrayList<ArrayList<KeyParams>> {
+        if (params.mId.element == KeyboardElement.EMOJI_SMILEYS) {
+            val smileysLines = loadEmojiFile("SMILEYS_AND_EMOTION.txt", context)
+                .filter { it.isNotBlank() }
+            val peopleLines = loadEmojiFile("PEOPLE_AND_BODY.txt", context)
+                .filter { it.isNotBlank() }
+            loadEmojiDefaultVersionsAndPopupSpecs(context, peopleLines)
+            val mergedPeople = peopleLines.map { line ->
+                getEmojiDefaultVersion(line.splitOnWhitespace().first())
+            }
+            return parseEmojis(smileysLines + mergedPeople)
+        }
+        if (params.mId.element == KeyboardElement.EMOJI_ACTIVITIES) {
+            val activitiesLines = loadEmojiFile("ACTIVITIES.txt", context)
+            val objectsLines = loadEmojiFile("OBJECTS.txt", context)
+            return parseEmojis((activitiesLines + objectsLines).filter { it.isNotBlank() })
+        }
         val emojiFileName = getEmojiFileName(params.mId.element)
         val emojiLines = if (emojiFileName == null) {
             listOf( // special template keys for recents category
@@ -30,7 +46,7 @@ class EmojiParser(private val params: KeyboardParams, private val context: Conte
                 StringUtils.newSingleCodePointString(Constants.RECENTS_TEMPLATE_KEY_CODE_1),
             )
         } else {
-            loadEmojiFile(emojiFileName, context)
+            loadEmojiFile(emojiFileName, context).filter { it.isNotBlank() }
         }
         if (params.mId.element == KeyboardElement.EMOJI_PEOPLE) {
             loadEmojiDefaultVersionsAndPopupSpecs(context, emojiLines)
@@ -59,12 +75,19 @@ class EmojiParser(private val params: KeyboardParams, private val context: Conte
     }
 
     private fun parseEmojiKeyNew(emoji: String): KeyParams? {
-        if (SupportedEmojis.isUnsupported(emoji)) return null
+        val trimmed = emoji.trim()
+        if (trimmed.isEmpty()) return null
+        if (StringUtils.codePointCount(trimmed) == 1) {
+            val cp = trimmed.codePointAt(0)
+            // Strip standalone Regional Indicator symbols (U+1F1E6..U+1F1FF); real flag sequences are 2+ codepoints.
+            if (cp in 0x1F1E6..0x1F1FF) return null
+        }
+        if (SupportedEmojis.isUnsupported(trimmed)) return null
         return KeyParams(
-            emoji,
-            emoji.getCode(),
-            if (emojiPopupSpecs[emoji] != null) EMOJI_HINT_LABEL else null,
-            emojiPopupSpecs[emoji],
+            trimmed,
+            trimmed.getCode(),
+            if (emojiPopupSpecs[trimmed] != null) EMOJI_HINT_LABEL else null,
+            emojiPopupSpecs[trimmed],
             Key.LABEL_FLAGS_FONT_NORMAL,
             params
         )
@@ -111,7 +134,9 @@ private fun loadEmojiDefaultVersionsAndPopupSpecs(context: Context, category2Emo
     emojiDefaultVersions.clear()
     emojiNeutralVersions.clear()
     emojiPopupSpecs.clear()
-    (category2EmojiLines ?: loadEmojiFile(getEmojiFileName(KeyboardElement.EMOJI_PEOPLE)!!, context)).forEach { line ->
+    (category2EmojiLines ?: loadEmojiFile(getEmojiFileName(KeyboardElement.EMOJI_PEOPLE)!!, context))
+        .filter { it.isNotBlank() }
+        .forEach { line ->
         var split = line.splitOnWhitespace()
         if (defaultSkinTone != "") {
             // adjust PEOPLE_AND_BODY if we have a non-yellow default skin tone

@@ -74,6 +74,21 @@
                 style="?attr/suggestionWordStyle" />
         </HorizontalScrollView>
 
+        <!-- Right-side Samsung "<" collapse chevron visible during live predictions -->
+        <ImageButton
+            android:id="@+id/kb_collapse_suggestions_btn"
+            android:layout_width="36dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center_vertical"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:background="@android:color/transparent"
+            android:src="@drawable/kb_ic_chevron_left"
+            android:contentDescription="@string/kb_collapse_suggestions_desc"
+            android:visibility="gone"
+            android:hapticFeedbackEnabled="false"
+            android:soundEffectsEnabled="false" />
+
         <LinearLayout
             android:id="@+id/pinned_keys"
             android:orientation="horizontal"

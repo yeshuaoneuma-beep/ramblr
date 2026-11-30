@@ -411,24 +411,11 @@ public final class InputLogic {
         // should be true, but that is if the framework had taken that wrong cursor position
         // into account, which means we have to reset the entire composing state whenever there
         // is or was a selection regardless of whether it changed or not.
+        final boolean editorAtZeroStart = newSelStart == 0 && newSelEnd == 0;
         if (hasOrHadSelection || !settingsValues.needsToLookupSuggestions()
                 || (selectionChangedOrSafeToReset
                         && !mWordComposer.moveCursorByAndReturnIfInsideComposingWord(moveAmount))) {
-            // If we are composing a word and moving the cursor, we would want to set a
-            // suggestion span for recorrection to work correctly. Unfortunately, that
-            // would involve the keyboard committing some new text, which would move the
-            // cursor back to where it was. Latin IME could then fix the position of the cursor
-            // again, but the asynchronous nature of the calls results in this wreaking havoc
-            // with selection on double tap and the like.
-            // Another option would be to send suggestions each time we set the composing
-            // text, but that is probably too expensive to do, so we decided to leave things
-            // as is.
-            // Also, we're posting a resume suggestions message, and this will update the
-            // suggestions strip in a few milliseconds, so if we cleared the suggestion strip here
-            // we'd have the suggestion strip noticeably janky. To avoid that, we don't clear
-            // it here, which means we'll keep outdated suggestions for a split second but the
-            // visual result is better.
-            resetEntireInputState(newSelStart, newSelEnd, false /* clearSuggestionStrip */);
+            resetEntireInputState(newSelStart, newSelEnd, editorAtZeroStart /* clearSuggestionStrip */);
             // If the user is in the middle of correcting a word, we should learn it before moving
             // the cursor away.
             if (!TextUtils.isEmpty(mWordBeingCorrectedByCursor)) {
@@ -446,8 +433,13 @@ public final class InputLogic {
 
         // The cursor has been moved : we now accept to perform recapitalization
         mRecapitalizeStatus.enable();
-        // We moved the cursor. If we are touching a word, we need to resume suggestion.
-        mLatinIME.mHandler.postResumeSuggestions(true /* shouldDelay */);
+        // Only resume suggestions if there is text before the cursor or actively composing;
+        // never trigger stale BOS predictions ("He") on an empty editor.
+        if (editorAtZeroStart && !mWordComposer.isComposingWord() && isEditorBlankBeforeCursor()) {
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+        } else {
+            mLatinIME.mHandler.postResumeSuggestions(true /* shouldDelay */);
+        }
         // Stop the last recapitalization, if started.
         mRecapitalizeStatus.stop();
         mWordBeingCorrectedByCursor = null;
@@ -1286,11 +1278,17 @@ public final class InputLogic {
             }
             if (mWordComposer.isComposingWord()) {
                 setComposingTextInternal(getTextWithUnderline(mWordComposer.getTypedWord()), 1);
+                updateInlineEmojiSearch();
+                inputTransaction.setRequiresUpdateSuggestions();
             } else {
                 mConnection.commitText("", 1);
+                updateInlineEmojiSearch();
+                if (!isInlineEmojiSearchAction() && isEditorBlankBeforeCursor()) {
+                    mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                } else {
+                    inputTransaction.setRequiresUpdateSuggestions();
+                }
             }
-            updateInlineEmojiSearch();
-            inputTransaction.setRequiresUpdateSuggestions();
         } else {
             if (mLastComposedWord.canRevertCommit() && inputTransaction.getSettingsValues().mBackspaceRevertsAutocorrect) {
                 final String lastComposedWord = mLastComposedWord.mTypedWord;
@@ -1434,6 +1432,8 @@ public final class InputLogic {
                         inputTransaction.getSettingsValues(), currentKeyboardScript);
             }
             if (mConnection.hasSlowInputConnection()) {
+                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            } else if (!mWordComposer.isComposingWord() && isEditorBlankBeforeCursor()) {
                 mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
             } else if (inputTransaction.getSettingsValues().needsToLookupSuggestions()
                     && inputTransaction.getSettingsValues().mSpacingAndPunctuations.mCurrentLanguageHasSpaces) {
@@ -1719,6 +1719,11 @@ public final class InputLogic {
         );
     }
 
+    boolean isEditorBlankBeforeCursor() {
+        final CharSequence before = mConnection.getTextBeforeCursor(2, 0);
+        return TextUtils.isEmpty(before) || before.toString().trim().isEmpty();
+    }
+
     public void performUpdateSuggestionStripSync(final SettingsValues settingsValues, final int inputStyle) {
         long startTimeMillis = 0;
         if (DebugFlags.DEBUG_ENABLED) {
@@ -1736,7 +1741,8 @@ public final class InputLogic {
             return;
         }
 
-        if (!mWordComposer.isComposingWord() && !settingsValues.mBigramPredictionEnabled) {
+        if (!mWordComposer.isComposingWord()
+                && (!settingsValues.mBigramPredictionEnabled || isEditorBlankBeforeCursor())) {
             mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
             return;
         }
@@ -1764,6 +1770,11 @@ public final class InputLogic {
         final SuggestedWords suggestedWords = holder.get(null,
                 Constants.GET_SUGGESTED_WORDS_TIMEOUT);
         if (suggestedWords != null) {
+            if (!mWordComposer.isComposingWord()
+                    && suggestedWords.mInputStyle == SuggestedWords.INPUT_STYLE_BEGINNING_OF_SENTENCE_PREDICTION) {
+                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                return;
+            }
             // Prefer clipboard suggestions (if available and setting is enabled) over beginning of sentence predictions.
             if (!(suggestedWords.mInputStyle == SuggestedWords.INPUT_STYLE_BEGINNING_OF_SENTENCE_PREDICTION
                     && mLatinIME.tryShowClipboardSuggestion())) {
@@ -1810,6 +1821,11 @@ public final class InputLogic {
         if (isInlineEmojiSearchAction()) {
             mInputLogicHandler.getSuggestedWords(() -> getSuggestedWords(SuggestedWords.INPUT_STYLE_TYPING,
                 SuggestedWords.NOT_A_SEQUENCE_NUMBER, this::doShowSuggestionsAndClearAutoCorrectionIndicator));
+            return;
+        }
+
+        if (!mWordComposer.isComposingWord() && isEditorBlankBeforeCursor()) {
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
             return;
         }
 

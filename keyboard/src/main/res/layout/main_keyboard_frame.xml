@@ -12,9 +12,34 @@
     android:layout_gravity="bottom"
     android:orientation="vertical" >
 
-    <include
-        android:id="@+id/strip_container"
-        layout="@layout/strip_container" />
+    <!-- Top strip row: hosts strip_container + seamless One-Handed full-height rail top cap -->
+    <LinearLayout
+        android:id="@+id/kb_strip_row"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/config_suggestions_strip_height"
+        android:orientation="horizontal"
+        android:layoutDirection="ltr">
+
+        <View
+            android:id="@+id/kb_one_handed_rail_top_cap"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/strip_container"
+            layout="@layout/strip_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </LinearLayout>
+
+    <!-- Offline in-IME Emoji search bar + live horizontal matching results above main keyboard -->
+    <LinearLayout
+        android:id="@+id/kb_emoji_search_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone" />
 
     <!-- To ensure that key preview popup is correctly placed when the current system locale is
          one of RTL locales, layoutDirection="ltr" is needed in the SDK version 17+. -->
@@ -53,28 +78,32 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="bottom|center_horizontal"
-            android:paddingBottom="12dp"
+            android:paddingBottom="14dp"
             android:paddingTop="8dp"
             android:visibility="gone">
 
             <ImageButton
                 android:id="@+id/kb_one_handed_expand_btn"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginBottom="10dp"
-                android:padding="9dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginBottom="12dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:background="@android:color/transparent"
-                android:contentDescription="@string/kb_one_handed_expand" />
+                android:contentDescription="@string/kb_one_handed_expand"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false" />
 
             <ImageButton
                 android:id="@+id/kb_one_handed_flip_btn"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="9dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:background="@android:color/transparent"
-                android:contentDescription="@string/kb_one_handed_switch_left" />
+                android:contentDescription="@string/kb_one_handed_switch_left"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false" />
         </LinearLayout>
 
         <!-- Legacy one-handed IDs kept strictly GONE for safety -->
@@ -107,6 +136,13 @@
             android:layout_height="0dp"
             android:contentDescription="@null" />
     </helium314.keyboard.latin.KeyboardWrapperView>
+
+    <!-- Adjustable docked bottom lift spacer (4-way puck vertical offset 0..80dp) -->
+    <View
+        android:id="@+id/kb_docked_bottom_spacer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:visibility="gone" />
 
     <!-- Sleek Samsung-style floating card bottom drag strip -->
     <FrameLayout

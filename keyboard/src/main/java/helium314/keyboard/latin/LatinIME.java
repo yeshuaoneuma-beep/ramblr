@@ -24,6 +24,7 @@ import android.os.Bundle;
 import android.os.Debug;
 import android.os.Message;
 import android.os.Process;
+import android.text.TextUtils;
 import android.util.PrintWriterPrinter;
 import android.util.Printer;
 import android.view.KeyEvent;
@@ -170,6 +171,9 @@ public class LatinIME extends InputMethodService implements
     private GestureConsumer mGestureConsumer = GestureConsumer.NULL_GESTURE_CONSUMER;
 
     private final ClipboardHistoryManager mClipboardHistoryManager = new ClipboardHistoryManager(this);
+    private String mLastEditorPackageName;
+    private int mLastEditorFieldId;
+    private int mLastEditorInputType;
 
     public static final class UIHandler extends LeakGuardHandlerWrapper<LatinIME> {
         private static final int MSG_UPDATE_SHIFT_STATE = 0;
@@ -863,13 +867,32 @@ public class LatinIME extends InputMethodService implements
         mGestureConsumer = GestureConsumer.NULL_GESTURE_CONSUMER;
         mRichImm.refreshSubtypeCaches();
         final KeyboardSwitcher switcher = mKeyboardSwitcher;
-        switcher.dismissOverflowToolsPanel();
 
         // If we are starting input in a different text field from before, we'll have to reload
         // settings, so currentSettingsValues can't be final.
         SettingsValues currentSettingsValues = mSettings.getCurrent();
-        boolean inputTypeChanged = !currentSettingsValues.isSameInputType(editorInfo);
+        boolean inputTypeChanged = !currentSettingsValues.isSameInputType(editorInfo)
+                || (editorInfo != null && editorInfo.inputType != mLastEditorInputType);
+        boolean isSameEditor = restarting
+                && !inputTypeChanged
+                && editorInfo != null
+                && TextUtils.equals(mLastEditorPackageName, editorInfo.packageName)
+                && mLastEditorFieldId == editorInfo.fieldId;
+        boolean hasOpenPanel = switcher.isShowingEmojiPalettes()
+                || switcher.isShowingClipboardHistory()
+                || switcher.isShowingOverflowToolsPanel();
+        if (editorInfo != null) {
+            mLastEditorPackageName = editorInfo.packageName;
+            mLastEditorFieldId = editorInfo.fieldId;
+            mLastEditorInputType = editorInfo.inputType;
+        }
+        if (!(isSameEditor && hasOpenPanel)) {
+            switcher.dismissOverflowToolsPanel();
+        }
         boolean isDifferentTextField = !restarting || inputTypeChanged;
+        if (isDifferentTextField) {
+            switcher.exitEmojiSearchMode(false);
+        }
 
         // we want to reload the settings before calling updateKeyboardTheme, because updateKeyboardTheme reads SettingsValues.mToolbarMode
         if (isDifferentTextField || !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
@@ -974,14 +997,16 @@ public class LatinIME extends InputMethodService implements
                 switcher.saveKeyboardState();
             }
         } else if (restarting) {
-            // TODO: Come up with a more comprehensive way to reset the keyboard layout when
-            // a keyboard layout set doesn't get reloaded in this method.
-            switcher.resetKeyboardStateToAlphabet();
-            // In apps like Talk, we come here when the text is sent and the field gets emptied and
-            // we need to re-evaluate the shift state, but not the whole layout which would be
-            // disruptive.
-            // Space state must be updated before calling updateShiftState
-            switcher.updateShiftState(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
+            if (!(isSameEditor && hasOpenPanel)) {
+                // TODO: Come up with a more comprehensive way to reset the keyboard layout when
+                // a keyboard layout set doesn't get reloaded in this method.
+                switcher.resetKeyboardStateToAlphabet();
+                // In apps like Talk, we come here when the text is sent and the field gets emptied and
+                // we need to re-evaluate the shift state, but not the whole layout which would be
+                // disruptive.
+                // Space state must be updated before calling updateShiftState
+                switcher.updateShiftState(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
+            }
         }
         // Set neutral suggestions and show the toolbar if the "Auto show toolbar" setting is enabled.
         if (!mHandler.hasPendingResumeSuggestions()) {
@@ -1038,6 +1063,7 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
+        mKeyboardSwitcher.exitEmojiSearchMode(false);
         mKeyboardSwitcher.dismissOverflowToolsPanel();
         cleanupInternalStateForFinishInput();
     }
@@ -1045,6 +1071,8 @@ public class LatinIME extends InputMethodService implements
     private void cleanupInternalStateForFinishInput() {
         // Remove pending messages related to update suggestions
         mHandler.cancelUpdateSuggestionStrip();
+        mHandler.cancelResumeSuggestions();
+        mHandler.removeMessages(UIHandler.MSG_SHOW_GESTURE_PREVIEW_AND_SET_SUGGESTIONS);
         // Should do the following in onFinishInputInternal but until JB MR2 it's not called :(
         mInputLogic.finishInput();
         mKeyboardActionListener.resetMetaState();
@@ -1202,7 +1230,9 @@ public class LatinIME extends InputMethodService implements
             return;
         }
         final int stripHeight = mKeyboardSwitcher.isShowingStripContainer() ? mKeyboardSwitcher.getStripContainer().getHeight() : 0;
-        int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - stripHeight;
+        final int bottomSpacerHeight = mKeyboardSwitcher.getDockedBottomSpacerHeight();
+        final int emojiSearchHeight = mKeyboardSwitcher.getEmojiSearchPanelHeight();
+        int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - stripHeight - bottomSpacerHeight - emojiSearchHeight;
         if (Settings.getValues().mIsFloatingKeyboard)
             visibleTopY = getResources().getDisplayMetrics().heightPixels;
 
@@ -1214,10 +1244,12 @@ public class LatinIME extends InputMethodService implements
         if (visibleKeyboardView.isShown()) {
             int touchLeft = 0;
             int touchTop = mKeyboardSwitcher.isShowingPopupKeysPanel() ? 0 : visibleTopY;
-            int touchRight = visibleKeyboardView.getWidth();
+            int touchRight = Math.max(visibleKeyboardView.getWidth(), mKeyboardSwitcher.getMainKeyboardFrameWidth());
             int touchBottom = inputHeight + EXTENDED_TOUCHABLE_REGION_HEIGHT; // Extend touchable region below the keyboard.
             if (mSettings.getCurrent().mIsFloatingKeyboard) {
-                var xy = FloatingKeyboardUtils.readPosition(this, Integer.MAX_VALUE, Integer.MAX_VALUE);
+                final int maxFloatX = Math.max(0, getResources().getDisplayMetrics().widthPixels - mSettings.getCurrent().mFloatingWidth);
+                final int maxFloatY = Math.max(0, getResources().getDisplayMetrics().heightPixels - mSettings.getCurrent().mFloatingHeight);
+                var xy = FloatingKeyboardUtils.readPosition(this, maxFloatX, maxFloatY);
                 touchLeft = xy.component1();
                 touchTop = xy.component2();
                 touchRight = touchLeft + mSettings.getCurrent().mFloatingWidth;
@@ -1418,6 +1450,9 @@ public class LatinIME extends InputMethodService implements
     // This method is public for testability of LatinIME, but also in the future it should
     // completely replace #onCodeInput.
     public void onEvent(@NonNull final Event event) {
+        if (mKeyboardSwitcher.isInEmojiSearchMode() && mKeyboardSwitcher.handleEmojiSearchEvent(event)) {
+            return;
+        }
         if (KeyCode.MORE_TOOLS == event.getKeyCode()) {
             mKeyboardSwitcher.toggleOverflowToolsPanel();
             return;
@@ -1600,7 +1635,12 @@ public class LatinIME extends InputMethodService implements
     public void removeExternalSuggestions() {
         mClipboardHistoryManager.dismissCurrentClipboardSuggestion();
         setNeutralSuggestionStrip();
-        mHandler.postResumeSuggestions(false);
+        final SettingsValues currentSettings = mSettings.getCurrent();
+        if (mInputLogic.getComposingLength() > 0
+                || (currentSettings != null && mInputLogic.mConnection.isCursorTouchingWord(
+                        currentSettings.mSpacingAndPunctuations, true))) {
+            mHandler.postResumeSuggestions(false);
+        }
     }
 
     public void onOverflowToolSelected(@NonNull final OverflowToolItem item) {

@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.InputType
@@ -14,6 +15,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.core.graphics.drawable.RoundedBitmapDrawable
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
+import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -46,6 +50,7 @@ class ClipboardHistoryManager(
     private var clipboardSuggestionView: View? = null
     private var clipboardDao: ClipboardDao? = null
     private var tempPrimaryClip = false
+    private var lastPrimaryClipTimestampMs: Long = 0L
 
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -60,10 +65,14 @@ class ClipboardHistoryManager(
     }
 
     override fun onPrimaryClipChanged() {
-        // Make sure we read clipboard content only if history settings is set
-        if (latinIME.mSettings.current.mClipboardHistoryEnabled) {
+        val currentSettings = latinIME.mSettings.current
+        // Persist primary clip only when history saving is enabled; always allow ephemeral suggestion pill reset.
+        if (currentSettings.mClipboardHistoryEnabled) {
             fetchPrimaryClip()
+        }
+        if (currentSettings.mSuggestClipboardContent) {
             dontShowCurrentSuggestion = false
+            lastPrimaryClipTimestampMs = System.currentTimeMillis()
         }
     }
 
@@ -193,7 +202,7 @@ class ClipboardHistoryManager(
         val hasText = clipData.description?.hasMimeType("text/*") == true
         val hasImage = clipData.description?.hasMimeType("image/*") == true && clipItem.uri != null
         if (!hasText && !hasImage) return null
-        val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
+        val timeStamp = resolveEffectiveClipTimestamp(clipData)
         if (System.currentTimeMillis() - timeStamp > RECENT_TIME_MILLIS) return null
         val content = clipItem.coerceToText(latinIME)
 
@@ -201,7 +210,8 @@ class ClipboardHistoryManager(
         val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
         val textView = binding.clipboardSuggestionText
         val clipIcon = KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.PASTE.name.lowercase())
-        clipIcon?.setBounds(0, 0, textView.lineHeight, textView.lineHeight) // scale the icon to the text
+        val iconSize = (18f * latinIME.resources.displayMetrics.density).toInt().coerceAtLeast(16)
+        clipIcon?.setBounds(0, 0, iconSize, iconSize)
         textView.setCompoundDrawablesRelative(clipIcon, null, null, null)
         val inputType = editorInfo?.inputType ?: InputType.TYPE_NULL
         if (hasText) {
@@ -213,24 +223,56 @@ class ClipboardHistoryManager(
         }
         val onClickListener = View.OnClickListener {
             dontShowCurrentSuggestion = true
-            if (hasText) latinIME.onTextInput(content.toString())
-            else latinIME.onEvent(Event.createSoftwareKeypressEvent(KeyCode.CLIPBOARD_PASTE, 0,
-                Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false))
-            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            AudioAndHapticFeedbackManager.getInstance()
+                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            if (hasText) {
+                latinIME.onTextInput(content.toString())
+            } else {
+                val uri = clipItem.uri
+                val description = clipData.description
+                val ic = latinIME.currentInputConnection
+                val committed = if (uri != null && description != null && ic != null && editorInfo != null) {
+                    runCatching {
+                        InputConnectionCompat.commitContent(
+                            ic,
+                            editorInfo,
+                            InputContentInfoCompat(uri, description, null),
+                            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                            null,
+                        )
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!committed) {
+                    latinIME.onEvent(
+                        Event.createSoftwareKeypressEvent(
+                            KeyCode.CLIPBOARD_PASTE,
+                            0,
+                            Constants.NOT_A_COORDINATE,
+                            Constants.NOT_A_COORDINATE,
+                            false,
+                        ),
+                    )
+                }
+            }
             binding.root.isGone = true
+            latinIME.removeExternalSuggestions()
         }
         textView.setOnClickListener(onClickListener)
 
         if (hasImage) {
             if (InputTypeUtils.isNumberInputType(inputType)) return null
+            val uri = clipItem.uri ?: return null
+            val thumbSizePx = (48f * latinIME.resources.displayMetrics.density).toInt().coerceAtLeast(48)
+            val thumbnail = decodeRoundedThumbnail(uri, thumbSizePx) ?: return null
             val imageView = binding.clipboardSuggestionImage
             imageView.isVisible = true
-            try {
-                imageView.setImageURI(clipItem.uri)
-            } catch (e: Exception) {
-                Log.w(TAG, "error setting clipboard image", e) // happens with SecurityException: Permission Denial
-                return null
-            }
+            imageView.setImageDrawable(thumbnail)
+            textView.setCompoundDrawablesRelative(null, null, null, null)
+            textView.setPadding(0, textView.paddingTop, textView.paddingEnd, textView.paddingBottom)
+            KeyboardTypeface.applyToTextView(textView)
+            textView.text = latinIME.getString(R.string.kb_paste_label)
             imageView.setOnClickListener(onClickListener)
         }
 
@@ -247,6 +289,36 @@ class ClipboardHistoryManager(
         return clipboardSuggestionView
     }
 
+    internal fun resolveEffectiveClipTimestamp(clipData: ClipData): Long {
+        val osTs = ClipboardManagerCompat.getClipTimestampOrZero(clipData)
+        if (osTs > 0L) return osTs
+        if (lastPrimaryClipTimestampMs > 0L) return lastPrimaryClipTimestampMs
+        return System.currentTimeMillis()
+    }
+
+    private fun decodeRoundedThumbnail(uri: Uri, targetPx: Int): RoundedBitmapDrawable? = try {
+        val resolver = latinIME.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        var sampleSize = 1
+        while ((bounds.outWidth / sampleSize) > targetPx * 2 || (bounds.outHeight / sampleSize) > targetPx * 2) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        } ?: return null
+        RoundedBitmapDrawableFactory.create(latinIME.resources, bitmap).apply {
+            cornerRadius = 6f * latinIME.resources.displayMetrics.density
+            setAntiAlias(true)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "error decoding ephemeral clipboard thumbnail", e)
+        null
+    }
+
     fun dismissCurrentClipboardSuggestion() {
         dontShowCurrentSuggestion = true
         clipboardSuggestionView?.isGone = true
@@ -256,9 +328,7 @@ class ClipboardHistoryManager(
         dontShowCurrentSuggestion = true
         val csv = clipboardSuggestionView ?: return
         if (csv.parent != null && !csv.isGone) {
-            // clipboard view is shown ->
-            latinIME.setNeutralSuggestionStrip()
-            latinIME.mHandler.postResumeSuggestions(false)
+            latinIME.removeExternalSuggestions()
         }
         csv.isGone = true
     }

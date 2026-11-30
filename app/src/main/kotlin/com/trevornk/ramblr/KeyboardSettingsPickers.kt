@@ -29,7 +29,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -596,28 +595,6 @@ object KeyboardSettingsPickers {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-    fun createSwitchCompat(
-        context: Context,
-        checked: Boolean,
-        clickable: Boolean = false,
-    ): SwitchCompat {
-        val accent = ContextCompat.getColor(context, R.color.oneui_accent_cobalt)
-        val uncheckedThumb = ContextCompat.getColor(context, R.color.oneui_card_surface)
-        val uncheckedTrack = ContextCompat.getColor(context, R.color.oneui_indicator_ring)
-        val checkedTrack = ColorUtils.setAlphaComponent(accent, 0x66)
-        val states = arrayOf(
-            intArrayOf(android.R.attr.state_checked),
-            intArrayOf(-android.R.attr.state_checked),
-        )
-        return SwitchCompat(context).apply {
-            isChecked = checked
-            isClickable = clickable
-            isFocusable = clickable
-            thumbTintList = ColorStateList(states, intArrayOf(accent, uncheckedThumb))
-            trackTintList = ColorStateList(states, intArrayOf(checkedTrack, uncheckedTrack))
-        }
-    }
-
     fun switchRow(
         context: Context,
         title: String,
@@ -626,14 +603,14 @@ object KeyboardSettingsPickers {
         @DrawableRes icon: Int? = null,
         switchTag: String? = null,
         onToggle: (Boolean) -> Unit,
-    ): Pair<LinearLayout, SwitchCompat> {
-        val toggle = createSwitchCompat(context, checked = checked, clickable = false).apply {
+    ): Pair<LinearLayout, OneUiComponents.CobaltRingToggleView> {
+        val toggle = OneUiComponents.cobaltRingToggle(context, checked = checked, clickable = false).apply {
             if (switchTag != null) tag = switchTag
         }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 24), dp(context, 16), dp(context, 24), dp(context, 16))
+            setPadding(dp(context, 24), dp(context, 14), dp(context, 18), dp(context, 14))
             isClickable = true
             isFocusable = true
             OneUiComponents.applySelectableRipple(this)
@@ -643,7 +620,7 @@ object KeyboardSettingsPickers {
         }
         val textCol = buildTextColumn(context, title, subtitle).apply {
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
-                marginEnd = dp(context, 16)
+                marginEnd = dp(context, 12)
             }
         }
         row.addView(textCol)
@@ -667,18 +644,18 @@ object KeyboardSettingsPickers {
         switchTag: String? = null,
         onRowClick: () -> Unit,
         onToggle: (Boolean) -> Unit,
-    ): Pair<LinearLayout, SwitchCompat> {
+    ): Pair<LinearLayout, OneUiComponents.CobaltRingToggleView> {
         val row = LinearLayout(context).apply {
             if (rowTag != null) tag = rowTag
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, dp(context, 16), 0)
+            setPadding(0, 0, dp(context, 12), 0)
         }
 
         val leftTapZone = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 24), dp(context, 16), dp(context, 16), dp(context, 16))
+            setPadding(dp(context, 24), dp(context, 14), dp(context, 16), dp(context, 14))
             isClickable = true
             isFocusable = true
             OneUiComponents.applySelectableRipple(this)
@@ -699,17 +676,18 @@ object KeyboardSettingsPickers {
 
         val verticalDivider = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(1, dp(context, 28)).apply {
-                marginEnd = dp(context, 12)
+                marginEnd = dp(context, 8)
             }
             setBackgroundColor(OneUiComponents.hairlineColor(context))
         }
 
-        val toggle = createSwitchCompat(context, checked = checked, clickable = true).apply {
+        val toggle = OneUiComponents.cobaltRingToggle(context, checked = checked, clickable = true).apply {
             if (switchTag != null) tag = switchTag
-            setPadding(dp(context, 4), dp(context, 12), dp(context, 4), dp(context, 12))
             setOnClickListener {
                 UiTapHaptics.tick(this)
-                onToggle(isChecked)
+                val next = !isChecked
+                isChecked = next
+                onToggle(next)
             }
         }
 

@@ -93,9 +93,17 @@ public final class InputAttributes {
         final boolean flagAutoComplete = 0 != (mInputType & InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE);
 
         // TODO: Have a helper method in InputTypeUtils
-        // Make sure that passwords are not displayed in {@link SuggestionStripView}.
-        mShouldShowSuggestions = !mIsPasswordField && !flagNoSuggestions;
-        mMayOverrideShowingSuggestions = !mIsPasswordField;
+        // Make sure that passwords, URIs, and email fields are excluded from suggestions while
+        // messaging and chat/web text fields reliably show user-enabled Predictive text.
+        final boolean isUriOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI
+                || InputTypeUtils.isEmailVariation(variation);
+        final boolean isMessagingOrWebText = variation == InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE
+                || variation == InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+                || (variation == InputType.TYPE_TEXT_VARIATION_NORMAL && flagMultiLine);
+        mShouldShowSuggestions = !mIsPasswordField && !isUriOrEmail
+                && (!flagNoSuggestions || isMessagingOrWebText);
+        mMayOverrideShowingSuggestions = !mIsPasswordField && !isUriOrEmail;
 
         mShouldInsertSpacesAutomatically = InputTypeUtils.isAutoSpaceFriendlyType(mInputType);
 

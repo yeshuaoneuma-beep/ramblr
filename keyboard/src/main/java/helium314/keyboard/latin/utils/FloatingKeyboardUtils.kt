@@ -8,7 +8,6 @@ import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -19,7 +18,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
+import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
+import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.define.DebugFlags
 import helium314.keyboard.latin.settings.Settings
@@ -28,7 +29,7 @@ import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
 /**
  * Samsung One UI-style floating keyboard card controller with rounded card framing,
  * true container translucency (35%..100%), cobalt drag border feedback, single centered
- * bottom drag pill, and drag-to-bottom snap-to-dock back into Standard mode.
+ * bottom drag pill, resize-mode alpha isolation, and drag-to-bottom snap-to-dock back into Standard mode.
  */
 object FloatingKeyboardUtils {
     private val TAG = this::class.java.simpleName
@@ -62,9 +63,17 @@ object FloatingKeyboardUtils {
             Log.d(TAG, "place floating view at $x, $y, width ${sv.mFloatingWidth}, height ${sv.mFloatingHeight}")
         }
         ViewLayoutUtils.placeViewAt(view, x, y, sv.mFloatingWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+        view.layoutParams = lp
+        view.requestLayout()
 
         val frame = view.findViewById<View>(R.id.main_keyboard_frame)
-        applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+        val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
+        val isHighContrast = (sv.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        if (switcher?.isShowingResizeOverlay() == true) {
+            applyFloatingResizeAlphaIsolation(frame, sv.mFloatingAlphaPercent, isHighContrast)
+        } else {
+            applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+        }
 
         val handleContainer = view.findViewById<View>(R.id.float_handle_container)
         val dragPill = view.findViewById<View>(R.id.kb_floating_drag_pill)
@@ -77,6 +86,7 @@ object FloatingKeyboardUtils {
     fun disableFloating(view: View?) {
         val lp = view?.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val frame = view.findViewById<View>(R.id.main_keyboard_frame)
+        clearFloatingResizeAlphaIsolation(frame)
         clearFloatingCardAppearance(frame)
         view.findViewById<View>(R.id.float_handle_container)?.isGone = true
         if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT) return // not floating
@@ -88,6 +98,7 @@ object FloatingKeyboardUtils {
         lp.leftMargin = 0
         lp.topMargin = 0
         view.layoutParams = lp
+        view.requestLayout()
     }
 
     @JvmStatic
@@ -121,7 +132,8 @@ object FloatingKeyboardUtils {
         if (Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN) 0
         else resources.getDimension(R.dimen.config_suggestions_strip_height).toInt()
 
-    private fun applyFloatingCardAppearance(frame: View?, isDragging: Boolean, inDockZone: Boolean) {
+    @JvmStatic
+    fun applyFloatingCardAppearance(frame: View?, isDragging: Boolean, inDockZone: Boolean) {
         if (frame == null) return
         val sv = Settings.getValues() ?: return
         val res = frame.resources
@@ -153,6 +165,51 @@ object FloatingKeyboardUtils {
                 setColor(Color.TRANSPARENT)
                 setStroke(borderStrokePx, borderColor)
             }
+        }
+    }
+
+    /**
+     * During Floating Resize mode, isolates live transparency strictly to underlying key/canvas views
+     * while keeping `kb_resize_overlay_view` (Transparency card, slider, handles, Reset/Done) at 1.0f alpha.
+     */
+    @JvmStatic
+    fun applyFloatingResizeAlphaIsolation(frame: View?, alphaPercent: Int, isHighContrast: Boolean) {
+        if (frame == null) return
+        val res = frame.resources
+        val density = res.displayMetrics.density
+        val cornerPx = 16f * density
+        val keyAlpha = if (isHighContrast) 1.0f else (alphaPercent / 100f).coerceIn(0.35f, 1.0f)
+
+        frame.alpha = 1.0f
+        frame.elevation = 8f * density
+        frame.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, cornerPx)
+            }
+        }
+        frame.clipToOutline = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            frame.foreground = null
+        }
+
+        frame.background?.mutate()?.alpha = (keyAlpha * 255f).toInt().coerceIn(0, 255)
+        frame.findViewById<View>(R.id.keyboard_view)?.alpha = keyAlpha
+        frame.findViewById<View>(R.id.kb_strip_row)?.alpha = keyAlpha
+        frame.findViewById<View>(R.id.strip_container)?.alpha = keyAlpha
+        frame.findViewById<View>(R.id.float_handle_container)?.alpha = keyAlpha
+        frame.findViewById<View>(R.id.kb_resize_overlay_view)?.alpha = 1.0f
+    }
+
+    @JvmStatic
+    fun clearFloatingResizeAlphaIsolation(frame: View?) {
+        if (frame == null) return
+        frame.background?.mutate()?.alpha = 255
+        frame.findViewById<View>(R.id.keyboard_view)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.kb_strip_row)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.strip_container)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.float_handle_container)?.alpha = 1.0f
+        if (Settings.getValues()?.mIsFloatingKeyboard == true) {
+            applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
         }
     }
 
@@ -205,7 +262,10 @@ object FloatingKeyboardUtils {
                     startX = event.rawX
                     startY = event.rawY
                     inDockZone = false
-                    applyFloatingCardAppearance(frame, isDragging = true, inDockZone = false)
+                    val isResizeActive = runCatching { KeyboardSwitcher.getInstance().isShowingResizeOverlay() }.getOrDefault(false)
+                    if (!isResizeActive) {
+                        applyFloatingCardAppearance(frame, isDragging = true, inDockZone = false)
+                    }
                     styleDragPill(dragPill, isDragging = true, inDockZone = false)
                     true
                 }
@@ -226,9 +286,13 @@ object FloatingKeyboardUtils {
                     if (nowInDockZone != inDockZone) {
                         inDockZone = nowInDockZone
                         if (inDockZone) {
-                            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            AudioAndHapticFeedbackManager.getInstance()
+                                .performHapticFeedback(v, HapticEvent.GESTURE_MOVE)
                         }
-                        applyFloatingCardAppearance(frame, isDragging = true, inDockZone = inDockZone)
+                        val isResizeActive = runCatching { KeyboardSwitcher.getInstance().isShowingResizeOverlay() }.getOrDefault(false)
+                        if (!isResizeActive) {
+                            applyFloatingCardAppearance(frame, isDragging = true, inDockZone = inDockZone)
+                        }
                         styleDragPill(dragPill, isDragging = true, inDockZone = inDockZone)
                     }
                     true
@@ -237,6 +301,7 @@ object FloatingKeyboardUtils {
                 MotionEvent.ACTION_UP -> {
                     if (inDockZone) {
                         // Snap cleanly back to docked Standard mode.
+                        KeyboardSwitcher.getInstance().dismissResizeOverlay()
                         setFloatingKeyboardEnabled(context, false)
                         disableFloating(rootView)
                         Settings.getInstance().loadSettings(
@@ -246,7 +311,10 @@ object FloatingKeyboardUtils {
                         )
                         KeyboardSwitcher.getInstance().reloadKeyboard()
                     } else {
-                        applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                        val isResizeActive = runCatching { KeyboardSwitcher.getInstance().isShowingResizeOverlay() }.getOrDefault(false)
+                        if (!isResizeActive) {
+                            applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                        }
                         styleDragPill(dragPill, isDragging = false, inDockZone = false)
                     }
                     inDockZone = false
@@ -255,7 +323,10 @@ object FloatingKeyboardUtils {
 
                 MotionEvent.ACTION_CANCEL -> {
                     inDockZone = false
-                    applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                    val isResizeActive = runCatching { KeyboardSwitcher.getInstance().isShowingResizeOverlay() }.getOrDefault(false)
+                    if (!isResizeActive) {
+                        applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                    }
                     styleDragPill(dragPill, isDragging = false, inDockZone = false)
                     true
                 }

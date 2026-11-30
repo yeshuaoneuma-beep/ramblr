@@ -16,5 +16,11 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-            android:orientation="vertical" />
+            android:orientation="vertical"
+            android:scrollbars="vertical"
+            android:scrollbarStyle="insideOverlay"
+            android:scrollbarSize="3dp"
+            android:fadeScrollbars="true"
+            android:scrollbarThumbVertical="@drawable/kb_emoji_scrollbar_thumb"
+            android:scrollbarTrackVertical="@android:color/transparent" />
 </FrameLayout>

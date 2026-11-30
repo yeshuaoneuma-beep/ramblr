@@ -3,6 +3,7 @@ package com.yeshua.rhemacadence.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,35 +12,55 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.ColorInt
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.graphics.BlendModeColorFilterCompat
+import androidx.core.graphics.BlendModeCompat
+import androidx.core.view.isVisible
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.R
+import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.createPrefKeyForBooleanSettings
 import helium314.keyboard.latin.settings.findIndexOfDefaultSetting
+import helium314.keyboard.latin.settings.readDockedBottomOffsetDp
+import helium314.keyboard.latin.settings.readFloatingAlphaPercent
+import helium314.keyboard.latin.settings.readFloatingHeight
+import helium314.keyboard.latin.settings.readFloatingWidth
+import helium314.keyboard.latin.settings.resetFloatingGeometry
+import helium314.keyboard.latin.settings.setFloatingSize
+import helium314.keyboard.latin.settings.writeDockedBottomOffsetDp
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.FoldableUtils
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Samsung One UI-style interactive on-keyboard resize overlay mounted directly over the typing grid.
- * Supports smooth live vertical height dragging (80%..130%), horizontal side-padding dragging,
- * amber/red limit cues with haptic tick, in-place Reset, and Done — all strictly IN-PLACE without
- * tearing down or re-inflating the InputView mid-drag.
+ *
+ * - **Docked mode**: cobalt bounding frame + top/left/right handles + center 48dp circular 4-way
+ *   move puck (adjusting docked bottom offset 0..80dp) + wide matte dark charcoal Reset & Done pills.
+ * - **Floating mode**: `< Keyboard size` top header + cobalt frame & top/left/right handles +
+ *   centered dark matte `Transparency` card (35%..100% SeekBar with alpha isolation) + wide matte
+ *   dark charcoal Reset & Done pills.
  */
+@SuppressLint("ClickableViewAccessibility")
 class KeyboardResizeOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -48,6 +69,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
     var onGeometryChanged: (() -> Unit)? = null
     var onDoneRequested: (() -> Unit)? = null
+    var onFloatingAlphaChanged: ((Int) -> Unit)? = null
 
     private enum class ActiveEdge {
         NONE,
@@ -57,14 +79,26 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
     }
 
     private var activeEdge = ActiveEdge.NONE
+    private var isDraggingPuck = false
     private var atLimit = false
     private var lastLimitHapticTriggered = false
     private var dragStartRawX = 0f
     private var dragStartRawY = 0f
+
     private var startHeightScale = DEFAULT_HEIGHT_SCALE
     private var startSidePaddingScale = DEFAULT_SIDE_PADDING_SCALE
     private var lastAppliedHeightScale = DEFAULT_HEIGHT_SCALE
     private var lastAppliedSidePaddingScale = DEFAULT_SIDE_PADDING_SCALE
+
+    private var startDockedOffsetDp = 0
+    private var lastAppliedDockedOffsetDp = 0
+
+    private var startFloatingWidth = 0
+    private var startFloatingHeight = 0
+    private var lastAppliedFloatingWidth = 0
+    private var lastAppliedFloatingHeight = 0
+    private var floatingModeActive = false
+    private var suppressSeekBarCallbacks = false
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -80,6 +114,14 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
     val resetButton: TextView
     val doneButton: TextView
+    val movePuckButton: FrameLayout
+    val floatingHeaderRow: LinearLayout
+    val floatingBackButton: ImageButton
+    val transparencyCard: LinearLayout
+    val transparencyValueText: TextView
+    val transparencySeekBar: SeekBar
+    private val transparencyHcNote: TextView
+    private val buttonRow: LinearLayout
 
     init {
         setWillNotDraw(false)
@@ -87,9 +129,63 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         isFocusable = true
         setBackgroundColor(COLOR_SCRIM)
 
-        val buttonRow = LinearLayout(context).apply {
+        // Floating-mode top header (< Keyboard size)
+        floatingHeaderRow = LinearLayout(context).apply {
+            id = R.id.kb_resize_floating_header
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpPx(8f), dpPx(4f), dpPx(12f), dpPx(4f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12f)
+                setColor(COLOR_CARD_DARK)
+                setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
+            }
+            visibility = GONE
+            layoutParams = LayoutParams(
+                LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                topMargin = dpPx(12f)
+            }
+        }
+        floatingBackButton = ImageButton(context, null, 0).apply {
+            id = R.id.kb_resize_floating_back_btn
+            layoutParams = LinearLayout.LayoutParams(dpPx(30f), dpPx(30f)).apply {
+                marginEnd = dpPx(6f)
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dpPx(5f), dpPx(5f), dpPx(5f), dpPx(5f))
+            background = buildCircleRippleDrawable()
+            val icon = ContextCompat.getDrawable(context, R.drawable.kb_ic_chevron_left)?.mutate()
+            icon?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                Color.WHITE,
+                BlendModeCompat.SRC_IN,
+            )
+            setImageDrawable(icon)
+            contentDescription = context.getString(R.string.kb_resize_done)
+            setOnClickListener {
+                triggerPressHaptic(it)
+                onDoneRequested?.invoke()
+            }
+        }
+        val floatingTitle = TextView(context).apply {
+            text = context.getString(R.string.kb_resize_floating_title)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        floatingHeaderRow.addView(floatingBackButton)
+        floatingHeaderRow.addView(floatingTitle)
+        addView(floatingHeaderRow)
+
+        // Centered interactive controls column
+        val centerColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LayoutParams(
                 LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT,
@@ -97,18 +193,137 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             )
         }
 
+        // Docked-mode center 4-way cobalt circular move puck
+        movePuckButton = FrameLayout(context).apply {
+            id = R.id.kb_resize_move_puck
+            elevation = dp(4f)
+            isClickable = true
+            isFocusable = true
+            contentDescription = context.getString(R.string.kb_resize_move_puck_desc)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_COBALT)
+                setStroke(dpPx(1.5f).coerceAtLeast(1), 0x44FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(dpPx(48f), dpPx(48f)).apply {
+                bottomMargin = dpPx(16f)
+            }
+            val puckIcon = ImageView(context).apply {
+                layoutParams = LayoutParams(dpPx(24f), dpPx(24f), Gravity.CENTER)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val d = ContextCompat.getDrawable(context, R.drawable.kb_ic_move_4way)?.mutate()
+                d?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                    Color.WHITE,
+                    BlendModeCompat.SRC_IN,
+                )
+                setImageDrawable(d)
+            }
+            addView(puckIcon)
+        }
+        attachMovePuckDragListener()
+        centerColumn.addView(movePuckButton)
+
+        // Floating-mode centered dark matte "Transparency" card
+        transparencyCard = LinearLayout(context).apply {
+            id = R.id.kb_resize_transparency_card
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(14f), dpPx(9f), dpPx(14f), dpPx(9f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16f)
+                setColor(COLOR_CARD_DARK)
+                setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
+            }
+            visibility = GONE
+            layoutParams = LinearLayout.LayoutParams(dpPx(224f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dpPx(10f)
+            }
+        }
+        val transparencyLabelRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val transparencyLabel = TextView(context).apply {
+            text = context.getString(R.string.kb_resize_transparency_label)
+            setTextColor(0xFFE5E7EB.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        transparencyValueText = TextView(context).apply {
+            id = R.id.kb_resize_transparency_value
+            text = "100%"
+            setTextColor(0xFF60A5FA.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTypeface(null, Typeface.BOLD)
+        }
+        transparencyLabelRow.addView(transparencyLabel)
+        transparencyLabelRow.addView(transparencyValueText)
+        transparencyCard.addView(transparencyLabelRow)
+
+        transparencySeekBar = SeekBar(context).apply {
+            id = R.id.kb_resize_transparency_seekbar
+            max = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
+            progress = max
+            progressTintList = ColorStateList.valueOf(COLOR_COBALT)
+            thumbTintList = ColorStateList.valueOf(COLOR_COBALT)
+            progressBackgroundTintList = ColorStateList.valueOf(0x44FFFFFF)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dpPx(4f)
+            }
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = (MIN_ALPHA_PERCENT + progress).coerceIn(MIN_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
+                    transparencyValueText.text = "$pct%"
+                    if (!fromUser || suppressSeekBarCallbacks) return
+                    writeFloatingAlphaInPlace(pct)
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    triggerPressHaptic(this@KeyboardResizeOverlayView)
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    triggerLimitTickHaptic()
+                }
+            })
+        }
+        transparencyCard.addView(transparencySeekBar)
+
+        transparencyHcNote = TextView(context).apply {
+            text = context.getString(R.string.kb_resize_transparency_hc_note)
+            setTextColor(0xFF9CA3AF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            visibility = GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dpPx(2f)
+            }
+        }
+        transparencyCard.addView(transparencyHcNote)
+        centerColumn.addView(transparencyCard)
+
+        // Wide matte dark charcoal Reset & Done pills (ZERO blue fill on either button)
+        buttonRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
         resetButton = createPillButton(
             id = R.id.kb_resize_reset_btn,
             label = context.getString(R.string.kb_resize_reset),
-            bgColor = COLOR_PILL_DARK,
-            pressedColor = COLOR_PILL_DARK_PRESSED,
-            textColor = Color.WHITE,
         ).apply {
             setOnClickListener {
-                runCatching {
-                    AudioAndHapticFeedbackManager.getInstance()
-                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-                }
+                triggerPressHaptic(it)
                 resetGeometryInPlace()
             }
         }
@@ -116,62 +331,94 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         doneButton = createPillButton(
             id = R.id.kb_resize_done_btn,
             label = context.getString(R.string.kb_resize_done),
-            bgColor = COLOR_COBALT,
-            pressedColor = COLOR_COBALT_PRESSED,
-            textColor = Color.WHITE,
         ).apply {
             setOnClickListener {
-                runCatching {
-                    AudioAndHapticFeedbackManager.getInstance()
-                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-                }
+                triggerPressHaptic(it)
                 onDoneRequested?.invoke()
             }
         }
 
         val spacer = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dpPx(14f), 1)
+            layoutParams = LinearLayout.LayoutParams(dpPx(12f), 1)
         }
         buttonRow.addView(resetButton)
         buttonRow.addView(spacer)
         buttonRow.addView(doneButton)
-        addView(buttonRow)
+        centerColumn.addView(buttonRow)
+        addView(centerColumn)
     }
 
-    private fun createPillButton(
-        id: Int,
-        label: String,
-        @ColorInt bgColor: Int,
-        @ColorInt pressedColor: Int,
-        @ColorInt textColor: Int,
-    ): TextView = TextView(context).apply {
+    private fun attachMovePuckDragListener() {
+        movePuckButton.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isDraggingPuck = true
+                    dragStartRawY = event.rawY
+                    startDockedOffsetDp = readDockedBottomOffsetDp(context, isLandscape())
+                    lastAppliedDockedOffsetDp = startDockedOffsetDp
+                    atLimit = false
+                    lastLimitHapticTriggered = false
+                    triggerPressHaptic(v)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDraggingPuck) return@setOnTouchListener false
+                    val deltaDp = ((dragStartRawY - event.rawY) / resources.displayMetrics.density).roundToInt()
+                    val rawOffset = startDockedOffsetDp + deltaDp
+                    val clampedOffset = rawOffset.coerceIn(MIN_DOCKED_OFFSET_DP, MAX_DOCKED_OFFSET_DP)
+                    val hitLimit = rawOffset <= MIN_DOCKED_OFFSET_DP || rawOffset >= MAX_DOCKED_OFFSET_DP
+                    updateLimitState(hitLimit)
+                    if (clampedOffset != lastAppliedDockedOffsetDp) {
+                        lastAppliedDockedOffsetDp = clampedOffset
+                        writeDockedBottomOffsetDp(context, clampedOffset, isLandscape())
+                        notifyGeometryChanged()
+                    }
+                    invalidate()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isDraggingPuck = false
+                    atLimit = false
+                    lastLimitHapticTriggered = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun createPillButton(id: Int, label: String): TextView = TextView(context).apply {
         this.id = id
         text = label
-        setTextColor(textColor)
+        setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTypeface(null, Typeface.BOLD)
         gravity = Gravity.CENTER
-        minWidth = dpPx(84f)
-        minHeight = dpPx(38f)
-        setPadding(dpPx(20f), dpPx(8f), dpPx(20f), dpPx(8f))
+        minWidth = dpPx(112f)
+        minHeight = dpPx(42f)
+        setPadding(dpPx(22f), dpPx(8f), dpPx(22f), dpPx(8f))
         isClickable = true
         isFocusable = true
-        background = buildPillDrawable(bgColor, pressedColor)
+        background = buildPillDrawable(COLOR_PILL_MATTE, COLOR_PILL_MATTE_PRESSED)
     }
 
     private fun buildPillDrawable(@ColorInt normal: Int, @ColorInt pressed: Int): StateListDrawable {
-        val radius = dp(20f)
+        val radius = dp(22f)
         val normalShape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(normal)
-            setStroke(dpPx(1f).coerceAtLeast(1), 0x44FFFFFF)
+            setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
         }
         val pressedShape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(pressed)
-            setStroke(dpPx(1f).coerceAtLeast(1), 0x66FFFFFF)
+            setStroke(dpPx(1f).coerceAtLeast(1), 0x55FFFFFF)
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
@@ -179,23 +426,86 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun buildCircleRippleDrawable(): StateListDrawable {
+        val normal = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+        }
+        val pressed = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x33FFFFFF)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+    }
+
     fun refreshVisualState() {
         activeEdge = ActiveEdge.NONE
+        isDraggingPuck = false
         atLimit = false
         lastLimitHapticTriggered = false
         val landscape = isLandscape()
+        val sv = Settings.getValues()
+        floatingModeActive = sv?.mIsFloatingKeyboard == true
+        val isHighContrast = (sv?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+
         lastAppliedHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
         lastAppliedSidePaddingScale = KeyboardSettingsController.getSidePaddingScale(context, landscape)
+        lastAppliedDockedOffsetDp = readDockedBottomOffsetDp(context, landscape)
+        lastAppliedFloatingWidth = readFloatingWidth(context)
+        lastAppliedFloatingHeight = readFloatingHeight(context)
+
+        floatingHeaderRow.isVisible = floatingModeActive
+        transparencyCard.isVisible = floatingModeActive
+        movePuckButton.isVisible = !floatingModeActive
+
+        if (floatingModeActive) {
+            resetButton.minWidth = dpPx(96f)
+            resetButton.minHeight = dpPx(36f)
+            doneButton.minWidth = dpPx(96f)
+            doneButton.minHeight = dpPx(36f)
+
+            val alphaPercent = if (isHighContrast) MAX_ALPHA_PERCENT else readFloatingAlphaPercent(context)
+            suppressSeekBarCallbacks = true
+            transparencySeekBar.isEnabled = !isHighContrast
+            transparencySeekBar.progress = (alphaPercent - MIN_ALPHA_PERCENT).coerceIn(0, MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT)
+            transparencyValueText.text = "$alphaPercent%"
+            transparencyHcNote.isVisible = isHighContrast
+            suppressSeekBarCallbacks = false
+        } else {
+            resetButton.minWidth = dpPx(112f)
+            resetButton.minHeight = dpPx(42f)
+            doneButton.minWidth = dpPx(112f)
+            doneButton.minHeight = dpPx(42f)
+        }
         invalidate()
     }
 
     fun resetGeometryInPlace() {
         val landscape = isLandscape()
-        writeGeometryInPlace(
-            heightScale = DEFAULT_HEIGHT_SCALE,
-            sidePaddingScale = DEFAULT_SIDE_PADDING_SCALE,
-            landscape = landscape,
-        )
+        val isFloating = floatingModeActive || Settings.getValues()?.mIsFloatingKeyboard == true
+        if (isFloating) {
+            resetFloatingGeometry(context)
+            lastAppliedFloatingWidth = readFloatingWidth(context)
+            lastAppliedFloatingHeight = readFloatingHeight(context)
+            val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+            val alphaPct = if (isHighContrast) MAX_ALPHA_PERCENT else MAX_ALPHA_PERCENT
+            suppressSeekBarCallbacks = true
+            transparencySeekBar.progress = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
+            transparencyValueText.text = "$alphaPct%"
+            suppressSeekBarCallbacks = false
+            onFloatingAlphaChanged?.invoke(alphaPct)
+            notifyGeometryChanged()
+        } else {
+            writeGeometryInPlace(
+                heightScale = DEFAULT_HEIGHT_SCALE,
+                sidePaddingScale = DEFAULT_SIDE_PADDING_SCALE,
+                dockedBottomOffsetDp = 0,
+                landscape = landscape,
+            )
+        }
         atLimit = false
         lastLimitHapticTriggered = false
         invalidate()
@@ -236,7 +546,6 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         canvas.drawRoundRect(handleRect, sideW * 0.5f, sideW * 0.5f, handlePaint)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -247,13 +556,22 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 }
                 dragStartRawX = event.rawX
                 dragStartRawY = event.rawY
-                val landscape = isLandscape()
-                startHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
-                startSidePaddingScale = KeyboardSettingsController.getSidePaddingScale(context, landscape)
-                lastAppliedHeightScale = startHeightScale
-                lastAppliedSidePaddingScale = startSidePaddingScale
+                floatingModeActive = Settings.getValues()?.mIsFloatingKeyboard == true
+                if (floatingModeActive) {
+                    startFloatingWidth = readFloatingWidth(context)
+                    startFloatingHeight = readFloatingHeight(context)
+                    lastAppliedFloatingWidth = startFloatingWidth
+                    lastAppliedFloatingHeight = startFloatingHeight
+                } else {
+                    val landscape = isLandscape()
+                    startHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
+                    startSidePaddingScale = KeyboardSettingsController.getSidePaddingScale(context, landscape)
+                    lastAppliedHeightScale = startHeightScale
+                    lastAppliedSidePaddingScale = startSidePaddingScale
+                }
                 atLimit = false
                 lastLimitHapticTriggered = false
+                triggerPressHaptic(this)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 invalidate()
                 return true
@@ -261,38 +579,10 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 if (activeEdge == ActiveEdge.NONE) return true
-                val landscape = isLandscape()
-                when (activeEdge) {
-                    ActiveEdge.TOP -> {
-                        // Dragging upward (negative dy) increases keyboard height.
-                        val dy = dragStartRawY - event.rawY
-                        val baseHeightPx = (height.takeIf { it > 0 }?.toFloat() ?: dp(240f)).coerceAtLeast(dp(160f))
-                        val rawScale = startHeightScale + (dy / baseHeightPx) * 0.75f
-                        val clamped = rawScale.coerceIn(MIN_HEIGHT_SCALE, MAX_HEIGHT_SCALE)
-                        val hitLimit = rawScale <= MIN_HEIGHT_SCALE || rawScale >= MAX_HEIGHT_SCALE
-                        updateLimitState(hitLimit)
-                        if (abs(clamped - lastAppliedHeightScale) >= 0.01f) {
-                            lastAppliedHeightScale = clamped
-                            writeGeometryInPlace(clamped, lastAppliedSidePaddingScale, landscape)
-                        }
-                    }
-
-                    ActiveEdge.LEFT, ActiveEdge.RIGHT -> {
-                        val dx = event.rawX - dragStartRawX
-                        // Dragging inward increases side padding; outward decreases side padding.
-                        val inwardDx = if (activeEdge == ActiveEdge.LEFT) dx else -dx
-                        val maxTravelPx = (width * 0.22f).coerceAtLeast(dp(48f))
-                        val rawScale = startSidePaddingScale + (inwardDx / maxTravelPx) * MAX_SIDE_PADDING_SCALE
-                        val clamped = rawScale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
-                        val hitLimit = rawScale <= MIN_SIDE_PADDING_SCALE || rawScale >= MAX_SIDE_PADDING_SCALE
-                        updateLimitState(hitLimit)
-                        if (abs(clamped - lastAppliedSidePaddingScale) >= 0.02f) {
-                            lastAppliedSidePaddingScale = clamped
-                            writeGeometryInPlace(lastAppliedHeightScale, clamped, landscape)
-                        }
-                    }
-
-                    ActiveEdge.NONE -> Unit
+                if (floatingModeActive) {
+                    handleFloatingEdgeDrag(event)
+                } else {
+                    handleDockedEdgeDrag(event)
                 }
                 invalidate()
                 return true
@@ -310,13 +600,119 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
+    private fun handleFloatingEdgeDrag(event: MotionEvent) {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels
+        val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
+        val minW = (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+        val maxW = (screenWidth * 0.88f).toInt().coerceAtLeast(minW)
+        val minH = (dm.density * 165f).toInt().coerceAtLeast(165)
+        val maxH = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minH)
+
+        when (activeEdge) {
+            ActiveEdge.TOP -> {
+                val dy = (dragStartRawY - event.rawY).roundToInt()
+                val rawH = startFloatingHeight + dy
+                val clampedH = rawH.coerceIn(minH, maxH)
+                val hitLimit = rawH <= minH || rawH >= maxH
+                updateLimitState(hitLimit)
+                if (abs(clampedH - lastAppliedFloatingHeight) >= 2) {
+                    lastAppliedFloatingHeight = clampedH
+                    setFloatingSize(context, lastAppliedFloatingWidth, clampedH)
+                    notifyGeometryChanged()
+                }
+            }
+            ActiveEdge.LEFT, ActiveEdge.RIGHT -> {
+                val dx = (event.rawX - dragStartRawX).roundToInt()
+                val outwardDx = if (activeEdge == ActiveEdge.LEFT) -dx else dx
+                val rawW = startFloatingWidth + outwardDx
+                val clampedW = rawW.coerceIn(minW, maxW)
+                val hitLimit = rawW <= minW || rawW >= maxW
+                updateLimitState(hitLimit)
+                if (abs(clampedW - lastAppliedFloatingWidth) >= 2) {
+                    lastAppliedFloatingWidth = clampedW
+                    setFloatingSize(context, clampedW, lastAppliedFloatingHeight)
+                    notifyGeometryChanged()
+                }
+            }
+            ActiveEdge.NONE -> Unit
+        }
+    }
+
+    private fun handleDockedEdgeDrag(event: MotionEvent) {
+        val landscape = isLandscape()
+        when (activeEdge) {
+            ActiveEdge.TOP -> {
+                // Dragging upward (negative dy) increases keyboard height.
+                val dy = dragStartRawY - event.rawY
+                val baseHeightPx = (height.takeIf { it > 0 }?.toFloat() ?: dp(240f)).coerceAtLeast(dp(160f))
+                val rawScale = startHeightScale + (dy / baseHeightPx) * 0.75f
+                val clamped = rawScale.coerceIn(MIN_HEIGHT_SCALE, MAX_HEIGHT_SCALE)
+                val hitLimit = rawScale <= MIN_HEIGHT_SCALE || rawScale >= MAX_HEIGHT_SCALE
+                updateLimitState(hitLimit)
+                if (abs(clamped - lastAppliedHeightScale) >= 0.01f) {
+                    lastAppliedHeightScale = clamped
+                    writeGeometryInPlace(
+                        heightScale = clamped,
+                        sidePaddingScale = lastAppliedSidePaddingScale,
+                        dockedBottomOffsetDp = lastAppliedDockedOffsetDp,
+                        landscape = landscape,
+                    )
+                }
+            }
+
+            ActiveEdge.LEFT, ActiveEdge.RIGHT -> {
+                val dx = event.rawX - dragStartRawX
+                // Dragging inward increases side padding; outward decreases side padding.
+                val inwardDx = if (activeEdge == ActiveEdge.LEFT) dx else -dx
+                val maxTravelPx = (width * 0.22f).coerceAtLeast(dp(48f))
+                val rawScale = startSidePaddingScale + (inwardDx / maxTravelPx) * MAX_SIDE_PADDING_SCALE
+                val clamped = rawScale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
+                val hitLimit = rawScale <= MIN_SIDE_PADDING_SCALE || rawScale >= MAX_SIDE_PADDING_SCALE
+                updateLimitState(hitLimit)
+                if (abs(clamped - lastAppliedSidePaddingScale) >= 0.02f) {
+                    lastAppliedSidePaddingScale = clamped
+                    writeGeometryInPlace(
+                        heightScale = lastAppliedHeightScale,
+                        sidePaddingScale = clamped,
+                        dockedBottomOffsetDp = lastAppliedDockedOffsetDp,
+                        landscape = landscape,
+                    )
+                }
+            }
+
+            ActiveEdge.NONE -> Unit
+        }
+    }
+
+    private fun writeFloatingAlphaInPlace(percent: Int) {
+        val clamped = percent.coerceIn(MIN_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit { putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, clamped) }
+        onFloatingAlphaChanged?.invoke(clamped)
+    }
+
     private fun updateLimitState(hitLimit: Boolean) {
         atLimit = hitLimit
         if (hitLimit && !lastLimitHapticTriggered) {
             lastLimitHapticTriggered = true
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            triggerLimitTickHaptic()
         } else if (!hitLimit) {
             lastLimitHapticTriggered = false
+        }
+    }
+
+    private fun triggerPressHaptic(view: View) {
+        runCatching {
+            AudioAndHapticFeedbackManager.getInstance()
+                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+        }
+    }
+
+    private fun triggerLimitTickHaptic() {
+        runCatching {
+            AudioAndHapticFeedbackManager.getInstance()
+                .performHapticFeedback(this, HapticEvent.GESTURE_MOVE)
         }
     }
 
@@ -330,9 +726,15 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun writeGeometryInPlace(heightScale: Float, sidePaddingScale: Float, landscape: Boolean) {
+    private fun writeGeometryInPlace(
+        heightScale: Float,
+        sidePaddingScale: Float,
+        dockedBottomOffsetDp: Int,
+        landscape: Boolean,
+    ) {
         val clampedHeight = heightScale.coerceIn(MIN_HEIGHT_SCALE, MAX_HEIGHT_SCALE)
         val clampedSide = sidePaddingScale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
+        val clampedOffset = dockedBottomOffsetDp.coerceIn(MIN_DOCKED_OFFSET_DP, MAX_DOCKED_OFFSET_DP)
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
         val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
         val split = Settings.readSplitKeyboardEnabled(prefs, landscape, folded)
@@ -350,7 +752,20 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             putFloat(heightKey, clampedHeight)
             putFloat(sideKey, clampedSide)
         }
-        onGeometryChanged?.invoke() ?: KeyboardSwitcher.getInstance().reloadKeyboardInPlace()
+        writeDockedBottomOffsetDp(context, clampedOffset, landscape)
+        lastAppliedHeightScale = clampedHeight
+        lastAppliedSidePaddingScale = clampedSide
+        lastAppliedDockedOffsetDp = clampedOffset
+        notifyGeometryChanged()
+    }
+
+    private fun notifyGeometryChanged() {
+        val customCallback = onGeometryChanged
+        if (customCallback != null) {
+            customCallback.invoke()
+        } else {
+            KeyboardSwitcher.getInstance().reloadKeyboardInPlace()
+        }
     }
 
     private fun isLandscape(): Boolean =
@@ -367,12 +782,17 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         const val MIN_SIDE_PADDING_SCALE = 0.0f
         const val MAX_SIDE_PADDING_SCALE = 1.5f
         const val DEFAULT_SIDE_PADDING_SCALE = 0.0f
+        const val MIN_DOCKED_OFFSET_DP = 0
+        const val MAX_DOCKED_OFFSET_DP = 80
+        const val MIN_ALPHA_PERCENT = 35
+        const val MAX_ALPHA_PERCENT = 100
 
-        private const val COLOR_SCRIM = 0x88000000.toInt()
+        private const val COLOR_SCRIM = 0x7A000000.toInt()
         private const val COLOR_COBALT = 0xFF2563EB.toInt()
-        private const val COLOR_COBALT_PRESSED = 0xFF1D4ED8.toInt()
         private const val COLOR_LIMIT_ALERT = 0xFFEF4444.toInt()
-        private const val COLOR_PILL_DARK = 0xE61F232B.toInt()
-        private const val COLOR_PILL_DARK_PRESSED = 0xFF313744.toInt()
+        private const val COLOR_CARD_DARK = 0xE81C1E24.toInt()
+        private const val COLOR_PILL_MATTE = 0xF0252830.toInt()
+        private const val COLOR_PILL_MATTE_PRESSED = 0xFF343844.toInt()
+        private const val COLOR_PILL_STROKE = 0x33FFFFFF
     }
 }

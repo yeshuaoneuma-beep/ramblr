@@ -17,13 +17,19 @@ import android.widget.FrameLayout;
 
 import androidx.core.view.ViewKt;
 
+import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView;
+import com.yeshua.rhemacadence.keyboard.OverflowToolItem;
+import com.yeshua.rhemacadence.keyboard.ToolbarDragSwapController;
+
 import helium314.keyboard.accessibility.AccessibilityUtils;
+import helium314.keyboard.keyboard.KeyboardSwitcher;
 import helium314.keyboard.keyboard.MainKeyboardView;
 import helium314.keyboard.latin.common.ColorType;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.suggestions.MoreSuggestionsView;
 import helium314.keyboard.latin.suggestions.SuggestionStripView;
 import helium314.keyboard.latin.utils.FloatingKeyboardUtils;
+import helium314.keyboard.latin.utils.ToolbarKey;
 import kotlin.Unit;
 
 
@@ -33,6 +39,7 @@ public final class InputView extends FrameLayout {
     private KeyboardTopPaddingForwarder mKeyboardTopPaddingForwarder;
     private MoreSuggestionsViewCanceler mMoreSuggestionsViewCanceler;
     private MotionEventForwarder<?, ?> mActiveForwarder;
+    private ToolbarDragSwapController mToolbarDragSwapController;
 
     public InputView(final Context context, final AttributeSet attrs) {
         super(context, attrs, 0);
@@ -45,11 +52,23 @@ public final class InputView extends FrameLayout {
         setBackgroundColor(Color.TRANSPARENT);
         final SuggestionStripView suggestionStripView =
                 findViewById(R.id.suggestion_strip_view);
+        final KeyboardOverflowPanelView overflowPanelView =
+                findViewById(R.id.kb_overflow_tools_view);
         mMainKeyboardView = findViewById(R.id.keyboard_view);
         mKeyboardTopPaddingForwarder = new KeyboardTopPaddingForwarder(
                 mMainKeyboardView, suggestionStripView);
         mMoreSuggestionsViewCanceler = new MoreSuggestionsViewCanceler(
                 mMainKeyboardView, suggestionStripView);
+        mToolbarDragSwapController = new ToolbarDragSwapController(
+                this, suggestionStripView, overflowPanelView);
+        if (suggestionStripView != null) {
+            suggestionStripView.setToolbarDragHandler(
+                    (key, sourceView, rawX, rawY) -> mToolbarDragSwapController.beginToolbarDrag(key, sourceView, rawX, rawY));
+        }
+        if (overflowPanelView != null) {
+            overflowPanelView.setToolbarDragHandler(
+                    (key, item, sourceView, rawX, rawY) -> mToolbarDragSwapController.beginDrawerDrag(key, sourceView, rawX, rawY));
+        }
         ViewKt.doOnNextLayout(this, this::onNextLayout);
     }
 
@@ -70,6 +89,15 @@ public final class InputView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(final MotionEvent me) {
+        if (mToolbarDragSwapController != null && mToolbarDragSwapController.onInterceptTouchEvent(me)) {
+            return true;
+        }
+        final KeyboardSwitcher switcher = KeyboardSwitcher.getInstance();
+        if (switcher.isShowingResizeOverlay() || switcher.isShowingOverflowToolsPanel()) {
+            // Never allow KeyboardTopPaddingForwarder to steal top-handle resize drags or drawer drags.
+            mActiveForwarder = null;
+            return false;
+        }
         final Rect rect = mInputViewRect;
         getGlobalVisibleRect(rect);
         final int index = me.getActionIndex();
@@ -97,6 +125,9 @@ public final class InputView extends FrameLayout {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(final MotionEvent me) {
+        if (mToolbarDragSwapController != null && mToolbarDragSwapController.isDragging()) {
+            return mToolbarDragSwapController.onTouchEvent(me);
+        }
         if (mActiveForwarder == null) {
             return super.onTouchEvent(me);
         }

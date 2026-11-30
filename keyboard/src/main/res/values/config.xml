@@ -12,7 +12,7 @@
     <dimen name="config_key_hysteresis_distance">8.0dp</dimen>
 
     <!-- Amount of width reduction in one-handed mode -->
-    <fraction name="config_one_handed_mode_width">86%</fraction>
+    <fraction name="config_one_handed_mode_width">75%</fraction>
 
     <!-- Preferable keyboard height in absolute scale: 1.285in -->
     <!-- This config_default_keyboard_height value should match with keyboard-heights.xml -->
@@ -76,7 +76,7 @@
     <integer name="config_emoji_keyboard_max_recents_key_count">36</integer>
 
     <!-- Clipboard keyboard -->
-    <integer name="config_clipboard_keyboard_col_count">2</integer>
+    <integer name="config_clipboard_keyboard_col_count">3</integer>
 
     <!-- Floating keyboard -->
     <dimen name="config_floating_handle_height">22dp</dimen>

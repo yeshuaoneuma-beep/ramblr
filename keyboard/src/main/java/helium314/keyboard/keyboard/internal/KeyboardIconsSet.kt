@@ -34,7 +34,7 @@ class KeyboardIconsSet private constructor() {
         iconsByName.clear()
         ids.forEach { (name, id) ->
             try {
-                val icon = ContextCompat.getDrawable(context, id) ?: return@forEach
+                val icon = ContextCompat.getDrawable(context, id)?.mutate() ?: return@forEach
                 icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
                 iconsByName[name] = icon
             } catch (_: Resources.NotFoundException) {
@@ -234,9 +234,9 @@ class KeyboardIconsSet private constructor() {
         } }
 
         private val keyboardIconsRounded by lazy { hashMapOf(
-            NAME_SHIFT_KEY to                   R.drawable.sym_keyboard_shift_rounded,
-            NAME_SHIFT_KEY_SHIFTED to           R.drawable.sym_keyboard_shifted_rounded,
-            NAME_SHIFT_KEY_LOCKED to            R.drawable.sym_keyboard_shift_lock_rounded,
+            NAME_SHIFT_KEY to                   R.drawable.kb_ic_shift_outline,
+            NAME_SHIFT_KEY_SHIFTED to           R.drawable.kb_ic_shift_outline,
+            NAME_SHIFT_KEY_LOCKED to            R.drawable.kb_ic_shift_locked_filled,
             NAME_DELETE_KEY to                  R.drawable.sym_keyboard_delete_rounded,
 //            NAME_SPACE_KEY to                   null,
             NAME_ENTER_KEY to                   R.drawable.sym_keyboard_return_rounded,

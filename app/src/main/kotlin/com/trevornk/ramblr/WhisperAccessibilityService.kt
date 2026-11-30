@@ -529,6 +529,9 @@ open class WhisperAccessibilityService : AccessibilityService() {
                     bubbleHaloRing?.cancelAnimations()
                     refreshBubbleHaloMode()
                 }
+                if (isPeeked) {
+                    syncPeekedVisualState(animate = false)
+                }
             }
             setBusy(false)
             setAppearance(COLOR_IDLE)
@@ -1024,6 +1027,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
     internal var bubbleSoundwave: BubbleSoundwaveView? = null
     internal var bubbleHaloRing: BubbleHaloRingView? = null
     internal var edgeDockPillView: FrameLayout? = null
+    internal var edgeDockAccentBar: View? = null
     internal var recordingCapsuleView: LinearLayout? = null
     private var capsuleStatusDot: View? = null
     private var capsuleLiveLabel: TextView? = null
@@ -2203,6 +2207,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
             if (canPeekAt(newDockedX, ringSize)) {
                 prePeekX = newDockedX
                 params.x = newPeekedX
+                syncPeekedVisualState(animate = false, dockedX = newDockedX, ringSize = ringSize)
                 Log.i(TAG, "Screen change while peeked: re-derived x=$newPeekedX (docked $newDockedX) for ${newScreenW}px screen")
             } else {
                 // #352: the navigation bar is on this edge now; stay out beside it.
@@ -2684,6 +2689,8 @@ open class WhisperAccessibilityService : AccessibilityService() {
         liveWindowState.onReset()
         liveWindowTemporarilyHidden = false
         capsuleExpanded = false
+        isPeeked = false
+        prePeekX = null
         discardHoldAnimator?.cancel()
         discardHoldAnimator = null
         discardHoldProgressAnimator?.cancel()
@@ -2756,6 +2763,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
         bubbleSoundwave = null
         bubbleHaloRing = null
         edgeDockPillView = null
+        edgeDockAccentBar = null
         recordingCapsuleView = null
         capsuleStatusDot = null
         capsuleLiveLabel = null
@@ -2816,6 +2824,9 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 btn.clipToOutline = true
                 btn.outlineProvider = OVAL_OUTLINE_PROVIDER
                 if (!discardHoldFeedbackActive && !insertFlashActive) refreshBubbleHaloMode()
+                if (isPeeked && !capsuleExpanded) {
+                    syncPeekedVisualState(animate = false)
+                }
                 return
             }
             // Stored file missing/corrupt: fall through to the built-in glyph (#43's documented
@@ -2830,7 +2841,11 @@ open class WhisperAccessibilityService : AccessibilityService() {
         btn.imageTintList = null
         val fill = if (stateColor == COLOR_IDLE) (appearance.fillColor ?: COLOR_IDLE) else stateColor
         btn.background = circleWithBorder(fill, Color.TRANSPARENT)
-        bubbleSoundwave?.visibility = if (capsuleExpanded) View.GONE else View.VISIBLE
+        bubbleSoundwave?.visibility = when {
+            capsuleExpanded -> View.GONE
+            isPeeked -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
         bubbleSoundwave?.color = when (stateColor) {
             COLOR_DISCARD_HOLD -> 0xFFFFFFFF.toInt()
             else -> appearance.glyphColor ?: COLOR_GLYPH_DEFAULT
@@ -2838,6 +2853,9 @@ open class WhisperAccessibilityService : AccessibilityService() {
         spinner?.alpha = 0f
         if (!discardHoldFeedbackActive && !insertFlashActive) {
             refreshBubbleHaloMode()
+        }
+        if (isPeeked && !capsuleExpanded) {
+            syncPeekedVisualState(animate = false)
         }
     }
 
@@ -4152,8 +4170,11 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 cornerRadius = 1 * dp
                 setColor(COLOR_BORDER_DEFAULT)
             }
+            visibility = View.VISIBLE
+            alpha = 1f
             layoutParams = FrameLayout.LayoutParams((2 * dp).toInt().coerceAtLeast(2), (22 * dp).toInt(), Gravity.CENTER)
         }
+        edgeDockAccentBar = accentBar
         return FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -4161,6 +4182,8 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 setColor(COLOR_POPUP_DARK_BG)
                 setStroke((1 * dp).toInt().coerceAtLeast(1), COLOR_POPUP_DARK_BORDER)
             }
+            elevation = 5 * dp
+            visibility = View.INVISIBLE
             alpha = 0f
             isClickable = false
             isFocusable = false
@@ -4169,8 +4192,18 @@ open class WhisperAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updateEdgeDockPillVisual(peeked: Boolean, dockedX: Int, ringSize: Int) {
+    internal fun syncPeekedVisualState(
+        animate: Boolean,
+        dockedX: Int = prePeekX ?: layoutParams?.x ?: 0,
+        ringSize: Int = layoutParams?.width ?: (OverlayAppearancePrefs.load(this).ringSizeDp * dp).toInt(),
+    ) {
         val pill = edgeDockPillView ?: return
+        if (capsuleExpanded) {
+            pill.animate().cancel()
+            pill.visibility = View.GONE
+            pill.alpha = 0f
+            return
+        }
         val snappedRight = RingPeek.isSnappedToRightEdge(dockedX, screenW, ringSize)
         val peekVisiblePx = (PeekVisibleSize.dpOrDefault(this) * dp).toInt()
         val pillW = (EDGE_DOCK_PILL_W_DP * dp).toInt()
@@ -4189,19 +4222,68 @@ open class WhisperAccessibilityService : AccessibilityService() {
         }
         pill.layoutParams = lp
 
-        val bubbleAlpha = if (peeked) 0f else 1f
-        val pillAlpha = if (peeked) 1f else 0f
-        if (isReducedMotionEnabled()) {
-            button?.alpha = bubbleAlpha
-            bubbleSoundwave?.alpha = bubbleAlpha
-            bubbleHaloRing?.alpha = bubbleAlpha
-            pill.alpha = pillAlpha
-        } else {
-            button?.animate()?.alpha(bubbleAlpha)?.setDuration(150)?.start()
-            bubbleSoundwave?.animate()?.alpha(bubbleAlpha)?.setDuration(150)?.start()
-            bubbleHaloRing?.animate()?.alpha(bubbleAlpha)?.setDuration(150)?.start()
-            pill.animate().alpha(pillAlpha).setDuration(150).start()
+        button?.animate()?.cancel()
+        bubbleSoundwave?.animate()?.cancel()
+        bubbleHaloRing?.animate()?.cancel()
+        pill.animate().cancel()
+
+        edgeDockAccentBar?.let { bar ->
+            bar.visibility = View.VISIBLE
+            bar.alpha = 1f
         }
+
+        val appearance = OverlayAppearancePrefs.load(this)
+        val hasCustom = appearance.hasCustomIcon && OverlayIconStore.exists(this)
+        val instant = !animate || isReducedMotionEnabled()
+
+        if (isPeeked) {
+            pill.visibility = View.VISIBLE
+            if (instant) {
+                button?.let { it.alpha = 0f; it.visibility = View.INVISIBLE }
+                bubbleSoundwave?.let { it.alpha = 0f; it.visibility = View.INVISIBLE }
+                bubbleHaloRing?.let { it.alpha = 0f; it.visibility = View.INVISIBLE }
+                pill.alpha = 1f
+            } else {
+                button?.let { b ->
+                    b.animate().alpha(0f).setDuration(150).withEndAction {
+                        if (isPeeked && !capsuleExpanded) b.visibility = View.INVISIBLE
+                    }.start()
+                }
+                bubbleSoundwave?.let { sw ->
+                    sw.animate().alpha(0f).setDuration(150).withEndAction {
+                        if (isPeeked && !capsuleExpanded) sw.visibility = View.INVISIBLE
+                    }.start()
+                }
+                bubbleHaloRing?.let { halo ->
+                    halo.animate().alpha(0f).setDuration(150).withEndAction {
+                        if (isPeeked && !capsuleExpanded) halo.visibility = View.INVISIBLE
+                    }.start()
+                }
+                pill.animate().alpha(1f).setDuration(150).start()
+            }
+        } else {
+            button?.visibility = View.VISIBLE
+            bubbleSoundwave?.visibility = if (hasCustom) View.GONE else View.VISIBLE
+            bubbleHaloRing?.visibility = View.VISIBLE
+            if (instant) {
+                button?.alpha = 1f
+                bubbleSoundwave?.alpha = 1f
+                bubbleHaloRing?.alpha = 1f
+                pill.alpha = 0f
+                pill.visibility = View.INVISIBLE
+            } else {
+                button?.animate()?.alpha(1f)?.setDuration(150)?.start()
+                bubbleSoundwave?.animate()?.alpha(1f)?.setDuration(150)?.start()
+                bubbleHaloRing?.animate()?.alpha(1f)?.setDuration(150)?.start()
+                pill.animate().alpha(0f).setDuration(150).withEndAction {
+                    if (!isPeeked && !capsuleExpanded) pill.visibility = View.INVISIBLE
+                }.start()
+            }
+        }
+    }
+
+    private fun updateEdgeDockPillVisual(peeked: Boolean, dockedX: Int, ringSize: Int) {
+        syncPeekedVisualState(animate = true, dockedX = dockedX, ringSize = ringSize)
     }
 
     // --- Phase 3B.4: Keep screen awake (FLAG_KEEP_SCREEN_ON on the overlay window) ---
@@ -4405,12 +4487,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
         val overlay = overlayView
         val params = layoutParams
         recordingCapsuleView?.visibility = View.GONE
-        button?.visibility = View.VISIBLE
-        val appearance = OverlayAppearancePrefs.load(this)
-        val hasCustom = appearance.hasCustomIcon && OverlayIconStore.exists(this)
-        bubbleSoundwave?.visibility = if (hasCustom) View.GONE else View.VISIBLE
-        bubbleHaloRing?.visibility = View.VISIBLE
-        edgeDockPillView?.visibility = View.VISIBLE
+        syncPeekedVisualState(animate = false)
         refreshTranslationBadge()
         if (overlay != null && params != null && preCapsuleRingSize > 0) {
             params.width = preCapsuleRingSize
@@ -4492,6 +4569,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 RecordingStateMachine.State.TRANSCRIBING -> COLOR_BUSY
             }
             applyButtonAppearance(stateColor)
+            syncPeekedVisualState(animate = false)
 
             feedbackLayoutParams?.let { lp ->
                 feedbackContainer?.let { fc ->
@@ -5403,11 +5481,19 @@ open class WhisperAccessibilityService : AccessibilityService() {
         // state is already conveyed by the button's fill color via applyButtonAppearance), so
         // under reduced motion this just leaves the button at full, static alpha instead of
         // looping an animation the user asked the OS to suppress.
-        if (isReducedMotionEnabled()) return
+        if (isReducedMotionEnabled() || isPeeked) return
         button?.let {
             it.animate().alpha(0.4f).setDuration(500).withEndAction {
+                if (isPeeked) {
+                    syncPeekedVisualState(animate = false)
+                    return@withEndAction
+                }
                 it.animate().alpha(1f).setDuration(500).withEndAction {
-                    if (runtime.isRecording()) startPulse()
+                    if (isPeeked) {
+                        syncPeekedVisualState(animate = false)
+                    } else if (runtime.isRecording()) {
+                        startPulse()
+                    }
                 }.start()
             }.start()
         }
@@ -5429,7 +5515,10 @@ open class WhisperAccessibilityService : AccessibilityService() {
 
     private fun stopPulse() {
         button?.animate()?.cancel()
-        button?.alpha = 1f
+        button?.alpha = if (isPeeked) 0f else 1f
+        if (isPeeked) {
+            syncPeekedVisualState(animate = false)
+        }
     }
 
     // --- State machine ---

@@ -16,11 +16,16 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.TextView;
 
+import androidx.core.graphics.BlendModeColorFilterCompat;
+import androidx.core.graphics.BlendModeCompat;
+
 import helium314.keyboard.keyboard.Key;
 import helium314.keyboard.keyboard.KeyboardTypeface;
 import helium314.keyboard.latin.R;
+import helium314.keyboard.latin.common.ColorType;
 import helium314.keyboard.latin.common.StringUtilsKt;
 import helium314.keyboard.latin.settings.Settings;
+import helium314.keyboard.latin.settings.SettingsValues;
 
 import java.util.HashSet;
 
@@ -44,15 +49,25 @@ public class KeyPreviewView extends TextView {
     }
 
     public void setPreviewVisual(final Key key, final KeyboardIconsSet iconsSet, final KeyDrawParams drawParams) {
+        final SettingsValues sv = Settings.getValues();
+        final int previewColor = (sv != null && sv.mColors != null && sv.mColors.useExactPaletteTextColors())
+                ? sv.mColors.get(ColorType.KEY_PREVIEW_TEXT)
+                : drawParams.mPreviewTextColor;
         // What we show as preview should match what we show on a key top in onDraw().
         if (key.getIconName() != null) {
-            setCompoundDrawables(key.getPreviewIcon(iconsSet), null, null, null);
+            Drawable icon = key.getPreviewIcon(iconsSet);
+            if (icon != null) {
+                icon = icon.mutate();
+                icon.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                        previewColor, BlendModeCompat.SRC_IN));
+            }
+            setCompoundDrawables(icon, null, null, null);
             setText(null);
             return;
         }
 
         setCompoundDrawables(null, null, null, null);
-        setTextColor(drawParams.mPreviewTextColor);
+        setTextColor(previewColor);
         setTextSize(TypedValue.COMPLEX_UNIT_PX, key.selectPreviewTextSize(drawParams)
                 * Settings.getValues().mFontSizeMultiplier);
         KeyboardTypeface.applyToTextView(this, key.getPreviewLabel(), key.selectPreviewTypeface(drawParams));
@@ -79,6 +94,9 @@ public class KeyPreviewView extends TextView {
         background.getPadding(mBackgroundPadding);
         final int maxWidth = background.getIntrinsicWidth() - mBackgroundPadding.left
                 - mBackgroundPadding.right;
+        if (maxWidth <= 0) {
+            return;
+        }
         final float width = getTextWidth(text, getPaint());
         if (width <= maxWidth) {
             sNoScaleXTextSet.add(text);

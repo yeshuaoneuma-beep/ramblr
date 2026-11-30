@@ -49,8 +49,8 @@ fun readFloatingHeight(context: Context): Int {
     val screenWidth = dm.widthPixels
     val key = Settings.PREF_FLOATING_HEIGHT_PREFIX + screenWidth
     val showsNumberRow = context.prefs().getBoolean(Settings.PREF_SHOW_NUMBER_ROW, Defaults.PREF_SHOW_NUMBER_ROW)
-    val defaultHeight = (ResourceUtils.getDefaultKeyboardHeight(context.resources, showsNumberRow) * 0.92f).toInt()
-    val minHeight = (dm.density * 180f).toInt().coerceAtLeast(180)
+    val defaultHeight = (ResourceUtils.getDefaultKeyboardHeight(context.resources, showsNumberRow) * 0.84f).toInt()
+    val minHeight = (dm.density * 165f).toInt().coerceAtLeast(165)
     val maxHeight = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minHeight)
     val saved = context.prefs().getInt(key, defaultHeight)
     return saved.coerceIn(minHeight, maxHeight)
@@ -61,18 +61,51 @@ fun readFloatingWidth(context: Context): Int {
     val screenWidth = dm.widthPixels
     val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
     val key = Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth
-    // K2.4A: Sensible ~80% portrait width default so floating keys are never squished/unreadable.
-    val defaultWidth = (portraitWidth * 0.80f).toInt()
-    val minWidth = (portraitWidth * 0.65f).toInt().coerceAtLeast((dm.density * 240f).toInt())
-    val maxWidth = (screenWidth * 0.92f).toInt().coerceAtLeast(minWidth)
+    // K2.4C: Sleek Samsung ~73% portrait width proportions.
+    val defaultWidth = (portraitWidth * 0.73f).toInt()
+    val minWidth = (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+    val maxWidth = (screenWidth * 0.88f).toInt().coerceAtLeast(minWidth)
     val saved = context.prefs().getInt(key, defaultWidth)
     return saved.coerceIn(minWidth, maxWidth)
 }
 
 fun setFloatingSize(context: Context, width: Int, height: Int) {
-    val screenWidth = context.resources.displayMetrics.widthPixels
+    val dm = context.resources.displayMetrics
+    val screenWidth = dm.widthPixels
+    val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
+    val minWidth = (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+    val maxWidth = (screenWidth * 0.88f).toInt().coerceAtLeast(minWidth)
+    val minHeight = (dm.density * 165f).toInt().coerceAtLeast(165)
+    val maxHeight = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minHeight)
     context.prefs().edit {
-        putInt(Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth, width)
-        putInt(Settings.PREF_FLOATING_HEIGHT_PREFIX + screenWidth, height)
+        putInt(Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth, width.coerceIn(minWidth, maxWidth))
+        putInt(Settings.PREF_FLOATING_HEIGHT_PREFIX + screenWidth, height.coerceIn(minHeight, maxHeight))
+    }
+}
+
+fun resetFloatingGeometry(context: Context) {
+    val prefs = context.prefs()
+    val keysToRemove = prefs.all.keys.filter {
+        it.startsWith(Settings.PREF_FLOATING_WIDTH_PREFIX) ||
+            it.startsWith(Settings.PREF_FLOATING_HEIGHT_PREFIX)
+    }
+    val hcEnabled = prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)
+    prefs.edit {
+        keysToRemove.forEach { remove(it) }
+        if (!hcEnabled) {
+            putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
+        }
+    }
+}
+
+fun readDockedBottomOffsetDp(context: Context, isLandscape: Boolean): Int {
+    val key = "${Settings.PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getInt(key, 0).coerceIn(0, 80)
+}
+
+fun writeDockedBottomOffsetDp(context: Context, offsetDp: Int, isLandscape: Boolean) {
+    val key = "${Settings.PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putInt(key, offsetDp.coerceIn(0, 80))
     }
 }

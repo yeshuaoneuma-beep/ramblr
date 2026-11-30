@@ -14,20 +14,23 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.AttributeSet;
-import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.BlendModeColorFilterCompat;
 import androidx.core.graphics.BlendModeCompat;
 import androidx.core.graphics.ColorUtils;
@@ -39,15 +42,10 @@ import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 
 import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.Key;
-import helium314.keyboard.keyboard.Keyboard;
 import helium314.keyboard.keyboard.KeyboardActionListener;
-import helium314.keyboard.keyboard.KeyboardElement;
 import helium314.keyboard.keyboard.KeyboardLayoutSet;
 import helium314.keyboard.keyboard.KeyboardSwitcher;
 import helium314.keyboard.keyboard.KeyboardView;
-import helium314.keyboard.keyboard.MainKeyboardView;
-import helium314.keyboard.keyboard.PointerTracker;
-import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.KeyVisualAttributes;
 import helium314.keyboard.keyboard.internal.keyboard_parser.EmojiParserKt;
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
@@ -186,12 +184,13 @@ public final class EmojiPalettesView extends LinearLayout
             final int offset = recyclerView.computeVerticalScrollOffset();
             final int extent = recyclerView.computeVerticalScrollExtent();
             final int range = recyclerView.computeVerticalScrollRange();
-            final float percentage = offset / (float) (range - extent);
-
-            final int currentCategorySize = mEmojiCategory.getCurrentCategoryPageCount();
-            final int a = (int) (percentage * currentCategorySize);
-            final float b = percentage * currentCategorySize - a;
-            mEmojiCategoryPageIndicatorView.setCategoryPageId(currentCategorySize, a, b);
+            if (range > extent && mEmojiCategoryPageIndicatorView != null) {
+                final float percentage = offset / (float) (range - extent);
+                final int currentCategorySize = mEmojiCategory.getCurrentCategoryPageCount();
+                final int a = (int) (percentage * currentCategorySize);
+                final float b = percentage * currentCategorySize - a;
+                mEmojiCategoryPageIndicatorView.setCategoryPageId(currentCategorySize, a, b);
+            }
 
             LinearLayoutManager layoutManager = (LinearLayoutManager) recyclerView.getLayoutManager();
             final int firstCompleteVisibleBoard = layoutManager.findFirstCompletelyVisibleItemPosition();
@@ -207,10 +206,25 @@ public final class EmojiPalettesView extends LinearLayout
     private Colors mColors;
     private final EmojiLayoutParams mEmojiLayoutParams;
     private LinearLayout mTabStrip;
+    private LinearLayout mCategoryBar;
+    private ImageButton mEmojiSearchBtn;
+    private ImageButton mEmojiDeleteBtn;
     private EmojiCategoryPageIndicatorView mEmojiCategoryPageIndicatorView;
     private KeyboardActionListener mKeyboardActionListener = KeyboardActionListener.EMPTY_LISTENER;
     private final EmojiCategory mEmojiCategory;
     private ViewPager2 mPager;
+    private final Handler mDeleteRepeatHandler = new Handler(Looper.getMainLooper());
+    private boolean mDeleteRepeating = false;
+    private final Runnable mDeleteRepeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!mDeleteRepeating || mEmojiDeleteBtn == null) return;
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.DELETE, mEmojiDeleteBtn, HapticEvent.KEY_REPEAT);
+            mKeyboardActionListener.onCodeInput(KeyCode.DELETE, NOT_A_COORDINATE, NOT_A_COORDINATE, false);
+            mDeleteRepeatHandler.postDelayed(this, 55L);
+        }
+    };
 
     public EmojiPalettesView(final Context context, final AttributeSet attrs) {
         this(context, attrs, R.attr.emojiPalettesViewStyle);
@@ -242,11 +256,14 @@ public final class EmojiPalettesView extends LinearLayout
                 + getPaddingLeft() + getPaddingRight();
         final int height = ResourceUtils.getSecondaryKeyboardHeight(res, Settings.getValues())
                 + getPaddingTop() + getPaddingBottom();
-        mEmojiCategoryPageIndicatorView.mWidth = width;
+        if (mEmojiCategoryPageIndicatorView != null) {
+            mEmojiCategoryPageIndicatorView.mWidth = width;
+        }
         setMeasuredDimension(width, height);
     }
 
     private void addTab(LinearLayout host, EmojiCategory.Category category) {
+        if (host == null) return;
         final ImageView iconView = new ImageView(getContext());
         final int pad = (int) (7f * getResources().getDisplayMetrics().density + 0.5f);
         iconView.setPadding(pad, pad, pad, pad);
@@ -254,7 +271,7 @@ public final class EmojiPalettesView extends LinearLayout
         iconView.setImageResource(mEmojiCategory.getCategoryTabIcon(category));
         iconView.setContentDescription(mEmojiCategory.getAccessibilityDescription(category));
         iconView.setTag(category);
-        applyCategoryTabStyle(iconView, false);
+        applyCategoryTabStyle(iconView, false, false);
         host.addView(iconView);
         iconView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         iconView.setOnClickListener(this);
@@ -268,7 +285,7 @@ public final class EmojiPalettesView extends LinearLayout
         }
     }
 
-    private void applyCategoryTabStyle(@NonNull ImageView tabView, boolean selected) {
+    private void applyCategoryTabStyle(@NonNull ImageView tabView, boolean selected, boolean animateBounce) {
         final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
         final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
                 && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
@@ -280,21 +297,219 @@ public final class EmojiPalettesView extends LinearLayout
         final int tint = selected ? accentColor : inactiveColor;
         tabView.setImageTintList(null);
         tabView.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
-        if (selected) {
-            final float density = getResources().getDisplayMetrics().density;
-            final int barHeight = Math.max(2, (int) (2.5f * density + 0.5f));
-            final int horizontalInset = (int) (6f * density + 0.5f);
-            final GradientDrawable indicator = new GradientDrawable();
-            indicator.setShape(GradientDrawable.RECTANGLE);
-            indicator.setCornerRadius(barHeight * 0.5f);
-            indicator.setColor(accentColor);
-            final LayerDrawable layer = new LayerDrawable(new Drawable[] { new ColorDrawable(Color.TRANSPARENT), indicator });
-            layer.setLayerGravity(1, Gravity.BOTTOM);
-            layer.setLayerHeight(1, barHeight);
-            layer.setLayerInset(1, horizontalInset, 0, horizontalInset, 0);
-            tabView.setBackground(layer);
+        tabView.setBackgroundColor(Color.TRANSPARENT);
+        if (selected && animateBounce && !isAnimationsDisabled()) {
+            tabView.animate().cancel();
+            tabView.setScaleX(1.0f);
+            tabView.setScaleY(1.0f);
+            tabView.animate()
+                    .scaleX(1.14f)
+                    .scaleY(1.14f)
+                    .setDuration(70L)
+                    .withEndAction(() -> tabView.animate()
+                            .scaleX(1.0f)
+                            .scaleY(1.0f)
+                            .setDuration(70L)
+                            .start())
+                    .start();
+        } else if (!selected) {
+            tabView.animate().cancel();
+            tabView.setScaleX(1.0f);
+            tabView.setScaleY(1.0f);
+        }
+    }
+
+    private void populatePinnedUpperToolbar() {
+        if (mTabStrip == null) return;
+        final Context ctx = getContext();
+        final float density = ctx.getResources().getDisplayMetrics().density;
+        final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
+        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
+                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
+        final int iconColor = colors.get(ColorType.TOOL_BAR_KEY);
+        final int accentColor = colors.get(ColorType.EMOJI_CATEGORY_SELECTED);
+        final int btnSize = Math.round(36f * density);
+        final int btnPad = Math.round(7f * density);
+        final int gap = Math.round(2f * density);
+
+        mTabStrip.removeAllViews();
+        mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
+        mTabStrip.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        mTabStrip.setPadding(Math.round(6f * density), 0, Math.round(6f * density), 0);
+
+        final ImageButton backBtn = createUpperStripButton(
+                ctx, R.drawable.kb_ic_keyboard_return, iconColor,
+                ctx.getString(R.string.kb_emoji_back_to_keyboard_desc), btnSize, btnPad);
+        backBtn.setId(R.id.kb_emoji_back_to_alpha_btn);
+        backBtn.setOnClickListener(v -> {
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.ALPHA, v, HapticEvent.KEY_PRESS);
+            mKeyboardActionListener.onCodeInput(KeyCode.ALPHA, NOT_A_COORDINATE, NOT_A_COORDINATE, false);
+        });
+        mTabStrip.addView(backBtn);
+
+        final View spacer = new View(ctx);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 0, 1f));
+        mTabStrip.addView(spacer);
+
+        final ImageButton activeEmojiBtn = createUpperStripButton(
+                ctx, R.drawable.kb_ic_emoji, accentColor,
+                ctx.getString(R.string.spoken_description_emoji), btnSize, btnPad);
+        final GradientDrawable activeBg = new GradientDrawable();
+        activeBg.setShape(GradientDrawable.RECTANGLE);
+        activeBg.setCornerRadius(10f * density);
+        if (isHighContrast) {
+            activeBg.setColor(Color.TRANSPARENT);
+            activeBg.setStroke(Math.max(1, Math.round(1.5f * density)), accentColor);
         } else {
-            colors.setBackground(tabView, ColorType.STRIP_BACKGROUND);
+            activeBg.setColor(ColorUtils.setAlphaComponent(accentColor, 36));
+        }
+        activeEmojiBtn.setBackground(activeBg);
+        activeEmojiBtn.setOnClickListener(v ->
+                AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.EMOJI, v, HapticEvent.KEY_PRESS));
+        mTabStrip.addView(activeEmojiBtn);
+
+        final ImageButton clipboardBtn = createUpperStripButton(
+                ctx, R.drawable.kb_ic_clipboard, iconColor,
+                ctx.getString(R.string.kb_clipboard_title), btnSize, btnPad);
+        ((LinearLayout.LayoutParams) clipboardBtn.getLayoutParams()).setMarginStart(gap);
+        clipboardBtn.setOnClickListener(v -> {
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.CLIPBOARD, v, HapticEvent.KEY_PRESS);
+            mKeyboardActionListener.onCodeInput(KeyCode.CLIPBOARD, NOT_A_COORDINATE, NOT_A_COORDINATE, false);
+        });
+        mTabStrip.addView(clipboardBtn);
+
+        final SettingsValues sv = Settings.getValues();
+        if (sv != null && sv.mShowsVoiceInputKey) {
+            final ImageButton micBtn = createUpperStripButton(
+                    ctx, R.drawable.kb_ic_mic, iconColor,
+                    ctx.getString(R.string.spoken_description_mic), btnSize, btnPad);
+            ((LinearLayout.LayoutParams) micBtn.getLayoutParams()).setMarginStart(gap);
+            micBtn.setOnClickListener(v -> {
+                AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.VOICE_INPUT, v, HapticEvent.KEY_PRESS);
+                mKeyboardActionListener.onCodeInput(KeyCode.VOICE_INPUT, NOT_A_COORDINATE, NOT_A_COORDINATE, false);
+            });
+            mTabStrip.addView(micBtn);
+        }
+    }
+
+    private static ImageButton createUpperStripButton(
+            @NonNull Context ctx, int drawableRes, int tint, String contentDesc, int sizePx, int padPx) {
+        final ImageButton btn = new ImageButton(ctx, null, 0);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setPadding(padPx, padPx, padPx, padPx);
+        btn.setBackgroundColor(Color.TRANSPARENT);
+        btn.setContentDescription(contentDesc);
+        final Drawable d = ContextCompat.getDrawable(ctx, drawableRes);
+        if (d != null) {
+            final Drawable mutated = d.mutate();
+            mutated.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+            btn.setImageDrawable(mutated);
+        }
+        return btn;
+    }
+
+    private void populateCategoryBar() {
+        if (mCategoryBar == null) return;
+        final Context ctx = getContext();
+        final float density = ctx.getResources().getDisplayMetrics().density;
+        mCategoryBar.removeAllViews();
+        mColors.setBackground(mCategoryBar, ColorType.STRIP_BACKGROUND);
+
+        final ImageButton searchBtn = new ImageButton(ctx, null, 0);
+        searchBtn.setId(R.id.kb_emoji_search_btn);
+        searchBtn.setLayoutParams(new LinearLayout.LayoutParams(Math.round(38f * density), ViewGroup.LayoutParams.MATCH_PARENT));
+        searchBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        final int pad = Math.round(7f * density);
+        searchBtn.setPadding(pad, pad, pad, pad);
+        searchBtn.setBackgroundColor(Color.TRANSPARENT);
+        searchBtn.setContentDescription(ctx.getString(R.string.kb_emoji_search_desc));
+        final Drawable searchDrawable = ContextCompat.getDrawable(ctx, R.drawable.kb_ic_search);
+        if (searchDrawable != null) {
+            searchBtn.setImageDrawable(searchDrawable.mutate());
+        }
+        searchBtn.setOnClickListener(v -> {
+            AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.EMOJI_SEARCH, v, HapticEvent.KEY_PRESS);
+            KeyboardSwitcher.getInstance().enterEmojiSearchMode();
+        });
+        mEmojiSearchBtn = searchBtn;
+        mCategoryBar.addView(searchBtn);
+        styleSearchButton();
+
+        for (EmojiCategory.CategoryProperties properties : mEmojiCategory.getShownCategories()) {
+            addTab(mCategoryBar, properties.getCategory());
+        }
+    }
+
+    private void styleSearchButton() {
+        if (mEmojiSearchBtn == null) return;
+        final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
+        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
+                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
+        final int base = colors.get(ColorType.EMOJI_CATEGORY);
+        final int tint = isHighContrast ? base : ColorUtils.setAlphaComponent(base, 0xCC);
+        final Drawable d = mEmojiSearchBtn.getDrawable();
+        if (d != null) {
+            d.mutate().setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void setupDeleteButton() {
+        mEmojiDeleteBtn = findViewById(R.id.kb_emoji_delete_btn);
+        if (mEmojiDeleteBtn == null) return;
+        styleDeleteButton();
+        mEmojiDeleteBtn.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> {
+                    v.setPressed(true);
+                    mDeleteRepeating = true;
+                    AudioAndHapticFeedbackManager.getInstance()
+                            .performHapticAndAudioFeedback(KeyCode.DELETE, v, HapticEvent.KEY_PRESS);
+                    mKeyboardActionListener.onCodeInput(KeyCode.DELETE, NOT_A_COORDINATE, NOT_A_COORDINATE, false);
+                    mDeleteRepeatHandler.removeCallbacks(mDeleteRepeatRunnable);
+                    mDeleteRepeatHandler.postDelayed(mDeleteRepeatRunnable, ViewConfiguration.getLongPressTimeout());
+                    return true;
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    mDeleteRepeating = false;
+                    mDeleteRepeatHandler.removeCallbacks(mDeleteRepeatRunnable);
+                    v.setPressed(false);
+                    return true;
+                }
+                default -> {
+                    return false;
+                }
+            }
+        });
+    }
+
+    private void styleDeleteButton() {
+        if (mEmojiDeleteBtn == null) return;
+        final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
+        final float density = getResources().getDisplayMetrics().density;
+        final GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setShape(GradientDrawable.RECTANGLE);
+        pillBg.setCornerRadius(10f * density);
+        pillBg.setColor(colors.get(ColorType.FUNCTIONAL_KEY_BACKGROUND));
+        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
+                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
+        if (isHighContrast && colors instanceof OneUiKeyboardColors oneUi) {
+            final Integer border = oneUi.getSpec().getKeyBorder();
+            if (border != null) {
+                pillBg.setStroke(Math.max(1, Math.round(1.25f * density)), border);
+            }
+        }
+        mEmojiDeleteBtn.setBackground(pillBg);
+        final Drawable d = mEmojiDeleteBtn.getDrawable();
+        if (d != null) {
+            d.mutate().setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                    colors.get(ColorType.KEY_ICON), BlendModeCompat.SRC_IN));
         }
     }
 
@@ -304,22 +519,21 @@ public final class EmojiPalettesView extends LinearLayout
         mColors = Settings.getValues().mColors;
         mEmojiCategory.initialize();
         mTabStrip = (LinearLayout) KeyboardSwitcher.getInstance().getEmojiTabStrip();
-        if (mTabStrip != null) {
-            mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
-        }
-        if (Settings.getValues().isSecondaryStripVisible()) {
-            for (EmojiCategory.CategoryProperties properties : mEmojiCategory.getShownCategories()) {
-                addTab(mTabStrip, properties.getCategory());
-            }
-        }
+        mCategoryBar = findViewById(R.id.kb_emoji_category_bar);
+        populatePinnedUpperToolbar();
+        populateCategoryBar();
+        setupDeleteButton();
 
         mPager = findViewById(R.id.emoji_pager);
         mPager.setAdapter(new PagerAdapter(mPager));
         mEmojiLayoutParams.setEmojiListProperties(mPager);
         mEmojiCategoryPageIndicatorView = findViewById(R.id.emoji_category_page_id_view);
-        mEmojiLayoutParams.setCategoryPageIdViewProperties(mEmojiCategoryPageIndicatorView);
+        if (mEmojiCategoryPageIndicatorView != null) {
+            mEmojiLayoutParams.setCategoryPageIdViewProperties(mEmojiCategoryPageIndicatorView);
+            mEmojiCategoryPageIndicatorView.setVisibility(View.GONE);
+            mEmojiCategoryPageIndicatorView.setColors(mColors.get(ColorType.EMOJI_CATEGORY_SELECTED), mColors.get(ColorType.STRIP_BACKGROUND));
+        }
         setCurrentCategory(mEmojiCategory.getCurrentCategory(), true);
-        mEmojiCategoryPageIndicatorView.setColors(mColors.get(ColorType.EMOJI_CATEGORY_SELECTED), mColors.get(ColorType.STRIP_BACKGROUND));
         initialized = true;
     }
 
@@ -407,31 +621,44 @@ public final class EmojiPalettesView extends LinearLayout
 
     public void startEmojiPalettes(final KeyVisualAttributes keyVisualAttr,
                final EditorInfo editorInfo, final KeyboardActionListener keyboardActionListener) {
+        mKeyboardActionListener = keyboardActionListener;
         initialize();
         mColors = Settings.getValues().mColors;
-        if (mTabStrip != null) {
-            mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
+        populatePinnedUpperToolbar();
+        styleSearchButton();
+        styleDeleteButton();
+        if (mCategoryBar != null) {
+            mColors.setBackground(mCategoryBar, ColorType.STRIP_BACKGROUND);
             final EmojiCategory.Category active = mEmojiCategory.getCurrentCategory();
-            for (int i = 0; i < mTabStrip.getChildCount(); i++) {
-                final View child = mTabStrip.getChildAt(i);
-                if (child instanceof ImageView) {
-                    applyCategoryTabStyle((ImageView) child, active.equals(child.getTag()));
+            for (int i = 0; i < mCategoryBar.getChildCount(); i++) {
+                final View child = mCategoryBar.getChildAt(i);
+                if (child instanceof ImageView && child.getTag() instanceof EmojiCategory.Category) {
+                    applyCategoryTabStyle((ImageView) child, active.equals(child.getTag()), false);
                 }
             }
         }
         if (mEmojiCategoryPageIndicatorView != null) {
+            mEmojiCategoryPageIndicatorView.setVisibility(View.GONE);
             mEmojiCategoryPageIndicatorView.setColors(
                     mColors.get(ColorType.EMOJI_CATEGORY_SELECTED),
                     mColors.get(ColorType.STRIP_BACKGROUND));
         }
 
-        setupBottomRowKeyboard(editorInfo, keyboardActionListener);
-        final KeyDrawParams params = new KeyDrawParams();
-        params.updateParams(mEmojiLayoutParams.getBottomRowKeyboardHeight(), keyVisualAttr);
         new EmojiLayoutParams(getResources()).setEmojiListProperties(mPager); // necessary when floating
         mEmojiCategory.reloadRecents(); // in case recents changed from outside emoji keyboards
         setupSidePadding();
         initDictionaryFacilitator();
+    }
+
+    public void recordRecentEmojiText(@NonNull final String emoji) {
+        if (Settings.getValues().mIncognitoModeEnabled || emoji.isEmpty()) {
+            return;
+        }
+        RecentEmojis.add(emoji);
+        mEmojiCategory.reloadRecents();
+        if (mPager != null && mPager.getAdapter() != null) {
+            mPager.getAdapter().notifyItemChanged(mEmojiCategory.getRecentTabId());
+        }
     }
 
     private void addRecentKey(Key key) {
@@ -445,15 +672,6 @@ public final class EmojiPalettesView extends LinearLayout
         }
         getRecentsKeyboard().addKeyFirst(key);
         mPager.getAdapter().notifyItemChanged(mEmojiCategory.getRecentTabId());
-    }
-
-    private void setupBottomRowKeyboard(EditorInfo editorInfo, KeyboardActionListener keyboardActionListener) {
-        MainKeyboardView keyboardView = findViewById(R.id.bottom_row_keyboard);
-        keyboardView.setKeyboardActionListener(keyboardActionListener);
-        PointerTracker.switchTo(keyboardView);
-        KeyboardLayoutSet kls = KeyboardLayoutSet.Builder.Companion.buildEmojiClipBottomRow(getContext(), editorInfo);
-        Keyboard keyboard = kls.getKeyboard(KeyboardElement.EMOJI_BOTTOM_ROW);
-        keyboardView.setKeyboard(keyboard);
     }
 
     private void setupSidePadding() {
@@ -472,16 +690,20 @@ public final class EmojiPalettesView extends LinearLayout
                 (int) rightPadding,
                 mPager.getPaddingBottom()
         );
-        mEmojiCategoryPageIndicatorView.setPadding(
-                (int) leftPadding,
-                mEmojiCategoryPageIndicatorView.getPaddingTop(),
-                (int) rightPadding,
-                mEmojiCategoryPageIndicatorView.getPaddingBottom()
-        );
+        if (mEmojiCategoryPageIndicatorView != null) {
+            mEmojiCategoryPageIndicatorView.setPadding(
+                    (int) leftPadding,
+                    mEmojiCategoryPageIndicatorView.getPaddingTop(),
+                    (int) rightPadding,
+                    mEmojiCategoryPageIndicatorView.getPaddingBottom()
+            );
+        }
         // setting width does not do anything, so we have some workaround in EmojiCategoryPageIndicatorView
     }
 
     public void stopEmojiPalettes() {
+        mDeleteRepeating = false;
+        mDeleteRepeatHandler.removeCallbacks(mDeleteRepeatRunnable);
         if (!initialized) return;
         getRecentsKeyboard().flushPendingRecentKeys();
     }
@@ -514,14 +736,14 @@ public final class EmojiPalettesView extends LinearLayout
                                 mEmojiCategory.getCurrentCategory()), ! initial && ! isAnimationsDisabled());
             }
 
-            if (Settings.getValues().isSecondaryStripVisible() && mTabStrip != null) {
-                View old = mTabStrip.findViewWithTag(oldCategory);
-                View current = mTabStrip.findViewWithTag(category);
+            if (mCategoryBar != null) {
+                View old = mCategoryBar.findViewWithTag(oldCategory);
+                View current = mCategoryBar.findViewWithTag(category);
 
                 if (old instanceof ImageView)
-                    applyCategoryTabStyle((ImageView) old, false);
+                    applyCategoryTabStyle((ImageView) old, false, false);
                 if (current instanceof ImageView)
-                    applyCategoryTabStyle((ImageView) current, true);
+                    applyCategoryTabStyle((ImageView) current, true, !initial);
             }
         }
     }

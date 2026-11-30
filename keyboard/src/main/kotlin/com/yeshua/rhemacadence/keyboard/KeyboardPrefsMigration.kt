@@ -11,11 +11,11 @@ import helium314.keyboard.latin.utils.ToolbarMode
 import helium314.keyboard.latin.utils.defaultToolbarPref
 
 /**
- * Idempotent preference migration upgrading K1 installs to K2 One UI 9 defaults while
+ * Idempotent preference migration upgrading K1/K2 installs to K2.4C One UI defaults while
  * preserving K2.1 suggestions/autocorrect policies and subsequent user edits.
  */
 object KeyboardPrefsMigration {
-    const val CURRENT_MIGRATION_VERSION = 3
+    const val CURRENT_MIGRATION_VERSION = 4
 
     fun migrateIfNeeded(context: Context) {
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
@@ -23,11 +23,14 @@ object KeyboardPrefsMigration {
         if (currentVersion >= CURRENT_MIGRATION_VERSION) {
             return
         }
-        if (currentVersion == 2) {
-            migrateV2ToV3(context)
-            return
+        when (currentVersion) {
+            2 -> {
+                migrateV2ToV3(context)
+                migrateV3ToV4(context)
+            }
+            3 -> migrateV3ToV4(context)
+            else -> applyK2Defaults(context)
         }
-        applyK2Defaults(context)
     }
 
     private fun migrateV2ToV3(context: Context) {
@@ -35,6 +38,18 @@ object KeyboardPrefsMigration {
         prefs.edit {
             putBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS)
             putString(Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+            putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 3)
+        }
+    }
+
+    private fun migrateV3ToV4(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val legacyFloatingSizeKeys = prefs.all.keys.filter {
+            it.startsWith(Settings.PREF_FLOATING_WIDTH_PREFIX) ||
+                it.startsWith(Settings.PREF_FLOATING_HEIGHT_PREFIX)
+        }
+        prefs.edit {
+            legacyFloatingSizeKeys.forEach { remove(it) }
             putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION)
         }
     }

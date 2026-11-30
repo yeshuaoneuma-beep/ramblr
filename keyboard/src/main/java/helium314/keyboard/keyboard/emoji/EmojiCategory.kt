@@ -7,8 +7,6 @@ package helium314.keyboard.keyboard.emoji
 
 import android.content.Context
 import android.content.res.TypedArray
-import android.graphics.Paint
-import androidx.core.graphics.PaintCompat
 import helium314.keyboard.keyboard.Key
 import helium314.keyboard.keyboard.KeyboardElement
 import helium314.keyboard.keyboard.KeyboardLayoutSet
@@ -39,18 +37,15 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
         emojiPaletteViewAttr.getResourceId(Category.entries[i].iconAttr, 0)
     }
 
-    val shownCategories = listOfNotNull(
+    val shownCategories = listOf(
         CategoryProperties(Category.RECENTS),
         CategoryProperties(Category.SMILEYS),
-        CategoryProperties(Category.PEOPLE),
         CategoryProperties(Category.NATURE),
         CategoryProperties(Category.FOOD),
         CategoryProperties(Category.TRAVEL_PLACES),
         CategoryProperties(Category.ACTIVITIES),
-        CategoryProperties(Category.OBJECTS),
         CategoryProperties(Category.SYMBOLS),
-        if (canShowFlagEmoji()) CategoryProperties(Category.FLAGS) else null,
-        CategoryProperties(Category.EMOTICONS)
+        CategoryProperties(Category.FLAGS)
     )
 
     private val categoryKeyboardMap = ConcurrentHashMap<Long, DynamicGridKeyboard>()
@@ -69,7 +64,8 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
 
     fun initialize() {
         val recentsKbd = getKeyboard(Category.RECENTS, 0)
-        currentCategory = Category.entries[prefs.getInt(Settings.PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, defaultCategory.ordinal)]
+        val savedOrdinal = prefs.getInt(Settings.PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, defaultCategory.ordinal)
+        currentCategory = Category.entries.getOrElse(savedOrdinal) { defaultCategory }
         currentCategoryPageId =
             prefs.getInt(Settings.PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, Defaults.PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID)
         if (shownCategories.none { it.category == currentCategory }) {
@@ -173,15 +169,12 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
     enum class Category(val element: KeyboardElement, val iconAttr: Int) {
         RECENTS(KeyboardElement.EMOJI_RECENTS, R.styleable.EmojiPalettesView_iconEmojiRecentsTab),
         SMILEYS(KeyboardElement.EMOJI_SMILEYS, R.styleable.EmojiPalettesView_iconEmojiSmileysTab),
-        PEOPLE(KeyboardElement.EMOJI_PEOPLE, R.styleable.EmojiPalettesView_iconEmojiPeopleTab),
         NATURE(KeyboardElement.EMOJI_NATURE, R.styleable.EmojiPalettesView_iconEmojiNatureTab),
         FOOD(KeyboardElement.EMOJI_FOOD, R.styleable.EmojiPalettesView_iconEmojiFoodTab),
         TRAVEL_PLACES(KeyboardElement.EMOJI_TRAVEL_PLACES, R.styleable.EmojiPalettesView_iconEmojiTravelPlacesTab),
         ACTIVITIES(KeyboardElement.EMOJI_ACTIVITIES, R.styleable.EmojiPalettesView_iconEmojiActivitiesTab),
-        OBJECTS(KeyboardElement.EMOJI_OBJECTS, R.styleable.EmojiPalettesView_iconEmojiObjectsTab),
         SYMBOLS(KeyboardElement.EMOJI_SYMBOLS, R.styleable.EmojiPalettesView_iconEmojiSymbolsTab),
-        FLAGS(KeyboardElement.EMOJI_FLAGS, R.styleable.EmojiPalettesView_iconEmojiFlagsTab),
-        EMOTICONS(KeyboardElement.EMOJI_EMOTICONS, R.styleable.EmojiPalettesView_iconEmojiEmoticonsTab)
+        FLAGS(KeyboardElement.EMOJI_FLAGS, R.styleable.EmojiPalettesView_iconEmojiFlagsTab)
     }
 
     companion object {
@@ -201,12 +194,6 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
                 grouped[i / maxPageCount][i % maxPageCount] = keys[i]
             }
             return grouped
-        }
-
-        private fun canShowFlagEmoji(): Boolean {
-            val paint = Paint()
-            val switzerland = "\uD83C\uDDE8\uD83C\uDDED" //  U+1F1E8 U+1F1ED Flag for Switzerland
-            return PaintCompat.hasGlyph(paint, switzerland)
         }
     }
 }

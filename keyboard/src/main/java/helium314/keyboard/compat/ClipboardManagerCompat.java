@@ -22,11 +22,17 @@ public class ClipboardManagerCompat {
         }
     }
 
+    public static long getClipTimestampOrZero(ClipData cd) {
+        if (cd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && cd.getDescription() != null) {
+            return Math.max(0L, cd.getDescription().getTimestamp());
+        }
+        return 0L;
+    }
+
     public static Long getClipTimestamp(ClipData cd) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            final long timestamp = cd.getDescription().getTimestamp();
-            if (timestamp > 0) // timestamp is 0 if not set
-                return timestamp;
+        final long timestamp = getClipTimestampOrZero(cd);
+        if (timestamp > 0L) {
+            return timestamp;
         }
         return System.currentTimeMillis();
     }

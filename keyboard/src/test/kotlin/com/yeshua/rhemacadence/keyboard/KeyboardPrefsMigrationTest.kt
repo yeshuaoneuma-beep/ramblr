@@ -93,7 +93,8 @@ class KeyboardPrefsMigrationTest {
 
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
-        assertEquals(3, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(KeyboardPrefsMigration.CURRENT_MIGRATION_VERSION, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(4, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.getBoolean(Settings.PREF_SHOW_HINTS, true))
         assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), getEnabledToolbarKeys(prefs))
 
@@ -102,6 +103,28 @@ class KeyboardPrefsMigrationTest {
         assertFalse(KeyboardSettingsController.isShowSuggestionsEnabled(context))
         assertFalse(KeyboardSettingsController.isAutoCorrectEnabled(context))
         assertFalse(KeyboardSettingsController.isNumberRowEnabled(context))
+    }
+
+    @Test
+    fun `incremental v3 to v4 migration clears legacy floating geometry without clobbering user prefs`() {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit()
+            .putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 3)
+            .putString(Settings.PREF_ONEUI_THEME_MODE, OneUiThemeMode.DARK.key)
+            .putFloat("floating_width_portrait", 0.99f)
+            .putFloat("floating_height_landscape", 0.99f)
+            .putBoolean(Settings.PREF_SHOW_NUMBER_ROW, false)
+            .putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 85)
+            .commit()
+
+        KeyboardPrefsMigration.migrateIfNeeded(context)
+
+        assertEquals(4, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertFalse(prefs.contains("floating_width_portrait"))
+        assertFalse(prefs.contains("floating_height_landscape"))
+        assertEquals(OneUiThemeMode.DARK, KeyboardSettingsController.getThemeMode(context))
+        assertFalse(KeyboardSettingsController.isNumberRowEnabled(context))
+        assertEquals(85, prefs.getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 100))
     }
 
     @Test

@@ -3,6 +3,7 @@
  * modified
  * SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
  */
+
 package helium314.keyboard.latin.suggestions
 
 import android.annotation.SuppressLint
@@ -10,9 +11,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -23,6 +25,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.OnLongClickListener
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
@@ -31,7 +34,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
-import androidx.annotation.ColorInt
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
@@ -75,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.hypot
 
 @SuppressLint("InflateParams")
 class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int) :
@@ -89,6 +92,10 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         fun removeSuggestion(word: String?)
         fun removeExternalSuggestions()
         fun onSwipeDownOnToolbar()
+    }
+
+    fun interface ToolbarDragHandler {
+        fun onToolbarKeyDragStart(key: ToolbarKey, sourceView: View, rawX: Float, rawY: Float)
     }
 
     private val moreSuggestionsContainer: View
@@ -126,13 +133,21 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private val commandCenterSlot: FrameLayout = findViewById(R.id.kb_command_center_slot)
     private val toolbar: ViewGroup = findViewById(R.id.toolbar)
     private val toolbarContainer: View = findViewById(R.id.toolbar_container)
+    private val collapseSuggestionsButton: ImageButton = findViewById(R.id.kb_collapse_suggestions_btn)
     private val pinnedKeys: ViewGroup = findViewById(R.id.pinned_keys)
     private val suggestionsStrip: ViewGroup = findViewById(R.id.suggestions_strip)
     private val toolbarExpandKey: ImageButton = findViewById(R.id.suggestions_strip_toolbar_key)
     private val enabledToolKeyBackground = GradientDrawable()
+    private val dragHandler = Handler(Looper.getMainLooper())
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
     private var direction = 1 // 1 if LTR, -1 if RTL
     private var isToolsPanelOpen = false
+    private var predictionsCollapsedByUser = false
+    private var pendingRelayoutForWidth = false
+    private var highlightedSlotIndex = -1
     private lateinit var listener: Listener
+    var toolbarDragHandler: ToolbarDragHandler? = null
     private var suggestedWords: SuggestedWords = SuggestedWords.getEmptyInstance()
     private var startIndexOfMoreSuggestions = 0
     private var isExternalSuggestionVisible = false
@@ -155,6 +170,15 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         toolsPillButton.setOnClickListener(this)
         applyToolsPillVisual(open = false, colors = colors)
 
+        // Right-side "<" collapse chevron button (visible only while active predictions are expanded)
+        applyToolbarKeyVisual(collapseSuggestionsButton, colors)
+        collapseSuggestionsButton.setOnClickListener { view ->
+            AudioAndHapticFeedbackManager.getInstance()
+                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+            predictionsCollapsedByUser = true
+            updateStripZonesVisibility()
+        }
+
         // Background indicator for quick-pinned keys (if used)
         val color = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) or -0x1000000
         enabledToolKeyBackground.colors = intArrayOf(color, Color.TRANSPARENT)
@@ -163,19 +187,11 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
         val mToolbarMode = if (isGone) ToolbarMode.HIDDEN else Settings.getValues().mToolbarMode
         if (mToolbarMode == ToolbarMode.TOOLBAR_KEYS || mToolbarMode == ToolbarMode.EXPANDABLE) {
-            setToolbarVisibility(true)
+            updateStripZonesVisibility(autoShowToolbar = true)
         }
 
         // Right zone: Clean uniform-stroke action keys, strictly excluding MORE_TOOLS to prevent duplicates.
-        for (key in getEnabledToolbarKeys(context.prefs()).filterNot { it == ToolbarKey.MORE_TOOLS }) {
-            val button = createToolbarKey(context, key)
-            button.layoutParams = newRightToolbarKeyLayoutParams()
-            button.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val pad = 6.dpToPx(resources)
-            button.setPadding(pad, pad, pad, pad)
-            setupKey(button, colors)
-            toolbar.addView(button)
-        }
+        populateRightToolbarKeys(colors)
         for (pinnedKey in getPinnedToolbarKeys(context.prefs()).filterNot { it == ToolbarKey.MORE_TOOLS }) {
             val button = createToolbarKey(context, pinnedKey)
             button.layoutParams = newRightToolbarKeyLayoutParams()
@@ -187,6 +203,77 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
 
         updateKeys()
+    }
+
+    private fun populateRightToolbarKeys(colors: Colors) {
+        toolbar.removeAllViews()
+        for (key in getEnabledToolbarKeys(context.prefs()).filterNot { it == ToolbarKey.MORE_TOOLS }) {
+            val button = createToolbarKey(context, key)
+            button.layoutParams = newRightToolbarKeyLayoutParams()
+            button.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = 6.dpToPx(resources)
+            button.setPadding(pad, pad, pad, pad)
+            setupKey(button, colors)
+            attachToolbarKeyDragSupport(button, key)
+            toolbar.addView(button)
+        }
+    }
+
+    fun refreshToolbarKeys() {
+        val colors = Settings.getValues()?.mColors ?: return
+        highlightedSlotIndex = -1
+        populateRightToolbarKeys(colors)
+        updateVoiceKey()
+        updateStripZonesVisibility()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachToolbarKeyDragSupport(button: ImageButton, key: ToolbarKey) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var dragStarted = false
+        var dragRunnable: Runnable? = null
+
+        button.setOnTouchListener { v, event ->
+            if (!isToolsPanelOpen) {
+                dragRunnable?.let { dragHandler.removeCallbacks(it) }
+                dragRunnable = null
+                return@setOnTouchListener false
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    dragStarted = false
+                    val pending = Runnable {
+                        if (!isToolsPanelOpen) return@Runnable
+                        dragStarted = true
+                        v.isPressed = false
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        AudioAndHapticFeedbackManager.getInstance()
+                            .performHapticFeedback(v, HapticEvent.KEY_LONG_PRESS)
+                        toolbarDragHandler?.onToolbarKeyDragStart(key, v, downRawX, downRawY)
+                    }
+                    dragRunnable = pending
+                    dragHandler.postDelayed(pending, DRAG_HOLD_TIMEOUT_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragStarted && hypot((event.rawX - downRawX).toDouble(), (event.rawY - downRawY).toDouble()) > touchSlopPx) {
+                        dragRunnable?.let { dragHandler.removeCallbacks(it) }
+                        dragRunnable = null
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragRunnable?.let { dragHandler.removeCallbacks(it) }
+                    dragRunnable = null
+                    if (dragStarted) {
+                        dragStarted = false
+                        return@setOnTouchListener true
+                    }
+                }
+            }
+            false
+        }
     }
 
     private val layoutHelper = SuggestionStripLayoutHelper(context, attrs, defStyle, wordViews, dividerViews, debugInfoViews)
@@ -216,11 +303,19 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     /** Center slot container exposed for future Phase K3 voice-recorder pill mounting. */
     fun getCommandCenterSlot(): FrameLayout = commandCenterSlot
 
+    fun isToolsDrawerOpen(): Boolean = isToolsPanelOpen
+
+    fun getToolbarKeyCount(): Int = toolbar.childCount
+
+    fun hasLiveDictionarySuggestions(words: SuggestedWords): Boolean =
+        !words.isEmpty && !words.isPunctuationSuggestions()
+
     fun setToolsPanelOpen(open: Boolean) {
         if (isToolsPanelOpen == open) return
         isToolsPanelOpen = open
         val colors = Settings.getValues()?.mColors ?: return
         applyToolsPillVisual(open = open, colors = colors)
+        updateStripZonesVisibility()
     }
 
     /** A connection back to the input method. */
@@ -242,10 +337,30 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         suggestionsStrip.layoutDirection = newLayoutDirection
     }
 
-    fun setToolbarVisibility(toolbarVisible: Boolean) {
-        val showRightActions = toolbarVisible && !isExternalSuggestionVisible && suggestedWords.isEmpty
-        toolbarContainer.isVisible = showRightActions
-        suggestionsStrip.isVisible = !showRightActions
+    private fun updateStripZonesVisibility(
+        autoShowToolbar: Boolean = Settings.getValues()?.mAutoShowToolbar ?: true,
+    ) {
+        val toolbarHiddenMode = Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN
+        val showExternal = isExternalSuggestionVisible
+        val showLivePredictions = !showExternal &&
+            !isToolsPanelOpen &&
+            !predictionsCollapsedByUser &&
+            hasLiveDictionarySuggestions(suggestedWords)
+
+        if (showExternal) {
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = true
+        } else if (showLivePredictions) {
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = true
+            suggestionsStrip.isVisible = true
+        } else {
+            val showRightActions = autoShowToolbar && !toolbarHiddenMode
+            toolbarContainer.isVisible = showRightActions
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = false
+        }
         pinnedKeys.isVisible = false
 
         if (DEBUG_SUGGESTIONS) {
@@ -255,16 +370,70 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
     }
 
+    fun setToolbarVisibility(toolbarVisible: Boolean) {
+        updateStripZonesVisibility(autoShowToolbar = toolbarVisible)
+    }
+
     fun setSuggestions(suggestions: SuggestedWords, isRtlLanguage: Boolean) {
         clear()
         setRtl(isRtlLanguage)
+        val hasLive = hasLiveDictionarySuggestions(suggestions)
+        if (hasLive) {
+            predictionsCollapsedByUser = false
+        } else {
+            predictionsCollapsedByUser = false
+        }
         suggestedWords = suggestions
         isExternalSuggestionVisible = false
-        startIndexOfMoreSuggestions = layoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
-            context, suggestedWords, suggestionsStrip, this
-        )
         updateKeys()
-        setToolbarVisibility(suggestedWords.isEmpty && Settings.getValues().mAutoShowToolbar)
+
+        val autoShowToolbar = Settings.getValues()?.mAutoShowToolbar ?: true
+        // Update zone visibility BEFORE measuring center-slot width so toolbarContainer is GONE
+        // and suggestionsStrip receives full center width for 3-word layout.
+        updateStripZonesVisibility(autoShowToolbar = autoShowToolbar)
+
+        if (hasLive && !predictionsCollapsedByUser && !isToolsPanelOpen) {
+            layoutSuggestionsInCenterSlot()
+        } else {
+            startIndexOfMoreSuggestions = 0
+        }
+    }
+
+    private fun layoutSuggestionsInCenterSlot() {
+        val measuredWidth = suggestionsStrip.width
+        val fallbackWidth = computeFallbackCenterWidth()
+        val effectiveWidth = if (measuredWidth > 0) measuredWidth else fallbackWidth
+        startIndexOfMoreSuggestions = layoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
+            context,
+            suggestedWords,
+            suggestionsStrip,
+            this,
+            effectiveWidth,
+        )
+        if (measuredWidth <= 0 && !pendingRelayoutForWidth) {
+            pendingRelayoutForWidth = true
+            suggestionsStrip.post {
+                pendingRelayoutForWidth = false
+                if (hasLiveDictionarySuggestions(suggestedWords) &&
+                    !predictionsCollapsedByUser &&
+                    !isExternalSuggestionVisible &&
+                    !isToolsPanelOpen &&
+                    suggestionsStrip.width > 0
+                ) {
+                    layoutSuggestionsInCenterSlot()
+                }
+            }
+        }
+    }
+
+    private fun computeFallbackCenterWidth(): Int {
+        if (commandCenterSlot.width > 0) return commandCenterSlot.width
+        val hostWidth = this.width
+        if (hostWidth <= 0) return 0
+        val toolsWidth = toolsPillButton.width.takeIf { it > 0 } ?: 44.dpToPx(resources)
+        val collapseWidth = collapseSuggestionsButton.width.takeIf { it > 0 } ?: 36.dpToPx(resources)
+        return (hostWidth - paddingStart - paddingEnd - 12.dpToPx(resources) - toolsWidth - collapseWidth)
+            .coerceAtLeast(0)
     }
 
     fun setExternalSuggestionView(view: View?, addCloseButton: Boolean) {
@@ -279,7 +448,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                 (view.parent as? ViewGroup)?.removeView(view)
                 val pillLp = FrameLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT,
-                    30.dpToPx(resources),
+                    32.dpToPx(resources),
                     Gravity.CENTER,
                 )
                 wrapper.addView(view, pillLp)
@@ -296,7 +465,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                 contentDescription = context.getString(R.string.kb_overflow_close)
                 val closeIcon = ContextCompat.getDrawable(context, R.drawable.kb_ic_close)?.mutate()
                 setImageDrawable(closeIcon)
-                setOnClickListener {
+                setOnClickListener { btn ->
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
                     listener.removeExternalSuggestions()
                 }
             }
@@ -308,8 +479,63 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             suggestionsStrip.addView(view)
         }
 
-        toolbarContainer.isVisible = false
-        suggestionsStrip.isVisible = true
+        updateStripZonesVisibility()
+    }
+
+    fun isPointInsideToolbarDropZone(rawX: Float, rawY: Float): Boolean {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        val top = loc[1]
+        val bottom = top + height
+        val left = loc[0] + toolsPillButton.right
+        val right = loc[0] + width
+        return rawX in left.toFloat()..right.toFloat() && rawY in top.toFloat()..bottom.toFloat()
+    }
+
+    fun resolveToolbarDropSlotIndex(rawX: Float): Int {
+        if (toolbar.childCount == 0) return -1
+        val loc = IntArray(2)
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            child.getLocationOnScreen(loc)
+            if (rawX >= loc[0] && rawX <= loc[0] + child.width) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    fun highlightToolbarDropSlot(rawX: Float, rawY: Float): Int {
+        if (!isPointInsideToolbarDropZone(rawX, rawY)) {
+            clearToolbarDropHighlight()
+            return -1
+        }
+        val targetIndex = resolveToolbarDropSlotIndex(rawX)
+        if (targetIndex == highlightedSlotIndex) return targetIndex
+        clearToolbarDropHighlight()
+        highlightedSlotIndex = targetIndex
+        if (targetIndex in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(targetIndex)
+            val accent = Settings.getValues()?.mColors?.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) ?: 0xFF2563EB.toInt()
+            child.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * resources.displayMetrics.density
+                setColor(ColorUtils.setAlphaComponent(accent, 42))
+                setStroke(1.5f.let { (it * resources.displayMetrics.density).toInt().coerceAtLeast(1) }, accent)
+            }
+        }
+        return targetIndex
+    }
+
+    fun clearToolbarDropHighlight() {
+        val prev = highlightedSlotIndex
+        highlightedSlotIndex = -1
+        if (prev in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(prev)
+            if (child is ImageButton) {
+                Settings.getValues()?.mColors?.let { applyToolbarKeyVisual(child, it) }
+            }
+        }
     }
 
     fun setMoreSuggestionsHeight(remainingHeight: Int) {
@@ -335,18 +561,27 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             if (visibility != VISIBLE) {
                 suggestionsStrip.visibility = visibility
             } else {
-                setToolbarVisibility(suggestedWords.isEmpty && !isExternalSuggestionVisible)
+                updateStripZonesVisibility(autoShowToolbar = Settings.getValues()?.mAutoShowToolbar ?: true)
             }
         }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        dragHandler.removeCallbacksAndMessages(null)
         dismissMoreSuggestionsPanel()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        // No-op.
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && w != oldw &&
+            hasLiveDictionarySuggestions(suggestedWords) &&
+            !predictionsCollapsedByUser &&
+            !isExternalSuggestionVisible &&
+            !isToolsPanelOpen
+        ) {
+            layoutSuggestionsInCenterSlot()
+        }
     }
 
     override fun dispatchPopulateAccessibilityEvent(event: AccessibilityEvent): Boolean {
@@ -393,6 +628,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     override fun onLongClick(view: View): Boolean {
         if (view.tag is ToolbarKey) {
+            if (isToolsPanelOpen) {
+                return true
+            }
             onLongClickToolbarKey(view)
             return true
         }
@@ -569,13 +807,13 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     private fun applyToolbarKeyVisual(view: ImageButton, colors: Colors) {
         colors.setColor(view, ColorType.TOOL_BAR_KEY)
-        // K2.4A: Clean transparent resting background with subtle rounded press highlight (NO heavy grey circular badges).
+        // Clean transparent resting background with subtle rounded press highlight.
         colors.setBackground(view, ColorType.STRIP_BACKGROUND)
     }
 
     private fun applyToolsPillVisual(open: Boolean, colors: Colors) {
-        val iconRes = if (open) R.drawable.kb_ic_close else R.drawable.kb_ic_tools_grid
-        val drawable = ContextCompat.getDrawable(context, iconRes)?.mutate()
+        // Always keep the 4-square grid icon visible when Tools drawer opens (never swap to X).
+        val drawable = ContextCompat.getDrawable(context, R.drawable.kb_ic_tools_grid)?.mutate()
         toolsPillButton.setImageDrawable(drawable)
         toolsPillButton.contentDescription = context.getString(
             if (open) R.string.kb_overflow_close else R.string.kb_tools_pill_desc,
@@ -588,17 +826,28 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
         val normalBg: Int
         val pressedBg: Int
+        val strokeColor: Int
+        val strokeWidthPx: Int
         val iconTint: Int
         if (open) {
-            normalBg = accentColor
-            pressedBg = if (ColorUtils.calculateLuminance(accentColor) < 0.35) {
-                ColorUtils.blendARGB(accentColor, Color.WHITE, 0.16f)
+            // Calm matte active highlight pill (no solid blue fill).
+            normalBg = if (isHighContrast) badgeBase else ColorUtils.setAlphaComponent(iconBase, 34)
+            pressedBg = if (isHighContrast) {
+                ColorUtils.blendARGB(badgeBase, iconBase, 0.20f)
             } else {
-                ColorUtils.blendARGB(accentColor, Color.BLACK, 0.14f)
+                ColorUtils.setAlphaComponent(iconBase, 58)
             }
-            val blackContrast = ColorUtils.calculateContrast(Color.BLACK, accentColor)
-            val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, accentColor)
-            iconTint = if (blackContrast >= whiteContrast) Color.BLACK else Color.WHITE
+            strokeColor = if (isHighContrast) iconBase else accentColor
+            strokeWidthPx = (1.2f * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            iconTint = if (isHighContrast) {
+                if (ColorUtils.calculateContrast(accentColor, ColorUtils.setAlphaComponent(normalBg, 0xFF)) >= 4.5) {
+                    accentColor
+                } else {
+                    iconBase
+                }
+            } else {
+                accentColor
+            }
         } else {
             normalBg = if (isHighContrast) badgeBase else ColorUtils.setAlphaComponent(iconBase, 24)
             pressedBg = if (isHighContrast) {
@@ -606,6 +855,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             } else {
                 ColorUtils.setAlphaComponent(iconBase, 48)
             }
+            strokeColor = iconBase
+            strokeWidthPx = if (isHighContrast) 1.dpToPx(resources).coerceAtLeast(1) else 0
             iconTint = iconBase
         }
 
@@ -614,14 +865,17 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(normalBg)
-            if (isHighContrast && !open) {
-                setStroke(1.dpToPx(resources).coerceAtLeast(1), iconBase)
+            if (strokeWidthPx > 0) {
+                setStroke(strokeWidthPx, strokeColor)
             }
         }
         val pressedShape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(pressedBg)
+            if (open && strokeWidthPx > 0) {
+                setStroke(strokeWidthPx, strokeColor)
+            }
         }
         toolsPillButton.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
@@ -638,6 +892,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         @JvmField
         var DEBUG_SUGGESTIONS = false
         private const val DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.5f
+        private const val DRAG_HOLD_TIMEOUT_MS = 350L
         private val TAG = SuggestionStripView::class.java.simpleName
     }
 }

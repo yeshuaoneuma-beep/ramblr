@@ -7,6 +7,8 @@ package helium314.keyboard.keyboard.emoji
 
 import android.content.res.Resources
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.viewpager2.widget.ViewPager2
 import helium314.keyboard.keyboard.internal.KeyboardParams
@@ -17,7 +19,7 @@ import helium314.keyboard.latin.utils.ResourceUtils
 internal class EmojiLayoutParams(res: Resources) {
     private val emojiListBottomMargin: Int
     val emojiKeyboardHeight: Int
-    private val emojiCategoryPageIdViewHeight: Int
+    private val emojiCategoryPageIdViewHeight: Int = 0
     val bottomRowKeyboardHeight: Int
 
     init {
@@ -34,15 +36,24 @@ internal class EmojiLayoutParams(res: Resources) {
         val rowCount = KeyboardParams.DEFAULT_KEYBOARD_ROWS + if (sv.mShowsNumberRow) 1 else 0
         bottomRowKeyboardHeight = (defaultKeyboardHeight - bottomPadding - topPadding) / rowCount - keyVerticalGap / 2
 
-        val pageIdHeight = res.getDimension(R.dimen.config_emoji_category_page_id_height)
-        emojiCategoryPageIdViewHeight = pageIdHeight.toInt()
-        val offset = 1.25f * res.displayMetrics.density * sv.mKeyboardHeightScale // like ClipboardLayoutParams
-        val emojiListHeight = defaultKeyboardHeight - bottomRowKeyboardHeight - bottomPadding + (offset.toInt())
+        val categoryBarHeight = (38f * res.displayMetrics.density).toInt()
+        val offset = 1.25f * res.displayMetrics.density * sv.mKeyboardHeightScale
+        val emojiListHeight = (defaultKeyboardHeight - categoryBarHeight - bottomPadding + offset.toInt())
+            .coerceAtLeast(1)
         emojiListBottomMargin = 0
-        emojiKeyboardHeight = emojiListHeight - emojiCategoryPageIdViewHeight - emojiListBottomMargin
+        emojiKeyboardHeight = emojiListHeight
     }
 
     fun setEmojiListProperties(vp: ViewPager2) {
+        val parent = vp.parent
+        if (parent is FrameLayout && parent.layoutParams != null) {
+            parent.layoutParams.height = emojiKeyboardHeight
+            parent.requestLayout()
+            val vpLp = vp.layoutParams
+            vpLp.height = ViewGroup.LayoutParams.MATCH_PARENT
+            vp.layoutParams = vpLp
+            return
+        }
         val lp = vp.layoutParams as LinearLayout.LayoutParams
         lp.height = emojiKeyboardHeight
         lp.bottomMargin = emojiListBottomMargin

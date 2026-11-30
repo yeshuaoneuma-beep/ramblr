@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import androidx.core.content.edit
 import helium314.keyboard.keyboard.KeyboardActionListener
+import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.RichInputMethodManager
 import helium314.keyboard.latin.common.Constants.Separators
@@ -15,7 +16,10 @@ import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.createPrefKeyForBooleanSettings
 import helium314.keyboard.latin.settings.findIndexOfDefaultSetting
 import helium314.keyboard.latin.settings.isFloatingKeyboardEnabled
+import helium314.keyboard.latin.settings.readDockedBottomOffsetDp
+import helium314.keyboard.latin.settings.resetFloatingGeometry as resetFloatingGeometryPrefs
 import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
+import helium314.keyboard.latin.settings.writeDockedBottomOffsetDp
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.FoldableUtils
 import helium314.keyboard.latin.utils.SubtypeLocaleUtils
@@ -67,6 +71,8 @@ object KeyboardSettingsController {
     const val MAX_FLOATING_ALPHA_PERCENT = 100
     const val MIN_SIDE_PADDING_SCALE = 0.0f
     const val MAX_SIDE_PADDING_SCALE = 1.5f
+    const val MIN_DOCKED_BOTTOM_OFFSET_DP = 0
+    const val MAX_DOCKED_BOTTOM_OFFSET_DP = 80
 
     private fun prefs(context: Context): SharedPreferences =
         DeviceProtectedUtils.getSharedPreferences(context)
@@ -303,7 +309,12 @@ object KeyboardSettingsController {
             disabled.map { "${it.name}${Separators.KV}false" })
             .joinToString(Separators.ENTRY)
         prefs(context).edit { putString(Settings.PREF_TOOLBAR_KEYS, serialized) }
-        RhemaLatinIME.requestLiveReload()
+        val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
+        if (switcher?.isShowingOverflowToolsPanel() == true) {
+            switcher.refreshToolbarKeysInPlace()
+        } else {
+            RhemaLatinIME.requestLiveReload()
+        }
     }
 
     // ---- Themes, High-Contrast, Theme Park Custom Colors & Key Cap Style ----
@@ -575,6 +586,25 @@ object KeyboardSettingsController {
         val index = findIndexOfDefaultSetting(landscape, split, folded)
         val key = createPrefKeyForBooleanSettings(Settings.PREF_SIDE_PADDING_SCALE_PREFIX, index, 3)
         sharedPrefs.edit { putFloat(key, clamped) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getDockedBottomOffsetDp(
+        context: Context,
+        landscape: Boolean = isLandscape(context),
+    ): Int = readDockedBottomOffsetDp(context, landscape)
+
+    fun setDockedBottomOffsetDp(
+        context: Context,
+        offsetDp: Int,
+        landscape: Boolean = isLandscape(context),
+    ) {
+        writeDockedBottomOffsetDp(context, offsetDp.coerceIn(MIN_DOCKED_BOTTOM_OFFSET_DP, MAX_DOCKED_BOTTOM_OFFSET_DP), landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun resetFloatingGeometry(context: Context) {
+        resetFloatingGeometryPrefs(context)
         RhemaLatinIME.requestLiveReload()
     }
 

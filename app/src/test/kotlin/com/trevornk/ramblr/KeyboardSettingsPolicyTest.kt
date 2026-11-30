@@ -7,11 +7,11 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CompoundButton
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.TextView
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.graphics.ColorUtils
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -112,7 +112,7 @@ class KeyboardSettingsPolicyTest {
 
         val root = activity.window.decorView
         val themeRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_ROW)
-        val hcSwitch = root.findViewWithTag<SwitchCompat>(KeyboardSettingsActivity.TAG_HIGH_CONTRAST_SWITCH)
+        val hcSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_HIGH_CONTRAST_SWITCH)
 
         assertTrue(themeRow.isEnabled)
         assertEquals("Titanium Light", themeRow.findViewWithTag<TextView>("subtitle").text.toString())
@@ -143,8 +143,8 @@ class KeyboardSettingsPolicyTest {
     fun `auto replace toggles independently of predictive text without altering PREF_MORE_AUTO_CORRECTION`() {
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
         val root = activity.window.decorView
-        val predictiveSwitch = root.findViewWithTag<SwitchCompat>(KeyboardSettingsActivity.TAG_PREDICTIVE_TEXT_SWITCH)
-        val autoReplaceSwitch = root.findViewWithTag<SwitchCompat>(KeyboardSettingsActivity.TAG_AUTO_REPLACE_SWITCH)
+        val predictiveSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_PREDICTIVE_TEXT_SWITCH)
+        val autoReplaceSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_AUTO_REPLACE_SWITCH)
 
         assertTrue(Defaults.PREF_MORE_AUTO_CORRECTION)
         assertTrue(KeyboardSettingsController.isShowSuggestionsEnabled(app))
@@ -192,7 +192,7 @@ class KeyboardSettingsPolicyTest {
             KeyboardSettingsController.getAutoCorrectConfidenceTier(app),
         )
 
-        val backspaceSwitch = root.findViewWithTag<SwitchCompat>(
+        val backspaceSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
             KeyboardSettingsActivity.TAG_BACKSPACE_REVERTS_SWITCH,
         )
         assertNotNull(backspaceSwitch)
@@ -475,7 +475,7 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `flat hairline architecture has zero oneUiCard, zero RadioButton or RadioGroup, and zero hardcoded sans-serif fonts`() {
+    fun `flat hairline architecture has zero Switch or RadioButton widgets and zero hardcoded sans-serif fonts`() {
         val rootDir = repoRoot()
         val keyboardUiFiles = listOf(
             "app/src/main/kotlin/com/trevornk/ramblr/KeyboardSettingsActivity.kt",
@@ -485,11 +485,13 @@ class KeyboardSettingsPolicyTest {
         val activitySource = File(rootDir, keyboardUiFiles[0]).readText()
         assertFalse("KeyboardSettingsActivity.kt must render flat without oneUiCard()", activitySource.contains("oneUiCard("))
 
+        val switchWordRegex = Regex("""\bSwitch\b""")
         keyboardUiFiles.forEach { rel ->
             val src = File(rootDir, rel).readText()
-            listOf("RadioButton", "RadioGroup").forEach { forbidden ->
+            listOf("RadioButton", "RadioGroup", "SwitchCompat", "MaterialSwitch").forEach { forbidden ->
                 assertFalse("$rel must not mention $forbidden", src.contains(forbidden))
             }
+            assertFalse("$rel must not use or mention standalone Switch widget", switchWordRegex.containsMatchIn(src))
         }
 
         val fontAuditedFiles = keyboardUiFiles + listOf(
@@ -510,8 +512,14 @@ class KeyboardSettingsPolicyTest {
         }
 
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
-        val rootRadios = activity.window.decorView.allViews().filter { it is RadioButton || it is RadioGroup }.toList()
-        assertTrue(rootRadios.isEmpty())
+        val rootForbidden = activity.window.decorView.allViews().filter {
+            it is RadioButton || it is RadioGroup || it is CompoundButton
+        }.toList()
+        assertTrue(rootForbidden.isEmpty())
+        assertTrue(
+            "Root settings page must use CobaltRingToggleView",
+            activity.window.decorView.allViews().any { it is OneUiComponents.CobaltRingToggleView },
+        )
 
         listOf(
             "More typing options",
@@ -526,14 +534,34 @@ class KeyboardSettingsPolicyTest {
             "Reset to default settings",
         ).forEach { title ->
             activity.window.decorView.findClickableRow(title).performClick()
-            val subRadios = activity.window.decorView.allViews().filter { it is RadioButton || it is RadioGroup }.toList()
-            assertTrue("Sub-page '$title' must have zero RadioButton/RadioGroup", subRadios.isEmpty())
+            val subForbidden = activity.window.decorView.allViews().filter {
+                it is RadioButton || it is RadioGroup || it is CompoundButton
+            }.toList()
+            assertTrue("Sub-page '$title' must have zero RadioButton/RadioGroup/CompoundButton", subForbidden.isEmpty())
             activity.navigateBack()
         }
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, and versionCode 64 are wired`() {
+    fun `size reset clears dockedBottomOffsetDp and floating geometry`() {
+        KeyboardSettingsController.setDockedBottomOffsetDp(app, 42)
+        assertEquals(42, KeyboardSettingsController.getDockedBottomOffsetDp(app))
+
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Size and transparency").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.SIZE_AND_TRANSPARENCY, activity.currentPage)
+
+        val resetBtn = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_RESET_BTN)
+        assertNotNull(resetBtn)
+        resetBtn.performClick()
+
+        assertEquals(0, KeyboardSettingsController.getDockedBottomOffsetDp(app))
+        assertEquals(1.0f, KeyboardSettingsController.getKeyboardHeightScale(app), 0.001f)
+        assertEquals(0f, KeyboardSettingsController.getSidePaddingScale(app), 0.001f)
+    }
+
+    @Test
+    fun `entry points, adjustResize manifest config, back navigation, and versionCode 65 are wired`() {
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         main.window.decorView.findClickableRow("Keyboard settings").performClick()
         val startedFromMain = shadowOf(main).nextStartedActivity
@@ -564,6 +592,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(64L, pkgInfo.longVersionCode)
+        assertEquals(65L, pkgInfo.longVersionCode)
     }
 }

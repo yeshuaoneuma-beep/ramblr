@@ -223,16 +223,21 @@ class OneUiKeyboardColors(
                 view.background = pill
             }
             KEY_PREVIEW_BACKGROUND -> {
-                val bg = view.background
-                if (bg != null) {
-                    bg.mutate().colorFilter = srcInFilter(spec.keyPreviewBackground)
-                } else {
-                    view.background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(res, 10f)
-                        setColor(spec.keyPreviewBackground)
-                    }
+                val padL = view.paddingLeft.coerceAtLeast(dpPx(res, 8f))
+                val padT = view.paddingTop.coerceAtLeast(dpPx(res, 6f))
+                val padR = view.paddingRight.coerceAtLeast(dpPx(res, 8f))
+                val padB = view.paddingBottom
+                val isDarkSurface = ColorUtils.calculateLuminance(spec.keyPreviewBackground) < 0.45
+                val strokeColor = spec.keyBorder
+                    ?: ColorUtils.setAlphaComponent(spec.keyPreviewText, if (isDarkSurface) 56 else 44)
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(res, 10f)
+                    setColor(spec.keyPreviewBackground)
+                    setStroke(dpPx(res, 1.2f).coerceAtLeast(1), strokeColor)
                 }
+                view.setPadding(padL, padT, padR, padB)
+                view.elevation = dp(res, 6f)
             }
             POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND -> {
                 val panel = GradientDrawable().apply {

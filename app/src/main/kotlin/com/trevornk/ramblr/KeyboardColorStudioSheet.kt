@@ -601,13 +601,13 @@ object KeyboardColorStudioSheet {
                         directionRow.visibility = if (gradientEnabled) View.VISIBLE else View.GONE
                         anglePills.forEach { (angle, pill) ->
                             val isSelected = angle == gradientAngle
-                            pill.setTextColor(if (isSelected) Color.WHITE else primaryText)
+                            pill.setTextColor(primaryText)
                             pill.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                             pill.background = OneUiComponents.roundedBg(
-                                fillColor = if (isSelected) accent else pillSurface,
+                                fillColor = pillSurface,
                                 radiusPx = dp(context, 16).toFloat(),
-                                strokeWidthPx = if (isSelected) 0 else 1,
-                                strokeColor = OneUiComponents.hairlineColor(context),
+                                strokeWidthPx = if (isSelected) OneUiComponents.dpFloat(context, 1.5f) else 1,
+                                strokeColor = if (isSelected) accent else OneUiComponents.hairlineColor(context),
                             )
                         }
                     }
@@ -633,7 +633,7 @@ object KeyboardColorStudioSheet {
                         directionRow.addView(pill)
                     }
 
-                    val (gradSwitchRow, _) = KeyboardSettingsPickers.switchRow(
+                    val (gradToggleRow, _) = KeyboardSettingsPickers.switchRow(
                         context = context,
                         title = "Use as 2-color gradient strand",
                         subtitle = "Flow smoothly from Color A to Color B",
@@ -643,7 +643,7 @@ object KeyboardColorStudioSheet {
                         refreshAnglePills()
                         updatePreviewPill()
                     }
-                    panel.addView(gradSwitchRow)
+                    panel.addView(gradToggleRow)
                     panel.addView(directionRow)
                     refreshAnglePills()
                 }

@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
+import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
@@ -25,7 +26,7 @@ import helium314.keyboard.latin.settings.Settings
 /**
  * Container around the main/emoji/clipboard keyboard views, hosting:
  * - Samsung One UI matte 2-icon One-Handed side dock rail (`kb_one_handed_rail`)
- * - Overflow tools drawer (`kb_overflow_tools_view`)
+ * - Overflow tools drawer (`kb_overflow_tools_view`, strictly confined inside the keyboard column)
  * - Interactive on-keyboard resize overlay (`kb_resize_overlay_view`)
  */
 class KeyboardWrapperView @JvmOverloads constructor(
@@ -84,14 +85,9 @@ class KeyboardWrapperView @JvmOverloads constructor(
             val canvas = colors.get(ColorType.MAIN_BACKGROUND)
             if (ColorUtils.calculateLuminance(canvas) < 0.45) 0xFF24262B.toInt() else 0xFFDDE1E8.toInt()
         }
-        val isHighContrast = oneUiColors?.spec?.isHighContrast == true
         rail.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(railFill)
-            if (isHighContrast) {
-                val strokeColor = oneUiColors?.spec?.keyBorder ?: colors.get(ColorType.TOOL_BAR_KEY)
-                setStroke((1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1), strokeColor)
-            }
         }
         expandFullBtn?.let {
             colors.setColor(it, ColorType.ONE_HANDED_MODE_BUTTON)
@@ -132,6 +128,8 @@ class KeyboardWrapperView @JvmOverloads constructor(
     override fun onClick(view: View) {
         when (view.id) {
             R.id.kb_one_handed_expand_btn -> {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
                 keyboardActionListener?.onCodeInput(
                     KeyCode.TOGGLE_ONE_HANDED_MODE,
                     Constants.NOT_A_COORDINATE,
@@ -140,6 +138,8 @@ class KeyboardWrapperView @JvmOverloads constructor(
                 )
             }
             R.id.kb_one_handed_flip_btn -> {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
                 keyboardActionListener?.onCodeInput(
                     KeyCode.SWITCH_ONE_HANDED_MODE,
                     Constants.NOT_A_COORDINATE,
@@ -157,14 +157,14 @@ class KeyboardWrapperView @JvmOverloads constructor(
 
         if (!oneHandedModeEnabled) {
             super.onLayout(changed, left, top, right, bottom)
-            layoutFullOverlays(width, height)
+            layoutOverlays(0, width, width, height)
             return
         }
 
         val isLeftGravity = oneHandedGravity == Gravity.LEFT
         val keyboardView = KeyboardSwitcher.getInstance().visibleKeyboardView
-        val kbWidth = keyboardView?.measuredWidth ?: width
-        val kbHeight = keyboardView?.measuredHeight ?: height
+        val kbWidth = (keyboardView?.measuredWidth ?: width).coerceAtMost(width)
+        val kbHeight = (keyboardView?.measuredHeight ?: height).coerceAtLeast(0)
         val spareWidth = (width - kbWidth).coerceAtLeast(0)
 
         val keyboardLeft = if (isLeftGravity) 0 else spareWidth
@@ -185,25 +185,29 @@ class KeyboardWrapperView @JvmOverloads constructor(
             rail.layout(railLeft, 0, railLeft + spareWidth, kbHeight)
         }
 
-        layoutFullOverlays(width, kbHeight.coerceAtLeast(height))
+        // Confine Tools drawer strictly inside the One-Handed keyboard column so the full-height
+        // matte side rail remains completely visible and interactive beside it.
+        layoutOverlays(keyboardLeft, kbWidth, width, kbHeight.coerceAtLeast(height))
     }
 
-    private fun layoutFullOverlays(width: Int, height: Int) {
+    private fun layoutOverlays(keyboardLeft: Int, kbWidth: Int, fullWidth: Int, height: Int) {
         val overflowPanel = findViewById<View?>(R.id.kb_overflow_tools_view)
         if (overflowPanel != null && overflowPanel.visibility == VISIBLE) {
+            val targetWidth = if (oneHandedModeEnabled) kbWidth else fullWidth
+            val targetLeft = if (oneHandedModeEnabled) keyboardLeft else 0
             overflowPanel.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
             )
-            overflowPanel.layout(0, 0, width, height)
+            overflowPanel.layout(targetLeft, 0, targetLeft + targetWidth, height)
         }
         val resizeOverlay = findViewById<View?>(R.id.kb_resize_overlay_view)
         if (resizeOverlay != null && resizeOverlay.visibility == VISIBLE) {
             resizeOverlay.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(fullWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
             )
-            resizeOverlay.layout(0, 0, width, height)
+            resizeOverlay.layout(0, 0, fullWidth, height)
         }
     }
 }

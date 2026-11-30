@@ -8,6 +8,7 @@ package helium314.keyboard.latin;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -68,7 +69,28 @@ public final class AudioAndHapticFeedbackManager {
         if (mVibrator == null || milliseconds <= 0) {
             return;
         }
-        mVibrator.vibrate(milliseconds);
+        try {
+            mVibrator.vibrate(
+                    VibrationEffect.createOneShot(milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (final Throwable ignored) {
+            // Safely ignore in restricted/test environments.
+        }
+    }
+
+    private void vibratePredefinedFallback(final HapticEvent hapticEvent) {
+        if (!hasVibrator()) {
+            return;
+        }
+        try {
+            final int effectId = switch (hapticEvent) {
+                case KEY_LONG_PRESS -> VibrationEffect.EFFECT_HEAVY_CLICK;
+                case GESTURE_MOVE -> VibrationEffect.EFFECT_TICK;
+                default -> VibrationEffect.EFFECT_CLICK;
+            };
+            mVibrator.vibrate(VibrationEffect.createPredefined(effectId));
+        } catch (final Throwable ignored) {
+            vibrate(15L);
+        }
     }
 
     private boolean reevaluateIfSoundIsOn() {
@@ -80,7 +102,7 @@ public final class AudioAndHapticFeedbackManager {
 
     public void performAudioFeedback(final int code, final HapticEvent hapticEvent) {
         // if mAudioManager is null, we can't play a sound anyway, so return
-        if (mAudioManager == null) {
+        if (mAudioManager == null || mSettingsValues == null) {
             return;
         }
         if (!mSoundOn) {
@@ -99,10 +121,11 @@ public final class AudioAndHapticFeedbackManager {
     }
 
     public void performHapticFeedback(final View viewToPerformHapticFeedbackOn, final HapticEvent hapticEvent) {
-        if (!mSettingsValues.mVibrateOn || (mDoNotDisturb && !mSettingsValues.mVibrateInDndMode)) {
+        if (mSettingsValues == null || !mSettingsValues.mVibrateOn
+                || (mDoNotDisturb && !mSettingsValues.mVibrateInDndMode)) {
             return;
         }
-        if (hapticEvent == HapticEvent.NO_HAPTICS) {
+        if (hapticEvent == null || hapticEvent == HapticEvent.NO_HAPTICS) {
             // Avoid surprises with the handling of HapticFeedbackConstants.NO_HAPTICS
             return;
         }
@@ -110,11 +133,22 @@ public final class AudioAndHapticFeedbackManager {
             vibrate(mSettingsValues.mKeypressVibrationDuration);
             return;
         }
-        // Go ahead with the system default
+        // Always ignore both view and global settings so user's keyboard vibration toggle takes effect.
+        @SuppressWarnings("deprecation")
+        final int flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+                | HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING;
+        boolean performed = false;
         if (viewToPerformHapticFeedbackOn != null) {
-            viewToPerformHapticFeedbackOn.performHapticFeedback(
-                    hapticEvent.feedbackConstant,
-                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            try {
+                performed = viewToPerformHapticFeedbackOn.performHapticFeedback(
+                        hapticEvent.feedbackConstant,
+                        flags);
+            } catch (final Throwable ignored) {
+                performed = false;
+            }
+        }
+        if (!performed) {
+            vibratePredefinedFallback(hapticEvent);
         }
     }
 

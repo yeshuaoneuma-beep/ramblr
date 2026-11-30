@@ -67,7 +67,7 @@
         <item name="iconEmojiNatureTab">@drawable/kb_ic_emoji_cat_nature</item>
         <item name="iconEmojiFoodTab">@drawable/kb_ic_emoji_cat_food</item>
         <item name="iconEmojiTravelPlacesTab">@drawable/kb_ic_emoji_cat_travel</item>
-        <item name="iconEmojiActivitiesTab">@drawable/kb_ic_emoji_cat_activities</item>
+        <item name="iconEmojiActivitiesTab">@drawable/kb_ic_emoji_cat_objects</item>
         <item name="iconEmojiObjectsTab">@drawable/kb_ic_emoji_cat_objects</item>
         <item name="iconEmojiSymbolsTab">@drawable/kb_ic_emoji_cat_symbols</item>
         <item name="iconEmojiFlagsTab">@drawable/kb_ic_emoji_cat_flags</item>
@@ -78,7 +78,7 @@
         name="ClipboardHistoryView.Rounded_Base"
         parent="MainKeyboardView.Rounded_Base"
         >
-        <item name="iconPinnedClip">@drawable/ic_clipboard_pin_rounded</item>
+        <item name="iconPinnedClip">@drawable/kb_ic_pin</item>
     </style>
 
     <style

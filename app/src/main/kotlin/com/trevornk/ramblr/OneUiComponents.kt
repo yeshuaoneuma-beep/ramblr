@@ -1,19 +1,26 @@
 package com.trevornk.ramblr
 
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.provider.Settings as AndroidSettings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Checkable
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -22,6 +29,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.ColorRes
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -103,6 +111,113 @@ object OneUiComponents {
     const val INDICATOR_CORE_DP = 9
     const val TAG_DOT_RING = "dot_ring"
     const val TAG_DOT_CORE = "dot_core"
+
+    class CobaltRingToggleView @JvmOverloads constructor(
+        context: Context,
+        attrs: AttributeSet? = null,
+        defStyleAttr: Int = 0,
+    ) : View(context, attrs, defStyleAttr), Checkable {
+
+        private val accentColor = resColor(context, R.color.oneui_accent_cobalt)
+        private val neutralRingColor = indicatorNeutralRing(context)
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+        private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
+        private var checkedState = false
+        private var coreProgress = 0f
+        private var progressAnimator: ValueAnimator? = null
+
+        init {
+            layoutParams = LinearLayout.LayoutParams(dp(context, INDICATOR_TOUCH_DP), dp(context, INDICATOR_TOUCH_DP))
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val size = dp(context, INDICATOR_TOUCH_DP)
+            setMeasuredDimension(resolveSize(size, widthMeasureSpec), resolveSize(size, heightMeasureSpec))
+        }
+
+        override fun isChecked(): Boolean = checkedState
+
+        override fun setChecked(checked: Boolean) {
+            if (checkedState == checked) return
+            checkedState = checked
+            isSelected = checked
+            val target = if (checked) 1f else 0f
+            progressAnimator?.cancel()
+            val animDisabled = runCatching {
+                AndroidSettings.Global.getFloat(
+                    context.contentResolver,
+                    AndroidSettings.Global.ANIMATOR_DURATION_SCALE,
+                    1f,
+                ) == 0f
+            }.getOrDefault(false)
+            if (animDisabled || !isAttachedToWindow) {
+                coreProgress = target
+                invalidate()
+            } else {
+                progressAnimator = ValueAnimator.ofFloat(coreProgress, target).apply {
+                    duration = 140L
+                    addUpdateListener { anim ->
+                        coreProgress = anim.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        }
+
+        override fun toggle() {
+            isChecked = !checkedState
+        }
+
+        override fun onDetachedFromWindow() {
+            progressAnimator?.cancel()
+            progressAnimator = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.isCheckable = true
+            info.isChecked = checkedState
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val strokeW = dpFloat(context, 2f).toFloat()
+            val ringRadius = (dp(context, INDICATOR_RING_DP) - strokeW) / 2f
+            ringPaint.strokeWidth = strokeW
+            ringPaint.color = ColorUtils.blendARGB(neutralRingColor, accentColor, coreProgress)
+            canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+
+            if (coreProgress > 0.01f) {
+                val coreRadius = (dp(context, 10) / 2f) * coreProgress
+                corePaint.color = ColorUtils.setAlphaComponent(accentColor, (255 * coreProgress).toInt().coerceIn(0, 255))
+                canvas.drawCircle(cx, cy, coreRadius, corePaint)
+            }
+        }
+    }
+
+    /** Builds a concentric Cobalt ring-with-core toggle implementing [Checkable] (never mutates tag). */
+    fun cobaltRingToggle(
+        context: Context,
+        checked: Boolean,
+        clickable: Boolean = false,
+    ): CobaltRingToggleView = CobaltRingToggleView(context).apply {
+        isChecked = checked
+        isClickable = clickable
+        isFocusable = clickable
+        if (clickable) {
+            applySelectableRipple(this)
+        }
+    }
 
     /** Neutral (off/unselected) outer ring color: `#71717A` dark / `#9CA3AF` light. */
     fun indicatorNeutralRing(context: Context): Int = resColor(context, R.color.oneui_indicator_ring)

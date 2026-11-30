@@ -118,6 +118,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_FLOATING_ENABLED_PREFIX = "floating_enabled";
     public static final String PREF_FLOATING_POS_X_PREFIX = "floating_pos_x";
     public static final String PREF_FLOATING_POS_Y_PREFIX = "floating_pos_y";
+    public static final String PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX = "kb_docked_bottom_offset_dp";
     public static final String PREF_FONT_SCALE = "font_scale";
     public static final String PREF_HINT_FONT_SCALE = "hint_font_scale";
     public static final String PREF_EMOJI_FONT_SCALE = "emoji_font_scale";
@@ -272,13 +273,27 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return key.startsWith(PREF_KEYBOARD_HEIGHT_SCALE_PREFIX)
                 || key.startsWith(PREF_SIDE_PADDING_SCALE_PREFIX)
                 || key.startsWith(PREF_FLOATING_WIDTH_PREFIX)
-                || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX);
+                || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX)
+                || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX)
+                || PREF_FLOATING_ALPHA_PERCENT.equals(key);
     }
 
     @Override
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (key != null && !reloadOnChanged(key))
             return;
+        if (PREF_TOOLBAR_KEYS.equals(key)) {
+            try {
+                final helium314.keyboard.keyboard.KeyboardSwitcher switcher =
+                        helium314.keyboard.keyboard.KeyboardSwitcher.getInstance();
+                if (switcher.isShowingOverflowToolsPanel()) {
+                    switcher.refreshToolbarKeysInPlace();
+                    return;
+                }
+            } catch (Throwable ignored) {
+                // Safe when called before IME views are created.
+            }
+        }
         boolean shouldInvalidateTheme = false;
         boolean geometryOnly = isGeometryOnlyPref(key);
         mSettingsValuesLock.lock();
