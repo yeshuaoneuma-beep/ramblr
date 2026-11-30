@@ -431,12 +431,19 @@ public class KeyboardView extends View {
         final String label = key.getLabel();
         if (label != null) {
             paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
-            paint.setTextSize(key.selectTextSize(params) * mFontSizeMultiplier);
-            final float labelCharHeight = TypefaceUtils.getReferenceCharHeight(paint);
+            float textSize = key.selectTextSize(params) * mFontSizeMultiplier;
+            if (this instanceof EmojiPageKeyboardView) {
+                final float maxEmojiSize = Math.min(keyWidth, keyHeight) * 0.76f;
+                if (maxEmojiSize > 0f && textSize > maxEmojiSize) {
+                    textSize = maxEmojiSize;
+                }
+            }
+            paint.setTextSize(textSize);
             final float labelCharWidth = TypefaceUtils.getReferenceCharWidth(paint);
 
-            // Vertical label text alignment.
-            labelBaseline = centerY + labelCharHeight / 2.0f;
+            // Optical vertical label text alignment across any active system font (including FlipFonts).
+            paint.getFontMetrics(mFontMetrics);
+            labelBaseline = centerY - (mFontMetrics.ascent + mFontMetrics.descent) * 0.5f;
 
             // Horizontal label text alignment
             if (key.isAlignLabelOffCenter() && mShowsHints) {

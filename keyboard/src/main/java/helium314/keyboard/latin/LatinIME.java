@@ -751,7 +751,10 @@ public class LatinIME extends InputMethodService implements
     @Override
     public View onCreateInputView() {
         StatsUtils.onCreateInputView();
-        return mKeyboardSwitcher.onCreateInputView(KtxKt.getDisplayContext(this), mIsHardwareAcceleratedDrawingEnabled);
+        if (mDisplayContext == null) {
+            mDisplayContext = KtxKt.getDisplayContext(this);
+        }
+        return mKeyboardSwitcher.onCreateInputView(mDisplayContext, mIsHardwareAcceleratedDrawingEnabled);
     }
 
     @Override
@@ -1001,6 +1004,7 @@ public class LatinIME extends InputMethodService implements
     public void onWindowShown() {
         super.onWindowShown();
         if (isInputViewShown()) {
+            KtxKt.updateSoftInputWindowLayoutParameters(this, mInputView);
             if (mInputView != null && Settings.getValues().mIsFloatingKeyboard)
                 FloatingKeyboardUtils.setFloating(mInputView);
             setNavigationBarColor();
@@ -1217,7 +1221,11 @@ public class LatinIME extends InputMethodService implements
                 touchLeft = xy.component1();
                 touchTop = xy.component2();
                 touchRight = touchLeft + mSettings.getCurrent().mFloatingWidth;
-                touchBottom = touchTop + inputHeight;
+                final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
+                final int cardHeight = (mainFrame != null && mainFrame.getHeight() > 0)
+                        ? mainFrame.getHeight()
+                        : (mSettings.getCurrent().mFloatingHeight + stripHeight + (int) FloatingKeyboardUtils.getFloatingHandleHeight(getResources()));
+                touchBottom = touchTop + cardHeight;
             }
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchLeft, touchTop, touchRight, touchBottom);

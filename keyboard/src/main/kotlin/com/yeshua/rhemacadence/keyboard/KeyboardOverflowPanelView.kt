@@ -2,8 +2,8 @@
 package com.yeshua.rhemacadence.keyboard
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -13,7 +13,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,9 +34,17 @@ import helium314.keyboard.latin.R
 import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.common.Colors
 import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.utils.ResourceUtils
 import helium314.keyboard.latin.utils.ToolbarKey
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Shared portrait/tablet gate for Split keyboard mode:
+ * supported ONLY in landscape orientation or when display width >= 600dp.
+ */
+fun isSplitLayoutSupported(context: Context): Boolean =
+    ResourceUtils.isSplitLayoutSupported(context)
 
 /**
  * Metadata and action descriptor for an item rendered inside [KeyboardOverflowPanelView].
@@ -50,10 +57,12 @@ data class OverflowToolItem(
     val keyCode: Int,
     val isActiveProvider: ((Context) -> Boolean)? = null,
     val onInvoke: ((Context) -> Unit)? = null,
+    val isEnabledProvider: ((Context) -> Boolean)? = null,
 )
 
 /**
- * Registry of default K2.2 keyboard overflow tools plus an extension seam for Phase K4 tools.
+ * Registry of K2.4A trimmed default keyboard overflow tools (9 tools in a clean 3x3 / 4-col grid)
+ * plus an extension seam for Phase K3/K4 tools.
  */
 object KeyboardOverflowToolsRegistry {
     private val extensionTools = CopyOnWriteArrayList<OverflowToolItem>()
@@ -86,7 +95,10 @@ object KeyboardOverflowToolsRegistry {
             labelFallback = "Split",
             iconName = ToolbarKey.SPLIT.name.lowercase(Locale.US),
             keyCode = KeyCode.SPLIT_LAYOUT,
-            isActiveProvider = { Settings.getValues()?.mIsSplitKeyboardEnabled == true },
+            isActiveProvider = {
+                isSplitLayoutSupported(it) && Settings.getValues()?.mIsSplitKeyboardEnabled == true
+            },
+            isEnabledProvider = { isSplitLayoutSupported(it) },
         ),
         OverflowToolItem(
             id = "floating",
@@ -97,20 +109,21 @@ object KeyboardOverflowToolsRegistry {
             isActiveProvider = { Settings.getValues()?.mIsFloatingKeyboard == true },
         ),
         OverflowToolItem(
+            id = "keyboard_size",
+            labelRes = R.string.kb_overflow_tool_keyboard_size,
+            labelFallback = "Keyboard size",
+            iconName = KeyboardIconsSet.NAME_KEYBOARD_SIZE,
+            keyCode = KeyCode.UNSPECIFIED,
+            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingResizeOverlay() },
+            onInvoke = { KeyboardSwitcher.getInstance().showResizeOverlay() },
+        ),
+        OverflowToolItem(
             id = "dpad",
             labelRes = R.string.kb_overflow_tool_dpad,
             labelFallback = "Text editing",
             iconName = ToolbarKey.DPAD.name.lowercase(Locale.US),
             keyCode = KeyCode.DPAD,
             isActiveProvider = { KeyboardSwitcher.getInstance().isShowingKeyboardId(KeyboardElement.DPAD) },
-        ),
-        OverflowToolItem(
-            id = "numpad",
-            labelRes = R.string.kb_overflow_tool_numpad,
-            labelFallback = "Number pad",
-            iconName = ToolbarKey.NUMPAD.name.lowercase(Locale.US),
-            keyCode = KeyCode.NUMPAD,
-            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingKeyboardId(KeyboardElement.NUMPAD) },
         ),
         OverflowToolItem(
             id = "undo",
@@ -125,14 +138,6 @@ object KeyboardOverflowToolsRegistry {
             labelFallback = "Redo",
             iconName = ToolbarKey.REDO.name.lowercase(Locale.US),
             keyCode = KeyCode.REDO,
-        ),
-        OverflowToolItem(
-            id = "incognito",
-            labelRes = R.string.kb_overflow_tool_incognito,
-            labelFallback = "Incognito",
-            iconName = ToolbarKey.INCOGNITO.name.lowercase(Locale.US),
-            keyCode = KeyCode.TOGGLE_INCOGNITO_MODE,
-            isActiveProvider = { Settings.getValues()?.mIncognitoModeEnabled == true },
         ),
         OverflowToolItem(
             id = "autocorrect",
@@ -155,7 +160,8 @@ object KeyboardOverflowToolsRegistry {
 }
 
 /**
- * 4-column One UI overflow tool drawer overlay hosted inside KeyboardWrapperView.
+ * Responsive 3-column (portrait/floating) / 4-column (landscape/wide) One UI overflow tools drawer
+ * hosted inside KeyboardWrapperView. No redundant header row; high-contrast-safe label contrast.
  */
 class KeyboardOverflowPanelView @JvmOverloads constructor(
     context: Context,
@@ -166,75 +172,32 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     var onToolSelected: ((OverflowToolItem) -> Unit)? = null
     var onDismissRequested: (() -> Unit)? = null
 
-    private val rootColumn: LinearLayout
-    private val titleView: TextView
-    private val closeButton: ImageButton
     private val gridContainer: LinearLayout
 
     init {
         isClickable = true
         isFocusable = true
 
-        rootColumn = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-        }
-
-        val headerRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(6)
-            }
-        }
-
-        titleView = TextView(context).apply {
-            text = context.getString(R.string.kb_overflow_tools_title)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(4)
-            }
-        }
-
-        closeButton = ImageButton(context, null, 0).apply {
-            contentDescription = context.getString(R.string.kb_overflow_close)
-            scaleType = ImageView.ScaleType.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            setOnClickListener {
-                AudioAndHapticFeedbackManager.getInstance()
-                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-                onDismissRequested?.invoke()
-            }
-        }
-
-        headerRow.addView(titleView)
-        headerRow.addView(closeButton)
-        rootColumn.addView(headerRow)
-
         gridContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT,
             )
         }
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
+            isFillViewport = true
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
             )
             addView(gridContainer)
         }
-        rootColumn.addView(scrollView)
-        addView(rootColumn)
+        addView(scrollView)
     }
 
     fun refreshTools() {
@@ -243,22 +206,21 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         iconsSet.loadIcons(context)
 
         val surfaceColor = colors.get(ColorType.MAIN_BACKGROUND)
-        val textColor = colors.get(ColorType.KEY_TEXT)
-        val iconColor = colors.get(ColorType.TOOL_BAR_KEY)
+        val textColor = resolveContrastSafeTextColor(
+            preferred = colors.get(ColorType.SUGGESTED_WORD),
+            surfaceColor = surfaceColor,
+        )
         val badgeColor = colors.getToolbarIconBadgeColor() ?: colors.get(ColorType.TOOL_BAR_EXPAND_KEY_BACKGROUND)
+        val iconColor = resolveContrastSafeTextColor(
+            preferred = colors.get(ColorType.TOOL_BAR_KEY),
+            surfaceColor = badgeColor,
+        )
         val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
-        val activeIconColor = colors.get(ColorType.ACTION_KEY_ICON)
+        val activeIconColor = bestBlackOrWhiteOn(accentColor)
 
-        setBackgroundColor(surfaceColor)
-        titleView.setTextColor(textColor)
+        colors.setBackground(this, ColorType.MAIN_BACKGROUND)
 
-        closeButton.background = buildCircleBadgeDrawable(badgeColor, pressedTint(badgeColor))
-        val closeDrawable = iconsSet.getNewDrawable(ToolbarKey.CLOSE_HISTORY.name.lowercase(Locale.US), context)
-        closeDrawable?.let {
-            colors.setColor(it, ColorType.TOOL_BAR_KEY)
-            closeButton.setImageDrawable(it)
-        }
-
+        val columnCount = resolveColumnCount()
         gridContainer.removeAllViews()
         val tools = KeyboardOverflowToolsRegistry.getAllTools()
         var index = 0
@@ -272,7 +234,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                     bottomMargin = dp(8)
                 }
             }
-            for (col in 0 until COLUMN_COUNT) {
+            for (col in 0 until columnCount) {
                 if (index < tools.size) {
                     val item = tools[index]
                     row.addView(
@@ -298,6 +260,15 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
     }
 
+    private fun resolveColumnCount(): Int {
+        val isFloating = Settings.getValues()?.mIsFloatingKeyboard == true
+        if (isFloating) return NARROW_COLUMN_COUNT
+        val config = resources.configuration
+        val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        return if (isLandscape || widthDp >= 600f) WIDE_COLUMN_COUNT else NARROW_COLUMN_COUNT
+    }
+
     private fun buildToolCell(
         item: OverflowToolItem,
         iconsSet: KeyboardIconsSet,
@@ -307,21 +278,27 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         @ColorInt accentColor: Int,
         @ColorInt activeIconColor: Int,
     ): View {
-        val active = item.isActiveProvider?.invoke(context) == true
+        val toolEnabled = item.isEnabledProvider?.invoke(context) ?: true
+        val active = toolEnabled && (item.isActiveProvider?.invoke(context) == true)
+
         val cell = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
+            isEnabled = toolEnabled
+            isClickable = toolEnabled
+            isFocusable = toolEnabled
+            alpha = if (toolEnabled) 1.0f else DISABLED_ALPHA
             setPadding(dp(4), dp(6), dp(4), dp(6))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            background = buildRoundedOverlay(Color.TRANSPARENT, pressedTint(badgeColor), 12f)
+            if (toolEnabled) {
+                background = buildRoundedOverlay(Color.TRANSPARENT, pressedTint(badgeColor), 12f)
+            }
         }
 
         val badgeBg = if (active) accentColor else badgeColor
         val iconFrame = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-                bottomMargin = dp(4)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                bottomMargin = dp(5)
             }
             background = buildCircleBadgeDrawable(badgeBg, pressedTint(badgeBg))
         }
@@ -343,9 +320,10 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val labelView = TextView(context).apply {
             text = labelText
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(null, Typeface.NORMAL)
             gravity = Gravity.CENTER
-            maxLines = 2
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -356,10 +334,14 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         cell.contentDescription = labelText
         cell.addView(iconFrame)
         cell.addView(labelView)
-        cell.setOnClickListener {
-            AudioAndHapticFeedbackManager.getInstance()
-                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-            onToolSelected?.invoke(item)
+        if (toolEnabled) {
+            cell.setOnClickListener {
+                runCatching {
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                }
+                onToolSelected?.invoke(item)
+            }
         }
         return cell
     }
@@ -408,6 +390,27 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         (dpValue * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
-        private const val COLUMN_COUNT = 4
+        private const val NARROW_COLUMN_COUNT = 3
+        private const val WIDE_COLUMN_COUNT = 4
+        private const val DISABLED_ALPHA = 0.35f
+        const val MIN_CONTRAST_RATIO = 4.5
+
+        @ColorInt
+        fun resolveContrastSafeTextColor(@ColorInt preferred: Int, @ColorInt surfaceColor: Int): Int {
+            val opaqueSurface = ColorUtils.setAlphaComponent(surfaceColor, 0xFF)
+            val opaquePreferred = ColorUtils.setAlphaComponent(preferred, 0xFF)
+            if (ColorUtils.calculateContrast(opaquePreferred, opaqueSurface) >= MIN_CONTRAST_RATIO) {
+                return opaquePreferred
+            }
+            return bestBlackOrWhiteOn(opaqueSurface)
+        }
+
+        @ColorInt
+        fun bestBlackOrWhiteOn(@ColorInt background: Int): Int {
+            val opaqueBg = ColorUtils.setAlphaComponent(background, 0xFF)
+            val blackContrast = ColorUtils.calculateContrast(Color.BLACK, opaqueBg)
+            val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, opaqueBg)
+            return if (blackContrast >= whiteContrast) Color.BLACK else Color.WHITE
+        }
     }
 }

@@ -4,35 +4,41 @@ package helium314.keyboard.latin
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardSwitcher
-import helium314.keyboard.keyboard.internal.KeyboardIconsSet
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.common.Constants
 import helium314.keyboard.latin.settings.Settings
-import helium314.keyboard.latin.utils.FoldableUtils
-import helium314.keyboard.latin.utils.prefs
-import kotlin.math.abs
 
+/**
+ * Container around the main/emoji/clipboard keyboard views, hosting:
+ * - Samsung One UI matte 2-icon One-Handed side dock rail (`kb_one_handed_rail`)
+ * - Overflow tools drawer (`kb_overflow_tools_view`)
+ * - Interactive on-keyboard resize overlay (`kb_resize_overlay_view`)
+ */
 class KeyboardWrapperView @JvmOverloads constructor(
-        context: Context,
-        attrs: AttributeSet? = null,
-        defStyle: Int = 0
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyle: Int = 0,
 ) : FrameLayout(context, attrs, defStyle), View.OnClickListener {
 
     var keyboardActionListener: KeyboardActionListener? = null
 
-    private lateinit var stopOneHandedModeBtn: ImageButton
-    private lateinit var switchOneHandedModeBtn: ImageButton
-    private lateinit var resizeOneHandedModeBtn: ImageButton
+    private var oneHandedRail: LinearLayout? = null
+    private var expandFullBtn: ImageButton? = null
+    private var flipSideBtn: ImageButton? = null
 
     var oneHandedModeEnabled = false
         set(enabled) {
@@ -48,57 +54,53 @@ class KeyboardWrapperView @JvmOverloads constructor(
             requestLayout()
         }
 
-
     @SuppressLint("ClickableViewAccessibility")
     override fun onFinishInflate() {
         super.onFinishInflate()
-        val keyboardIconsSet = KeyboardIconsSet.instance
-        keyboardIconsSet.loadIcons(context)
-        stopOneHandedModeBtn = findViewById(R.id.btn_stop_one_handed_mode)
-        stopOneHandedModeBtn.setImageDrawable(keyboardIconsSet.getNewDrawable(KeyboardIconsSet.NAME_STOP_ONEHANDED_KEY, context))
-        stopOneHandedModeBtn.visibility = GONE
-        switchOneHandedModeBtn = findViewById(R.id.btn_switch_one_handed_mode)
-        switchOneHandedModeBtn.setImageDrawable(keyboardIconsSet.getNewDrawable(KeyboardIconsSet.NAME_SWITCH_ONEHANDED_KEY, context))
-        switchOneHandedModeBtn.visibility = GONE
-        resizeOneHandedModeBtn = findViewById(R.id.btn_resize_one_handed_mode)
-        resizeOneHandedModeBtn.setImageDrawable(keyboardIconsSet.getNewDrawable(KeyboardIconsSet.NAME_RESIZE_ONEHANDED_KEY, context))
-        resizeOneHandedModeBtn.visibility = GONE
+        // Keep legacy 3 buttons strictly GONE so no black void or 4-way/resize clutter ever appears.
+        findViewById<View?>(R.id.btn_stop_one_handed_mode)?.visibility = GONE
+        findViewById<View?>(R.id.btn_switch_one_handed_mode)?.visibility = GONE
+        findViewById<View?>(R.id.btn_resize_one_handed_mode)?.visibility = GONE
+        findViewById<View?>(R.id.backgroundGatheringIndicator)?.visibility = GONE
 
-        stopOneHandedModeBtn.setOnClickListener(this)
-        switchOneHandedModeBtn.setOnClickListener(this)
+        oneHandedRail = findViewById(R.id.kb_one_handed_rail)
+        expandFullBtn = findViewById(R.id.kb_one_handed_expand_btn)
+        flipSideBtn = findViewById(R.id.kb_one_handed_flip_btn)
 
-        var x = 0f
-        resizeOneHandedModeBtn.setOnTouchListener { _, motionEvent ->
-            when (motionEvent.action) {
-                MotionEvent.ACTION_DOWN -> x = motionEvent.rawX
-                MotionEvent.ACTION_MOVE -> {
-                    // performance is not great because settings are reloaded and keyboard is redrawn
-                    // on every move, but it's good enough
-                    val sign = -switchOneHandedModeBtn.scaleX
-                    // factor 2 to make it more sensitive (maybe could be tuned a little)
-                    val changePercent = 2 * sign * (x - motionEvent.rawX) / context.resources.displayMetrics.density
-                    if (abs(changePercent) < 1) return@setOnTouchListener true
-                    x = motionEvent.rawX
-                    val landscape = Settings.getValues().mDisplayOrientation == Configuration.ORIENTATION_LANDSCAPE
-                    val split = Settings.getValues().mIsSplitKeyboardEnabled
-                    val oldScale = Settings.readOneHandedModeScale(context.prefs(), landscape, split, FoldableUtils.isFolded)
-                    val newScale = (oldScale + changePercent / 100f).coerceAtMost(2.5f).coerceAtLeast(0.5f)
-                    if (newScale == oldScale) return@setOnTouchListener true
-                    Settings.getInstance().writeOneHandedModeScale(newScale)
-                    KeyboardSwitcher.getInstance().setOneHandedModeEnabled(true, true)
-                }
-                else -> x = 0f
-            }
-            true
+        oneHandedRail?.visibility = GONE
+        expandFullBtn?.setOnClickListener(this)
+        flipSideBtn?.setOnClickListener(this)
+        expandFullBtn?.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.kb_ic_expand_full)?.mutate())
+
+        applyOneHandedRailTheme()
+        updateSwitchButtonSide()
+    }
+
+    fun applyOneHandedRailTheme() {
+        val colors = Settings.getValues()?.mColors ?: return
+        val rail = oneHandedRail ?: return
+        val oneUiColors = colors as? OneUiKeyboardColors
+        val railFill = oneUiColors?.getSideDockRailColor() ?: run {
+            val canvas = colors.get(ColorType.MAIN_BACKGROUND)
+            if (ColorUtils.calculateLuminance(canvas) < 0.45) 0xFF24262B.toInt() else 0xFFDDE1E8.toInt()
         }
-
-        val colors = Settings.getValues().mColors
-        colors.setColor(stopOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
-        colors.setColor(switchOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
-        colors.setColor(resizeOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
-        colors.setBackground(stopOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
-        colors.setBackground(switchOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
-        colors.setBackground(resizeOneHandedModeBtn, ColorType.ONE_HANDED_MODE_BUTTON)
+        val isHighContrast = oneUiColors?.spec?.isHighContrast == true
+        rail.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(railFill)
+            if (isHighContrast) {
+                val strokeColor = oneUiColors?.spec?.keyBorder ?: colors.get(ColorType.TOOL_BAR_KEY)
+                setStroke((1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1), strokeColor)
+            }
+        }
+        expandFullBtn?.let {
+            colors.setColor(it, ColorType.ONE_HANDED_MODE_BUTTON)
+            colors.setBackground(it, ColorType.ONE_HANDED_MODE_BUTTON)
+        }
+        flipSideBtn?.let {
+            colors.setColor(it, ColorType.ONE_HANDED_MODE_BUTTON)
+            colors.setBackground(it, ColorType.ONE_HANDED_MODE_BUTTON)
+        }
     }
 
     @SuppressLint("RtlHardcoded")
@@ -107,65 +109,101 @@ class KeyboardWrapperView @JvmOverloads constructor(
     }
 
     private fun updateViewsVisibility() {
-        stopOneHandedModeBtn.visibility = if (oneHandedModeEnabled) VISIBLE else GONE
-        switchOneHandedModeBtn.visibility = if (oneHandedModeEnabled) VISIBLE else GONE
-        resizeOneHandedModeBtn.visibility = if (oneHandedModeEnabled) VISIBLE else GONE
+        oneHandedRail?.visibility = if (oneHandedModeEnabled) VISIBLE else GONE
+        if (oneHandedModeEnabled) {
+            applyOneHandedRailTheme()
+            updateSwitchButtonSide()
+        }
     }
 
     @SuppressLint("RtlHardcoded")
     private fun updateSwitchButtonSide() {
-        switchOneHandedModeBtn.scaleX = if (oneHandedGravity == Gravity.LEFT) -1f else 1f
+        val btn = flipSideBtn ?: return
+        val dockedLeft = oneHandedGravity == Gravity.LEFT
+        // When docked right, show chevron-left to move left; when docked left, show chevron-right to move right.
+        val iconRes = if (dockedLeft) R.drawable.kb_ic_chevron_right else R.drawable.kb_ic_chevron_left
+        btn.setImageDrawable(ContextCompat.getDrawable(context, iconRes)?.mutate())
+        btn.contentDescription = context.getString(
+            if (dockedLeft) R.string.kb_one_handed_switch_right else R.string.kb_one_handed_switch_left,
+        )
+        Settings.getValues()?.mColors?.setColor(btn, ColorType.ONE_HANDED_MODE_BUTTON)
     }
 
     override fun onClick(view: View) {
-        if (view === stopOneHandedModeBtn) {
-            keyboardActionListener?.onCodeInput(KeyCode.TOGGLE_ONE_HANDED_MODE,
-                Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE,
-                false /* isKeyRepeat */)
-        } else if (view === switchOneHandedModeBtn) {
-            keyboardActionListener?.onCodeInput(KeyCode.SWITCH_ONE_HANDED_MODE,
-                Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE,
-                false /* isKeyRepeat */)
+        when (view.id) {
+            R.id.kb_one_handed_expand_btn -> {
+                keyboardActionListener?.onCodeInput(
+                    KeyCode.TOGGLE_ONE_HANDED_MODE,
+                    Constants.NOT_A_COORDINATE,
+                    Constants.NOT_A_COORDINATE,
+                    false,
+                )
+            }
+            R.id.kb_one_handed_flip_btn -> {
+                keyboardActionListener?.onCodeInput(
+                    KeyCode.SWITCH_ONE_HANDED_MODE,
+                    Constants.NOT_A_COORDINATE,
+                    Constants.NOT_A_COORDINATE,
+                    false,
+                )
+            }
         }
     }
 
     @SuppressLint("RtlHardcoded")
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val width = right - left
+        val height = bottom - top
+
         if (!oneHandedModeEnabled) {
             super.onLayout(changed, left, top, right, bottom)
+            layoutFullOverlays(width, height)
             return
         }
 
         val isLeftGravity = oneHandedGravity == Gravity.LEFT
-        val width = right - left
         val keyboardView = KeyboardSwitcher.getInstance().visibleKeyboardView
-        val spareWidth = width - keyboardView.measuredWidth
+        val kbWidth = keyboardView?.measuredWidth ?: width
+        val kbHeight = keyboardView?.measuredHeight ?: height
+        val spareWidth = (width - kbWidth).coerceAtLeast(0)
 
         val keyboardLeft = if (isLeftGravity) 0 else spareWidth
-        keyboardView.layout(
-                keyboardLeft,
-                0,
-                keyboardLeft + keyboardView.measuredWidth,
-                keyboardView.measuredHeight
+        keyboardView?.layout(
+            keyboardLeft,
+            0,
+            keyboardLeft + kbWidth,
+            kbHeight,
         )
 
-        val scale = Settings.getValues().mKeyboardHeightScale
-        // scale one-handed mode button height if keyboard height scale is < 80%
-        val heightScale = if (scale < 0.8f) scale + 0.2f else 1f
-        val buttonsLeft = if (isLeftGravity) keyboardView.measuredWidth else 0
-        val buttonXLeft = buttonsLeft + (spareWidth - stopOneHandedModeBtn.measuredWidth) / 2
-        val buttonXRight = buttonsLeft + (spareWidth + stopOneHandedModeBtn.measuredWidth) / 2
-        val buttonHeight = (heightScale * stopOneHandedModeBtn.measuredHeight).toInt()
-        fun View.setLayout(yPosition: Int) {
-            layout(buttonXLeft, yPosition - buttonHeight / 2, buttonXRight, yPosition + buttonHeight / 2)
+        val rail = oneHandedRail
+        if (rail != null && rail.visibility == VISIBLE && spareWidth > 0) {
+            val railLeft = if (isLeftGravity) kbWidth else 0
+            rail.measure(
+                MeasureSpec.makeMeasureSpec(spareWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(kbHeight, MeasureSpec.EXACTLY),
+            )
+            rail.layout(railLeft, 0, railLeft + spareWidth, kbHeight)
         }
-        stopOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.2f).toInt())
-        switchOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.5f).toInt())
-        resizeOneHandedModeBtn.setLayout((keyboardView.measuredHeight * 0.8f).toInt())
 
+        layoutFullOverlays(width, kbHeight.coerceAtLeast(height))
+    }
+
+    private fun layoutFullOverlays(width: Int, height: Int) {
         val overflowPanel = findViewById<View?>(R.id.kb_overflow_tools_view)
         if (overflowPanel != null && overflowPanel.visibility == VISIBLE) {
-            overflowPanel.layout(0, 0, width, keyboardView.measuredHeight)
+            overflowPanel.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            overflowPanel.layout(0, 0, width, height)
+        }
+        val resizeOverlay = findViewById<View?>(R.id.kb_resize_overlay_view)
+        if (resizeOverlay != null && resizeOverlay.visibility == VISIBLE) {
+            resizeOverlay.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            resizeOverlay.layout(0, 0, width, height)
         }
     }
 }

@@ -137,8 +137,8 @@ enum class ToolbarMode {
 val toolbarKeyStrings = entries.associateWithTo(EnumMap(ToolbarKey::class.java)) { it.toString().lowercase(Locale.US) }
 
 val defaultToolbarPref by lazy {
-    val default = listOf(EMOJI, CLIPBOARD, ONE_HANDED, VOICE, SETTINGS, MORE_TOOLS)
-    val others = entries.filterNot { it in default || it == CLOSE_HISTORY || it == BACKGROUND_GATHERING }
+    val default = listOf(EMOJI, CLIPBOARD, VOICE)
+    val others = entries.filterNot { it in default || it == CLOSE_HISTORY || it == BACKGROUND_GATHERING || it == MORE_TOOLS }
     default.joinToString(Separators.ENTRY) { it.name + Separators.KV + true } + Separators.ENTRY +
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
 }
@@ -183,7 +183,9 @@ private fun upgradeToolbarPref(prefs: SharedPreferences, pref: String, default: 
 }
 
 fun getEnabledToolbarKeys(prefs: SharedPreferences) =
-    getEnabledToolbarKeys(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref).take(MAX_TOOLBAR_ICONS)
+    getEnabledToolbarKeys(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+        .filterNot { it == MORE_TOOLS }
+        .take(MAX_TOOLBAR_ICONS)
 
 fun getPinnedToolbarKeys(prefs: SharedPreferences) = getEnabledToolbarKeys(prefs, Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
 

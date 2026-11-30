@@ -41,6 +41,20 @@ enum class LandscapeKeyboardMode {
     FLOATING,
 }
 
+enum class AutoCorrectConfidenceTier(val prefValue: Float) {
+    MODEST(0.08f),
+    BALANCED(0.24f),
+    AGGRESSIVE(0.50f);
+
+    companion object {
+        fun fromPrefValue(value: Float): AutoCorrectConfidenceTier = when {
+            value < 0.16f -> MODEST
+            value > 0.37f -> AGGRESSIVE
+            else -> BALANCED
+        }
+    }
+}
+
 /**
  * Clean Kotlin settings facade over HeliBoard's DeviceProtected SharedPreferences for `:app`.
  * Every mutator triggers [RhemaLatinIME.requestLiveReload].
@@ -49,6 +63,10 @@ object KeyboardSettingsController {
 
     private const val MIN_SCALE = 0.80f
     private const val MAX_SCALE = 1.30f
+    const val MIN_FLOATING_ALPHA_PERCENT = 35
+    const val MAX_FLOATING_ALPHA_PERCENT = 100
+    const val MIN_SIDE_PADDING_SCALE = 0.0f
+    const val MAX_SIDE_PADDING_SCALE = 1.5f
 
     private fun prefs(context: Context): SharedPreferences =
         DeviceProtectedUtils.getSharedPreferences(context)
@@ -143,6 +161,27 @@ object KeyboardSettingsController {
 
     fun setMoreAutoCorrectEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean(Settings.PREF_MORE_AUTO_CORRECTION, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getAutoCorrectConfidenceTier(context: Context): AutoCorrectConfidenceTier {
+        val raw = prefs(context).getFloat(Settings.PREF_AUTO_CORRECT_CONFIDENCE, Defaults.PREF_AUTO_CORRECT_CONFIDENCE)
+        return AutoCorrectConfidenceTier.fromPrefValue(raw)
+    }
+
+    fun setAutoCorrectConfidenceTier(context: Context, tier: AutoCorrectConfidenceTier) {
+        prefs(context).edit { putFloat(Settings.PREF_AUTO_CORRECT_CONFIDENCE, tier.prefValue) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isBackspaceRevertsAutocorrectEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_BACKSPACE_REVERTS_AUTOCORRECT,
+            Defaults.PREF_BACKSPACE_REVERTS_AUTOCORRECT,
+        )
+
+    fun setBackspaceRevertsAutocorrectEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_BACKSPACE_REVERTS_AUTOCORRECT, enabled) }
         RhemaLatinIME.requestLiveReload()
     }
 
@@ -247,11 +286,13 @@ object KeyboardSettingsController {
     }
 
     fun getToolbarKeys(context: Context): List<ToolbarKey> =
-        getEnabledToolbarKeys(prefs(context))
+        getEnabledToolbarKeys(prefs(context)).filterNot { it == ToolbarKey.MORE_TOOLS }
 
     fun getAvailableToolbarKeys(): List<ToolbarKey> =
         ToolbarKey.entries.filterNot {
-            it == ToolbarKey.CLOSE_HISTORY || it == ToolbarKey.BACKGROUND_GATHERING
+            it == ToolbarKey.CLOSE_HISTORY ||
+                it == ToolbarKey.BACKGROUND_GATHERING ||
+                it == ToolbarKey.MORE_TOOLS
         }
 
     fun setToolbarKeys(context: Context, keys: List<ToolbarKey>) {
@@ -356,6 +397,16 @@ object KeyboardSettingsController {
             putInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, clamped)
             putString(Settings.PREF_CUSTOM_THEME_JSON, updatedCustom.toJson())
         }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getFloatingAlphaPercent(context: Context): Int =
+        prefs(context).getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
+            .coerceIn(MIN_FLOATING_ALPHA_PERCENT, MAX_FLOATING_ALPHA_PERCENT)
+
+    fun setFloatingAlphaPercent(context: Context, percent: Int) {
+        val clamped = percent.coerceIn(MIN_FLOATING_ALPHA_PERCENT, MAX_FLOATING_ALPHA_PERCENT)
+        prefs(context).edit { putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, clamped) }
         RhemaLatinIME.requestLiveReload()
     }
 
@@ -501,6 +552,29 @@ object KeyboardSettingsController {
         val index = findIndexOfDefaultSetting(landscape, isFoldedSafe())
         val key = createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, index, 2)
         prefs(context).edit { putFloat(key, clamped) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getSidePaddingScale(context: Context, landscape: Boolean = isLandscape(context)): Float {
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val split = Settings.readSplitKeyboardEnabled(sharedPrefs, landscape, folded)
+        return Settings.readSidePaddingScale(sharedPrefs, landscape, split, folded)
+            .coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
+    }
+
+    fun setSidePaddingScale(
+        context: Context,
+        scale: Float,
+        landscape: Boolean = isLandscape(context),
+    ) {
+        val clamped = scale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
+        val sharedPrefs = prefs(context)
+        val folded = isFoldedSafe()
+        val split = Settings.readSplitKeyboardEnabled(sharedPrefs, landscape, folded)
+        val index = findIndexOfDefaultSetting(landscape, split, folded)
+        val key = createPrefKeyForBooleanSettings(Settings.PREF_SIDE_PADDING_SCALE_PREFIX, index, 3)
+        sharedPrefs.edit { putFloat(key, clamped) }
         RhemaLatinIME.requestLiveReload()
     }
 

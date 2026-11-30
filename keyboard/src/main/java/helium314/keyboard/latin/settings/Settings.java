@@ -69,6 +69,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_HIGH_CONTRAST_PALETTE = "high_contrast_palette";
     public static final String PREF_CUSTOM_THEME_JSON = "custom_theme_json";
     public static final String PREF_KEY_FILL_ALPHA_PERCENT = "key_fill_alpha_percent";
+    public static final String PREF_FLOATING_ALPHA_PERCENT = "floating_alpha_percent";
     public static final String PREF_RHEMA_KB_MIGRATION_VERSION = "rhema_kb_migration_version";
 
     public static final String PREF_CUSTOM_ICON_NAMES = "custom_icon_names";
@@ -266,11 +267,20 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         mPrefs.unregisterOnSharedPreferenceChangeListener(this);
     }
 
+    private static boolean isGeometryOnlyPref(@Nullable String key) {
+        if (key == null) return false;
+        return key.startsWith(PREF_KEYBOARD_HEIGHT_SCALE_PREFIX)
+                || key.startsWith(PREF_SIDE_PADDING_SCALE_PREFIX)
+                || key.startsWith(PREF_FLOATING_WIDTH_PREFIX)
+                || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX);
+    }
+
     @Override
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (key != null && !reloadOnChanged(key))
             return;
         boolean shouldInvalidateTheme = false;
+        boolean geometryOnly = isGeometryOnlyPref(key);
         mSettingsValuesLock.lock();
         try {
             if (mSettingsValues == null) {
@@ -288,7 +298,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         }
         if (shouldInvalidateTheme) {
             try {
-                helium314.keyboard.keyboard.KeyboardSwitcher.getInstance().setThemeNeedsReload();
+                final helium314.keyboard.keyboard.KeyboardSwitcher switcher =
+                        helium314.keyboard.keyboard.KeyboardSwitcher.getInstance();
+                if (switcher.isShowingResizeOverlay() && geometryOnly) {
+                    switcher.reloadKeyboardInPlace();
+                } else {
+                    switcher.setThemeNeedsReload();
+                }
             } catch (Throwable ignored) {
                 // Safe when called before views or IME initialization.
             }

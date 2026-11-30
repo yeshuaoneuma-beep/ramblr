@@ -13,7 +13,13 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.util.AttributeSet;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,9 +28,14 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.BlendModeColorFilterCompat;
+import androidx.core.graphics.BlendModeCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
+
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 
 import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.Key;
@@ -193,7 +204,7 @@ public final class EmojiPalettesView extends LinearLayout
     private static SingleDictionaryFacilitator sDictionaryFacilitator;
 
     private boolean initialized = false;
-    private final Colors mColors;
+    private Colors mColors;
     private final EmojiLayoutParams mEmojiLayoutParams;
     private LinearLayout mTabStrip;
     private EmojiCategoryPageIndicatorView mEmojiCategoryPageIndicatorView;
@@ -237,12 +248,13 @@ public final class EmojiPalettesView extends LinearLayout
 
     private void addTab(LinearLayout host, EmojiCategory.Category category) {
         final ImageView iconView = new ImageView(getContext());
-        mColors.setBackground(iconView, ColorType.STRIP_BACKGROUND);
-        mColors.setColor(iconView, ColorType.EMOJI_CATEGORY);
-        iconView.setScaleType(ImageView.ScaleType.CENTER);
+        final int pad = (int) (7f * getResources().getDisplayMetrics().density + 0.5f);
+        iconView.setPadding(pad, pad, pad, pad);
+        iconView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iconView.setImageResource(mEmojiCategory.getCategoryTabIcon(category));
         iconView.setContentDescription(mEmojiCategory.getAccessibilityDescription(category));
         iconView.setTag(category);
+        applyCategoryTabStyle(iconView, false);
         host.addView(iconView);
         iconView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         iconView.setOnClickListener(this);
@@ -256,11 +268,45 @@ public final class EmojiPalettesView extends LinearLayout
         }
     }
 
+    private void applyCategoryTabStyle(@NonNull ImageView tabView, boolean selected) {
+        final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
+        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
+                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
+        final int accentColor = colors.get(ColorType.EMOJI_CATEGORY_SELECTED);
+        final int inactiveBase = colors.get(ColorType.EMOJI_CATEGORY);
+        final int inactiveColor = isHighContrast
+                ? inactiveBase
+                : ColorUtils.setAlphaComponent(inactiveBase, 0xA8);
+        final int tint = selected ? accentColor : inactiveColor;
+        tabView.setImageTintList(null);
+        tabView.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+        if (selected) {
+            final float density = getResources().getDisplayMetrics().density;
+            final int barHeight = Math.max(2, (int) (2.5f * density + 0.5f));
+            final int horizontalInset = (int) (6f * density + 0.5f);
+            final GradientDrawable indicator = new GradientDrawable();
+            indicator.setShape(GradientDrawable.RECTANGLE);
+            indicator.setCornerRadius(barHeight * 0.5f);
+            indicator.setColor(accentColor);
+            final LayerDrawable layer = new LayerDrawable(new Drawable[] { new ColorDrawable(Color.TRANSPARENT), indicator });
+            layer.setLayerGravity(1, Gravity.BOTTOM);
+            layer.setLayerHeight(1, barHeight);
+            layer.setLayerInset(1, horizontalInset, 0, horizontalInset, 0);
+            tabView.setBackground(layer);
+        } else {
+            colors.setBackground(tabView, ColorType.STRIP_BACKGROUND);
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     public void initialize() { // needs to be delayed for access to EmojiTabStrip, which is not a child of this view
         if (initialized) return;
+        mColors = Settings.getValues().mColors;
         mEmojiCategory.initialize();
         mTabStrip = (LinearLayout) KeyboardSwitcher.getInstance().getEmojiTabStrip();
+        if (mTabStrip != null) {
+            mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
+        }
         if (Settings.getValues().isSecondaryStripVisible()) {
             for (EmojiCategory.CategoryProperties properties : mEmojiCategory.getShownCategories()) {
                 addTab(mTabStrip, properties.getCategory());
@@ -362,6 +408,22 @@ public final class EmojiPalettesView extends LinearLayout
     public void startEmojiPalettes(final KeyVisualAttributes keyVisualAttr,
                final EditorInfo editorInfo, final KeyboardActionListener keyboardActionListener) {
         initialize();
+        mColors = Settings.getValues().mColors;
+        if (mTabStrip != null) {
+            mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
+            final EmojiCategory.Category active = mEmojiCategory.getCurrentCategory();
+            for (int i = 0; i < mTabStrip.getChildCount(); i++) {
+                final View child = mTabStrip.getChildAt(i);
+                if (child instanceof ImageView) {
+                    applyCategoryTabStyle((ImageView) child, active.equals(child.getTag()));
+                }
+            }
+        }
+        if (mEmojiCategoryPageIndicatorView != null) {
+            mEmojiCategoryPageIndicatorView.setColors(
+                    mColors.get(ColorType.EMOJI_CATEGORY_SELECTED),
+                    mColors.get(ColorType.STRIP_BACKGROUND));
+        }
 
         setupBottomRowKeyboard(editorInfo, keyboardActionListener);
         final KeyDrawParams params = new KeyDrawParams();
@@ -452,14 +514,14 @@ public final class EmojiPalettesView extends LinearLayout
                                 mEmojiCategory.getCurrentCategory()), ! initial && ! isAnimationsDisabled());
             }
 
-            if (Settings.getValues().isSecondaryStripVisible()) {
+            if (Settings.getValues().isSecondaryStripVisible() && mTabStrip != null) {
                 View old = mTabStrip.findViewWithTag(oldCategory);
                 View current = mTabStrip.findViewWithTag(category);
 
                 if (old instanceof ImageView)
-                    Settings.getValues().mColors.setColor((ImageView) old, ColorType.EMOJI_CATEGORY);
+                    applyCategoryTabStyle((ImageView) old, false);
                 if (current instanceof ImageView)
-                    Settings.getValues().mColors.setColor((ImageView) current, ColorType.EMOJI_CATEGORY_SELECTED);
+                    applyCategoryTabStyle((ImageView) current, true);
             }
         }
     }

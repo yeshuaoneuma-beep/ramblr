@@ -8,6 +8,7 @@ package helium314.keyboard.latin;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -35,11 +36,13 @@ public final class InputView extends FrameLayout {
 
     public InputView(final Context context, final AttributeSet attrs) {
         super(context, attrs, 0);
+        setBackgroundColor(Color.TRANSPARENT);
     }
 
     @Override
     protected void onFinishInflate() {
         super.onFinishInflate();
+        setBackgroundColor(Color.TRANSPARENT);
         final SuggestionStripView suggestionStripView =
                 findViewById(R.id.suggestion_strip_view);
         mMainKeyboardView = findViewById(R.id.keyboard_view);

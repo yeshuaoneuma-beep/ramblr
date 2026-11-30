@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings.Global
 import androidx.core.content.edit
+import helium314.keyboard.latin.utils.ResourceUtils
 import helium314.keyboard.latin.utils.prefs
 import kotlinx.serialization.json.Json
 
@@ -39,16 +40,33 @@ fun isFloatingKeyboardEnabled(context: Context) =
 fun setFloatingKeyboardEnabled(context: Context, enabled: Boolean) =
     context.prefs().edit { putBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels, enabled) }
 
+fun readFloatingAlphaPercent(context: Context): Int =
+    context.prefs().getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
+        .coerceIn(35, 100)
+
 fun readFloatingHeight(context: Context): Int {
-    val screenWidth = context.resources.displayMetrics.widthPixels
+    val dm = context.resources.displayMetrics
+    val screenWidth = dm.widthPixels
     val key = Settings.PREF_FLOATING_HEIGHT_PREFIX + screenWidth
-    return context.prefs().getInt(key, context.resources.displayMetrics.heightPixels / 3)
+    val showsNumberRow = context.prefs().getBoolean(Settings.PREF_SHOW_NUMBER_ROW, Defaults.PREF_SHOW_NUMBER_ROW)
+    val defaultHeight = (ResourceUtils.getDefaultKeyboardHeight(context.resources, showsNumberRow) * 0.92f).toInt()
+    val minHeight = (dm.density * 180f).toInt().coerceAtLeast(180)
+    val maxHeight = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minHeight)
+    val saved = context.prefs().getInt(key, defaultHeight)
+    return saved.coerceIn(minHeight, maxHeight)
 }
 
 fun readFloatingWidth(context: Context): Int {
-    val screenWidth = context.resources.displayMetrics.widthPixels
+    val dm = context.resources.displayMetrics
+    val screenWidth = dm.widthPixels
+    val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
     val key = Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth
-    return context.prefs().getInt(key, screenWidth / 2)
+    // K2.4A: Sensible ~80% portrait width default so floating keys are never squished/unreadable.
+    val defaultWidth = (portraitWidth * 0.80f).toInt()
+    val minWidth = (portraitWidth * 0.65f).toInt().coerceAtLeast((dm.density * 240f).toInt())
+    val maxWidth = (screenWidth * 0.92f).toInt().coerceAtLeast(minWidth)
+    val saved = context.prefs().getInt(key, defaultWidth)
+    return saved.coerceIn(minWidth, maxWidth)
 }
 
 fun setFloatingSize(context: Context, width: Int, height: Int) {

@@ -106,10 +106,13 @@ data class OneUiPaletteSpec(
     val punctuationUsesNormalKeyStyle: Boolean = false,
     val keyCapStyle: OneUiKeyCapStyle = OneUiKeyCapStyle.DEFAULT,
     val keyFillAlphaPercent: Int = 100,
+    @ColorInt val canvasGradientEnd: Int? = null,
+    @ColorInt val keyFillGradientEnd: Int? = null,
+    val gradientAngleDegrees: Int = 0,
 )
 
 /**
- * Theme Park custom keyboard color + key style + transparency configuration.
+ * Theme Park custom keyboard color + key style + transparency + gradient configuration.
  */
 data class CustomThemeColors(
     @ColorInt val surface: Int,
@@ -120,9 +123,15 @@ data class CustomThemeColors(
     @ColorInt val accent: Int,
     val keyCapStyle: OneUiKeyCapStyle = OneUiKeyCapStyle.DEFAULT,
     val keyFillAlphaPercent: Int = 100,
+    @ColorInt val surfaceEndColor: Int = surface,
+    @ColorInt val keyFillEndColor: Int = keyFill,
+    val surfaceGradientEnabled: Boolean = false,
+    val keyFillGradientEnabled: Boolean = false,
+    val gradientAngleDegrees: Int = 0,
 ) {
     fun normalized(): CustomThemeColors = copy(
         keyFillAlphaPercent = keyFillAlphaPercent.coerceIn(MIN_ALPHA_PERCENT, MAX_ALPHA_PERCENT),
+        gradientAngleDegrees = normalizeGradientAngle(gradientAngleDegrees),
     )
 
     fun toJson(): String {
@@ -136,6 +145,11 @@ data class CustomThemeColors(
             put(KEY_ACCENT, norm.accent)
             put(KEY_CAP_STYLE, norm.keyCapStyle.key)
             put(KEY_FILL_ALPHA_PERCENT, norm.keyFillAlphaPercent)
+            put(KEY_SURFACE_END, norm.surfaceEndColor)
+            put(KEY_FILL_END, norm.keyFillEndColor)
+            put(KEY_SURFACE_GRADIENT_ENABLED, norm.surfaceGradientEnabled)
+            put(KEY_FILL_GRADIENT_ENABLED, norm.keyFillGradientEnabled)
+            put(KEY_GRADIENT_ANGLE_DEGREES, norm.gradientAngleDegrees)
         }.toString()
     }
 
@@ -156,12 +170,11 @@ data class CustomThemeColors(
         }
         val toolbarIconColor = contrastTextOn(stripBg, norm.label)
         val hintColor = ColorUtils.blendARGB(norm.label, norm.keyFill, 0.38f)
-        val spacebarTextColor = ColorUtils.setAlphaComponent(norm.label, 0xCC)
+        val spacebarTextColor = ColorUtils.setAlphaComponent(norm.label, 0xBF)
         val pressedKey = pressShift(norm.keyFill)
         val pressedFunc = pressShift(norm.functionalKey)
-        val pressedAccent = pressShift(norm.accent)
-        val actionTextIcon = bestBlackOrWhiteOn(norm.accent)
         val funcTextColor = contrastTextOn(norm.functionalKey, norm.label)
+        val actionIconColor = contrastTextOn(norm.functionalKey, norm.label)
         val popupBg = if (isLightSurface) {
             ColorUtils.blendARGB(norm.surface, Color.WHITE, 0.55f)
         } else {
@@ -187,16 +200,16 @@ data class CustomThemeColors(
             functionalBorder = norm.border,
             functionalBorderWidthDp = 1f,
             functionalText = funcTextColor,
-            actionFill = norm.accent,
-            actionPressedFill = pressedAccent,
+            actionFill = norm.functionalKey,
+            actionPressedFill = pressedFunc,
             actionBorder = norm.border,
             actionBorderWidthDp = 1f,
-            actionIcon = actionTextIcon,
-            activeShiftFill = norm.accent,
-            activeShiftPressedFill = pressedAccent,
+            actionIcon = actionIconColor,
+            activeShiftFill = norm.functionalKey,
+            activeShiftPressedFill = pressedFunc,
             activeShiftBorder = norm.border,
             activeShiftBorderWidthDp = 1f,
-            activeShiftIcon = actionTextIcon,
+            activeShiftIcon = norm.accent,
             accent = norm.accent,
             suggestionText = toolbarIconColor,
             suggestionAutoCorrectText = norm.accent,
@@ -210,6 +223,9 @@ data class CustomThemeColors(
             punctuationUsesNormalKeyStyle = false,
             keyCapStyle = norm.keyCapStyle,
             keyFillAlphaPercent = effectiveAlpha,
+            canvasGradientEnd = if (norm.surfaceGradientEnabled) norm.surfaceEndColor else null,
+            keyFillGradientEnd = if (norm.keyFillGradientEnabled) norm.keyFillEndColor else null,
+            gradientAngleDegrees = norm.gradientAngleDegrees,
         )
     }
 
@@ -225,6 +241,11 @@ data class CustomThemeColors(
         private const val KEY_ACCENT = "accent"
         private const val KEY_CAP_STYLE = "keyCapStyle"
         private const val KEY_FILL_ALPHA_PERCENT = "keyFillAlphaPercent"
+        private const val KEY_SURFACE_END = "surfaceEndColor"
+        private const val KEY_FILL_END = "keyFillEndColor"
+        private const val KEY_SURFACE_GRADIENT_ENABLED = "surfaceGradientEnabled"
+        private const val KEY_FILL_GRADIENT_ENABLED = "keyFillGradientEnabled"
+        private const val KEY_GRADIENT_ANGLE_DEGREES = "gradientAngleDegrees"
 
         val DEFAULT = CustomThemeColors(
             surface = 0xFF121316.toInt(),
@@ -237,13 +258,22 @@ data class CustomThemeColors(
             keyFillAlphaPercent = 100,
         )
 
+        fun normalizeGradientAngle(angleDegrees: Int): Int = when (((angleDegrees % 180) + 180) % 180) {
+            in 23..67 -> 45
+            in 68..112 -> 90
+            in 113..157 -> 135
+            else -> 0
+        }
+
         fun fromJson(json: String?): CustomThemeColors {
             if (json.isNullOrBlank()) return DEFAULT
             return runCatching {
                 val obj = JSONObject(json)
+                val surface = readColor(obj, KEY_SURFACE, DEFAULT.surface)
+                val keyFill = readColor(obj, KEY_FILL, DEFAULT.keyFill)
                 CustomThemeColors(
-                    surface = readColor(obj, KEY_SURFACE, DEFAULT.surface),
-                    keyFill = readColor(obj, KEY_FILL, DEFAULT.keyFill),
+                    surface = surface,
+                    keyFill = keyFill,
                     label = readColor(obj, KEY_LABEL, DEFAULT.label),
                     functionalKey = readColor(obj, KEY_FUNCTIONAL, DEFAULT.functionalKey),
                     border = readColor(obj, KEY_BORDER, DEFAULT.border),
@@ -251,6 +281,11 @@ data class CustomThemeColors(
                     keyCapStyle = OneUiKeyCapStyle.fromKey(obj.optString(KEY_CAP_STYLE, DEFAULT.keyCapStyle.key)),
                     keyFillAlphaPercent = obj.optInt(KEY_FILL_ALPHA_PERCENT, DEFAULT.keyFillAlphaPercent)
                         .coerceIn(MIN_ALPHA_PERCENT, MAX_ALPHA_PERCENT),
+                    surfaceEndColor = readColor(obj, KEY_SURFACE_END, surface),
+                    keyFillEndColor = readColor(obj, KEY_FILL_END, keyFill),
+                    surfaceGradientEnabled = obj.optBoolean(KEY_SURFACE_GRADIENT_ENABLED, false),
+                    keyFillGradientEnabled = obj.optBoolean(KEY_FILL_GRADIENT_ENABLED, false),
+                    gradientAngleDegrees = normalizeGradientAngle(obj.optInt(KEY_GRADIENT_ANGLE_DEGREES, 0)),
                 )
             }.getOrElse { DEFAULT }
         }
@@ -505,22 +540,22 @@ object OneUiKeyboardPalettes {
         spacebarFill = 0xFF2B2E36.toInt(),
         spacebarPressedFill = 0xFF3B404C.toInt(),
         spacebarBorder = 0xFF3C414E.toInt(),
-        spacebarText = 0xCCF4F6FA.toInt(),
+        spacebarText = 0xBFF4F6FA.toInt(),
         functionalFill = 0xFF1E2026.toInt(),
         functionalPressedFill = 0xFF2E323C.toInt(),
         functionalBorder = 0xFF303440.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFFD1D5DB.toInt(),
-        actionFill = 0xFF2563EB.toInt(),
-        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionFill = 0xFF1E2026.toInt(),
+        actionPressedFill = 0xFF2E323C.toInt(),
         actionBorder = 0xFF303440.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFFFFFFFF.toInt(),
-        activeShiftFill = 0xFF2563EB.toInt(),
-        activeShiftPressedFill = 0xFF1D4ED8.toInt(),
+        actionIcon = 0xFFF4F6FA.toInt(),
+        activeShiftFill = 0xFF1E2026.toInt(),
+        activeShiftPressedFill = 0xFF2E323C.toInt(),
         activeShiftBorder = 0xFF303440.toInt(),
         activeShiftBorderWidthDp = 1f,
-        activeShiftIcon = 0xFFFFFFFF.toInt(),
+        activeShiftIcon = 0xFF2563EB.toInt(),
         accent = 0xFF2563EB.toInt(),
         suggestionText = 0xFFD8DCE4.toInt(),
         suggestionAutoCorrectText = 0xFFFFFFFF.toInt(),
@@ -546,22 +581,22 @@ object OneUiKeyboardPalettes {
         spacebarFill = 0xFF1C1E24.toInt(),
         spacebarPressedFill = 0xFF2C303A.toInt(),
         spacebarBorder = 0xFF2F3440.toInt(),
-        spacebarText = 0xCCFFFFFF.toInt(),
+        spacebarText = 0xBFFFFFFF.toInt(),
         functionalFill = 0xFF14161A.toInt(),
         functionalPressedFill = 0xFF242832.toInt(),
         functionalBorder = 0xFF262A34.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFFD1D5DB.toInt(),
-        actionFill = 0xFF2563EB.toInt(),
-        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionFill = 0xFF14161A.toInt(),
+        actionPressedFill = 0xFF242832.toInt(),
         actionBorder = 0xFF262A34.toInt(),
         actionBorderWidthDp = 1f,
         actionIcon = 0xFFFFFFFF.toInt(),
-        activeShiftFill = 0xFF2563EB.toInt(),
-        activeShiftPressedFill = 0xFF1D4ED8.toInt(),
+        activeShiftFill = 0xFF14161A.toInt(),
+        activeShiftPressedFill = 0xFF242832.toInt(),
         activeShiftBorder = 0xFF262A34.toInt(),
         activeShiftBorderWidthDp = 1f,
-        activeShiftIcon = 0xFFFFFFFF.toInt(),
+        activeShiftIcon = 0xFF2563EB.toInt(),
         accent = 0xFF2563EB.toInt(),
         suggestionText = 0xFFE2E6EE.toInt(),
         suggestionAutoCorrectText = 0xFFFFFFFF.toInt(),
@@ -587,17 +622,17 @@ object OneUiKeyboardPalettes {
         spacebarFill = 0xFFFFFFFF.toInt(),
         spacebarPressedFill = 0xFFE5E7EB.toInt(),
         spacebarBorder = 0xFFD5D9E0.toInt(),
-        spacebarText = 0xCC111318.toInt(),
+        spacebarText = 0xBF111318.toInt(),
         functionalFill = 0xFFD8DCE4.toInt(),
         functionalPressedFill = 0xFFC5CAD4.toInt(),
         functionalBorder = 0xFFC8CDD6.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFF1F2937.toInt(),
-        actionFill = 0xFF2563EB.toInt(),
-        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionFill = 0xFFD8DCE4.toInt(),
+        actionPressedFill = 0xFFC5CAD4.toInt(),
         actionBorder = 0xFFC8CDD6.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFFFFFFFF.toInt(),
+        actionIcon = 0xFF1F2937.toInt(),
         activeShiftFill = 0xFFD8DCE4.toInt(),
         activeShiftPressedFill = 0xFFC5CAD4.toInt(),
         activeShiftBorder = 0xFFC8CDD6.toInt(),
@@ -628,17 +663,17 @@ object OneUiKeyboardPalettes {
         spacebarFill = 0xFFFFFFFF.toInt(),
         spacebarPressedFill = 0xFFE8EBF0.toInt(),
         spacebarBorder = 0xFFDCE0E6.toInt(),
-        spacebarText = 0xCC111318.toInt(),
+        spacebarText = 0xBF111318.toInt(),
         functionalFill = 0xFFE4E7EE.toInt(),
         functionalPressedFill = 0xFFD2D6E0.toInt(),
         functionalBorder = 0xFFD0D5DF.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFF1F2937.toInt(),
-        actionFill = 0xFF2563EB.toInt(),
-        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionFill = 0xFFE4E7EE.toInt(),
+        actionPressedFill = 0xFFD2D6E0.toInt(),
         actionBorder = 0xFFD0D5DF.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFFFFFFFF.toInt(),
+        actionIcon = 0xFF1F2937.toInt(),
         activeShiftFill = 0xFFE4E7EE.toInt(),
         activeShiftPressedFill = 0xFFD2D6E0.toInt(),
         activeShiftBorder = 0xFFD0D5DF.toInt(),

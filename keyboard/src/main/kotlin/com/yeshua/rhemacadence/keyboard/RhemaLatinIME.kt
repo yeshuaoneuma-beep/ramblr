@@ -13,6 +13,7 @@ import helium314.keyboard.latin.utils.JniUtils
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.getDisplayContext
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Rhema Cadence full software keyboard IME backed by HeliBoard's [LatinIME].
@@ -44,7 +45,23 @@ class RhemaLatinIME : LatinIME() {
         )
     }
 
+    override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(editorInfo, restarting)
+        if (consumePendingResizeMode()) {
+            mHandler.post { mKeyboardSwitcher.showResizeOverlay() }
+        }
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        if (isInputViewShown && consumePendingResizeMode()) {
+            mKeyboardSwitcher.showResizeOverlay()
+        }
+    }
+
     override fun onWindowHidden() {
+        pendingResizeMode.set(false)
+        mKeyboardSwitcher.dismissResizeOverlay()
         super.onWindowHidden()
         RhemaKeyboardBridgeRegistry.get().onKeyboardHidden()
     }
@@ -118,6 +135,12 @@ class RhemaLatinIME : LatinIME() {
 
     private fun performLiveReload() {
         runCatching {
+            if (mKeyboardSwitcher.isShowingResizeOverlay()) {
+                // Critical in-place reload rule: never tear down InputView while resize overlay is mounted.
+                loadSettings()
+                mKeyboardSwitcher.reloadKeyboardInPlace()
+                return
+            }
             KeyboardIconsSet.needsReload = true
             KeyboardIconsSet.instance.loadIcons(this)
             if (RichInputMethodManager.isInitialized()) {
@@ -137,6 +160,14 @@ class RhemaLatinIME : LatinIME() {
         }
     }
 
+    private fun setResizeModeActive(enabled: Boolean) {
+        if (enabled) {
+            mKeyboardSwitcher.showResizeOverlay()
+        } else {
+            mKeyboardSwitcher.dismissResizeOverlay()
+        }
+    }
+
     private fun postClearPersonalizedHistory() {
         mHandler.post {
             runCatching { clearPersonalizedHistory() }
@@ -148,6 +179,8 @@ class RhemaLatinIME : LatinIME() {
         @Volatile
         private var activeInstance: WeakReference<RhemaLatinIME>? = null
 
+        private val pendingResizeMode = AtomicBoolean(false)
+
         @JvmStatic
         fun requestLiveReload() {
             val ime = activeInstance?.get()
@@ -157,6 +190,33 @@ class RhemaLatinIME : LatinIME() {
             }
             ime.mHandler.removeCallbacks(ime.liveReloadRunnable)
             ime.mHandler.post(ime.liveReloadRunnable)
+        }
+
+        /**
+         * Requests interactive on-keyboard resize mode.
+         * If the IME is currently visible, enters/exits immediately; otherwise queues a one-shot
+         * pending flag consumed on next IME open (and cleared on hide).
+         */
+        @JvmStatic
+        fun requestResizeMode(enabled: Boolean) {
+            val ime = activeInstance?.get()
+            if (ime != null && ime.isInputViewShown) {
+                pendingResizeMode.set(false)
+                ime.mHandler.post { ime.setResizeModeActive(enabled) }
+            } else {
+                pendingResizeMode.set(enabled)
+            }
+        }
+
+        @JvmStatic
+        fun isPendingResizeMode(): Boolean = pendingResizeMode.get()
+
+        @JvmStatic
+        fun consumePendingResizeMode(): Boolean = pendingResizeMode.getAndSet(false)
+
+        @JvmStatic
+        fun clearPendingResizeMode() {
+            pendingResizeMode.set(false)
         }
 
         internal fun clearPersonalizedHistoryIfActive() {

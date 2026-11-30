@@ -63,6 +63,8 @@ class KeyboardPrefsMigrationTest {
         assertEquals(OneUiThemeMode.DARK.key, prefs.getString(Settings.PREF_ONEUI_THEME_MODE, null))
         assertFalse(prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, true))
         assertTrue(prefs.getBoolean(Settings.PREF_SHOW_NUMBER_ROW, false))
+        assertFalse(Defaults.PREF_SHOW_HINTS)
+        assertFalse(prefs.getBoolean(Settings.PREF_SHOW_HINTS, true))
         assertEquals(ToolbarMode.EXPANDABLE.name, prefs.getString(Settings.PREF_TOOLBAR_MODE, null))
         assertTrue(prefs.getBoolean(Settings.PREF_AUTO_SHOW_TOOLBAR, false))
         assertTrue(prefs.getBoolean(Settings.PREF_AUTO_HIDE_TOOLBAR, false))
@@ -73,7 +75,33 @@ class KeyboardPrefsMigrationTest {
         assertTrue(prefs.getBoolean(Settings.PREF_BIGRAM_PREDICTIONS, false))
 
         val toolbarKeys = getEnabledToolbarKeys(prefs)
-        assertEquals(ToolbarKey.EMOJI, toolbarKeys.first())
+        assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), toolbarKeys)
+    }
+
+    @Test
+    fun `incremental v2 to v3 migration turns off corner hints and updates toolbar without clobbering user prefs`() {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit()
+            .putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 2)
+            .putString(Settings.PREF_ONEUI_THEME_MODE, OneUiThemeMode.SOLID_LIGHT.key)
+            .putBoolean(Settings.PREF_SHOW_HINTS, true)
+            .putBoolean(Settings.PREF_SHOW_SUGGESTIONS, false)
+            .putBoolean(Settings.PREF_AUTO_CORRECTION, false)
+            .putBoolean(Settings.PREF_SHOW_NUMBER_ROW, false)
+            .putString(Settings.PREF_TOOLBAR_KEYS, "EMOJI,true;CLIPBOARD,true;ONE_HANDED,true;VOICE,true;SETTINGS,true;MORE_TOOLS,true")
+            .commit()
+
+        KeyboardPrefsMigration.migrateIfNeeded(context)
+
+        assertEquals(3, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertFalse(prefs.getBoolean(Settings.PREF_SHOW_HINTS, true))
+        assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), getEnabledToolbarKeys(prefs))
+
+        // User preferences must remain untouched.
+        assertEquals(OneUiThemeMode.SOLID_LIGHT, KeyboardSettingsController.getThemeMode(context))
+        assertFalse(KeyboardSettingsController.isShowSuggestionsEnabled(context))
+        assertFalse(KeyboardSettingsController.isAutoCorrectEnabled(context))
+        assertFalse(KeyboardSettingsController.isNumberRowEnabled(context))
     }
 
     @Test

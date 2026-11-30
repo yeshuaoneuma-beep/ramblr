@@ -19,6 +19,9 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
 
+import androidx.annotation.NonNull;
+import androidx.core.util.TypedValueCompat;
+
 import helium314.keyboard.latin.R;
 import helium314.keyboard.latin.settings.SettingsValues;
 
@@ -147,5 +150,19 @@ public final class ResourceUtils {
 
     public static boolean isNight(final Resources res) {
         return (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public static boolean isSplitLayoutSupported(@NonNull final Resources res) {
+        final Configuration config = res.getConfiguration();
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return true;
+        }
+        final float displayWidthDp = TypedValueCompat.pxToDp(
+                res.getDisplayMetrics().widthPixels, res.getDisplayMetrics());
+        return displayWidthDp >= 600f;
+    }
+
+    public static boolean isSplitLayoutSupported(@NonNull final Context ctx) {
+        return isSplitLayoutSupported(ctx.getResources());
     }
 }

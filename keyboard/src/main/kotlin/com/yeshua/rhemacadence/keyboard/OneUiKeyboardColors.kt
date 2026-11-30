@@ -26,12 +26,12 @@ import helium314.keyboard.latin.R
 import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.common.ColorType.*
 import helium314.keyboard.latin.common.Colors
-import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.ResourceUtils
 
 /**
  * [Colors] implementation rendering One UI 9 / 9.5, 4 High-Contrast, and Theme Park palettes
- * with pure Android rounded-card drawables and SRC_IN icon tinting (no PorterDuff.MULTIPLY on key cards).
+ * with pure Android rounded-card drawables, frosted-glass translucency, 2-color gradient strands,
+ * and SRC_IN icon tinting (no PorterDuff.MULTIPLY on key cards).
  */
 class OneUiKeyboardColors(
     context: Context,
@@ -53,11 +53,18 @@ class OneUiKeyboardColors(
     val effectiveKeyCapStyle: OneUiKeyCapStyle =
         if (spec.isHighContrast) OneUiKeyCapStyle.DEFAULT else spec.keyCapStyle
 
+    val hasCanvasGradient: Boolean = !spec.isHighContrast && spec.canvasGradientEnd != null
+
+    val hasKeyFillGradient: Boolean = !spec.isHighContrast && spec.keyFillGradientEnd != null
+
+    private val isDarkSurface: Boolean = ColorUtils.calculateLuminance(spec.canvasBackground) < 0.45
+
     private val toolbarBadgeColor: Int = spec.toolbarBadge
 
+    // K2.4A: Resting toolbar icons render at full crisp visibility (never dim 140 alpha).
     private val toolbarKeyStateList: ColorStateList = ColorStateList(
         arrayOf(intArrayOf(android.R.attr.state_activated), intArrayOf(-android.R.attr.state_activated)),
-        intArrayOf(spec.toolbarIcon, ColorUtils.setAlphaComponent(spec.toolbarIcon, 140)),
+        intArrayOf(spec.toolbarIcon, spec.toolbarIcon),
     )
 
     private val iconColorFilters = HashMap<Int, android.graphics.ColorFilter?>()
@@ -72,6 +79,13 @@ class OneUiKeyboardColors(
     override fun useNormalKeyStyleForPunctuation(): Boolean = spec.punctuationUsesNormalKeyStyle
 
     override fun getNumberRowTextColor(): Int? = spec.numberRowText
+
+    @ColorInt
+    fun getSideDockRailColor(): Int = when {
+        spec.isHighContrast -> if (spec.canvasBackground == Color.BLACK) 0xFF141416.toInt() else spec.stripBackground
+        isDarkSurface -> 0xFF24262B.toInt()
+        else -> 0xFFDDE1E8.toInt()
+    }
 
     @ColorInt
     override fun get(color: ColorType): Int = when (color) {
@@ -168,6 +182,11 @@ class OneUiKeyboardColors(
                         backgroundSetupDone = true
                     }
                     view.background = keyboardBackground
+                } else if (hasCanvasGradient) {
+                    view.background = GradientDrawable(
+                        gradientOrientation(spec.gradientAngleDegrees),
+                        intArrayOf(spec.canvasBackground, spec.canvasGradientEnd!!),
+                    )
                 } else {
                     view.background = ColorDrawable(spec.canvasBackground)
                 }
@@ -181,6 +200,13 @@ class OneUiKeyboardColors(
                         pressedColor = spec.toolbarBadge,
                         cornerDp = 16f,
                         res = res,
+                    )
+                } else if (hasCanvasGradient) {
+                    val startStrip = ColorUtils.blendARGB(spec.stripBackground, spec.canvasBackground, 0.20f)
+                    val endStrip = ColorUtils.blendARGB(spec.stripBackground, spec.canvasGradientEnd!!, 0.38f)
+                    view.background = GradientDrawable(
+                        gradientOrientation(spec.gradientAngleDegrees),
+                        intArrayOf(startStrip, endStrip),
                     )
                 } else {
                     view.background = ColorDrawable(spec.stripBackground)
@@ -248,6 +274,9 @@ class OneUiKeyboardColors(
         POPUP_KEY,
     }
 
+    private fun isElevatedPrimarySlot(slot: KeySlot): Boolean =
+        slot == KeySlot.NORMAL || slot == KeySlot.SPACEBAR || slot == KeySlot.NUMBER_ROW || slot == KeySlot.POPUP_KEY
+
     private fun buildKeyCardDrawable(res: android.content.res.Resources, slot: KeySlot): StateListDrawable {
         val (normalColor, pressedColor, rawBorderColor, rawBorderWidthDp) = when (slot) {
             KeySlot.NORMAL -> Quad(spec.keyFill, spec.keyPressedFill, spec.keyBorder, spec.keyBorderWidthDp)
@@ -274,7 +303,7 @@ class OneUiKeyboardColors(
         val effectiveBorderColor = when {
             !showBorder -> null
             rawBorderColor != null -> rawBorderColor
-            slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT -> spec.accent
+            spec.isHighContrast && (slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT) -> spec.accent
             else -> spec.keyText
         }
 
@@ -311,6 +340,71 @@ class OneUiKeyboardColors(
         }
     }
 
+    private fun createFaceDrawable(
+        res: android.content.res.Resources,
+        slot: KeySlot,
+        @ColorInt fillColor: Int,
+        radiusPx: Float,
+        @ColorInt borderColor: Int?,
+        borderWidthDp: Float,
+        isPressed: Boolean,
+        isRestingBorderlessDefault: Boolean,
+        style: OneUiKeyCapStyle,
+    ): GradientDrawable {
+        val isFrosted = !spec.isHighContrast && effectiveFillAlphaPercent < 100 && !isRestingBorderlessDefault
+        val resolvedStart = if (isRestingBorderlessDefault) {
+            Color.TRANSPARENT
+        } else {
+            applyKeyFillAlpha(fillColor, style)
+        }
+
+        val drawable = when {
+            !isRestingBorderlessDefault && hasKeyFillGradient -> {
+                val baseEnd = if (isElevatedPrimarySlot(slot)) {
+                    spec.keyFillGradientEnd!!
+                } else {
+                    ColorUtils.blendARGB(fillColor, spec.keyFillGradientEnd!!, 0.45f)
+                }
+                val endForState = if (isPressed) pressShift(baseEnd) else baseEnd
+                val resolvedEnd = applyKeyFillAlpha(endForState, style)
+                GradientDrawable(
+                    gradientOrientation(spec.gradientAngleDegrees),
+                    intArrayOf(resolvedStart, resolvedEnd),
+                )
+            }
+            isFrosted -> {
+                val topSheenBase = ColorUtils.blendARGB(
+                    fillColor,
+                    Color.WHITE,
+                    if (isDarkSurface) 0.14f else 0.24f,
+                )
+                val topSheen = applyKeyFillAlpha(topSheenBase, style)
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(topSheen, resolvedStart),
+                )
+            }
+            else -> GradientDrawable().apply {
+                setColor(resolvedStart)
+            }
+        }
+
+        drawable.shape = GradientDrawable.RECTANGLE
+        drawable.cornerRadius = radiusPx
+
+        val strokeWidthPx = dpPx(res, if (borderWidthDp > 0f) borderWidthDp else 1f).coerceAtLeast(1)
+        when {
+            isFrosted -> {
+                val rimColor = if (isDarkSurface) 0x52FFFFFF else 0x4564748B
+                drawable.setStroke(dpPx(res, 1f).coerceAtLeast(1), rimColor)
+            }
+            !isRestingBorderlessDefault && borderColor != null && borderWidthDp > 0f -> {
+                drawable.setStroke(strokeWidthPx, borderColor)
+            }
+        }
+        return drawable
+    }
+
     private fun createKeyCapCard(
         res: android.content.res.Resources,
         slot: KeySlot,
@@ -327,30 +421,27 @@ class OneUiKeyboardColors(
                 effectiveKeyCapStyle == OneUiKeyCapStyle.DEFAULT &&
                 (slot == KeySlot.NORMAL || slot == KeySlot.FUNCTIONAL || slot == KeySlot.NUMBER_ROW)
 
-        val resolvedFill = if (isRestingBorderlessDefault) {
-            Color.TRANSPARENT
-        } else {
-            applyKeyFillAlpha(fillColor, effectiveKeyCapStyle)
-        }
-
         val radiusPx = dp(
             res,
             when (effectiveKeyCapStyle) {
                 OneUiKeyCapStyle.PILL_FILLED, OneUiKeyCapStyle.PILL_OUTLINE -> 20f
-                else -> 9f
+                else -> 6.5f
             },
         )
 
         val card: Drawable = when (effectiveKeyCapStyle) {
             OneUiKeyCapStyle.SOFT_DEPTH -> {
-                val topShape = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radiusPx
-                    setColor(resolvedFill)
-                    if (borderColor != null && borderWidthDp > 0f) {
-                        setStroke(dpPx(res, borderWidthDp).coerceAtLeast(1), borderColor)
-                    }
-                }
+                val topShape = createFaceDrawable(
+                    res = res,
+                    slot = slot,
+                    fillColor = fillColor,
+                    radiusPx = radiusPx,
+                    borderColor = borderColor,
+                    borderWidthDp = borderWidthDp,
+                    isPressed = isPressed,
+                    isRestingBorderlessDefault = false,
+                    style = OneUiKeyCapStyle.SOFT_DEPTH,
+                )
                 if (isPressed) {
                     topShape
                 } else {
@@ -368,30 +459,43 @@ class OneUiKeyboardColors(
 
             OneUiKeyCapStyle.GLASS -> {
                 val specularColor = ColorUtils.setAlphaComponent(borderColor ?: Color.WHITE, 72)
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radiusPx
-                    setColor(resolvedFill)
+                createFaceDrawable(
+                    res = res,
+                    slot = slot,
+                    fillColor = fillColor,
+                    radiusPx = radiusPx,
+                    borderColor = specularColor,
+                    borderWidthDp = 1f,
+                    isPressed = isPressed,
+                    isRestingBorderlessDefault = false,
+                    style = OneUiKeyCapStyle.GLASS,
+                ).apply {
                     setStroke(dpPx(res, 1f).coerceAtLeast(1), specularColor)
                 }
             }
 
             OneUiKeyCapStyle.BOTTOM_BORDER -> {
                 val barColor = when {
-                    slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT -> spec.accent
+                    spec.isHighContrast && (slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT) -> spec.accent
                     borderColor != null -> borderColor
-                    else -> spec.accent
+                    else -> spec.functionalBorder ?: spec.keyBorder ?: spec.accent
                 }
                 val barShape = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = radiusPx
                     setColor(barColor)
                 }
-                val faceShape = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radiusPx
-                    setColor(resolvedFill)
-                }
+                val faceShape = createFaceDrawable(
+                    res = res,
+                    slot = slot,
+                    fillColor = fillColor,
+                    radiusPx = radiusPx,
+                    borderColor = null,
+                    borderWidthDp = 0f,
+                    isPressed = isPressed,
+                    isRestingBorderlessDefault = false,
+                    style = OneUiKeyCapStyle.BOTTOM_BORDER,
+                )
                 LayerDrawable(arrayOf(barShape, faceShape)).apply {
                     setLayerInset(1, 0, 0, 0, dpPx(res, 2f).coerceAtLeast(2))
                 }
@@ -399,7 +503,7 @@ class OneUiKeyboardColors(
 
             OneUiKeyCapStyle.OUTLINE, OneUiKeyCapStyle.PILL_OUTLINE -> {
                 val outlineFillAlpha = if (isPressed) 110 else 36
-                val outlineStrokeColor = borderColor ?: if (slot == KeySlot.ACTION || slot == KeySlot.ACTIVE_SHIFT) spec.accent else spec.keyText
+                val outlineStrokeColor = borderColor ?: spec.keyText
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = radiusPx
@@ -408,14 +512,52 @@ class OneUiKeyboardColors(
                 }
             }
 
-            OneUiKeyCapStyle.DEFAULT, OneUiKeyCapStyle.PILL_FILLED -> {
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radiusPx
-                    setColor(resolvedFill)
-                    if (!isRestingBorderlessDefault && borderColor != null && borderWidthDp > 0f) {
-                        setStroke(dpPx(res, borderWidthDp).coerceAtLeast(1), borderColor)
+            OneUiKeyCapStyle.PILL_FILLED -> {
+                createFaceDrawable(
+                    res = res,
+                    slot = slot,
+                    fillColor = fillColor,
+                    radiusPx = radiusPx,
+                    borderColor = borderColor,
+                    borderWidthDp = borderWidthDp,
+                    isPressed = isPressed,
+                    isRestingBorderlessDefault = false,
+                    style = OneUiKeyCapStyle.PILL_FILLED,
+                )
+            }
+
+            OneUiKeyCapStyle.DEFAULT -> {
+                val faceShape = createFaceDrawable(
+                    res = res,
+                    slot = slot,
+                    fillColor = fillColor,
+                    radiusPx = radiusPx,
+                    borderColor = borderColor,
+                    borderWidthDp = borderWidthDp,
+                    isPressed = isPressed,
+                    isRestingBorderlessDefault = isRestingBorderlessDefault,
+                    style = OneUiKeyCapStyle.DEFAULT,
+                )
+                // K2.4A: Subtle 2-layer elevation on letter/number/spacebar keys when borders enabled;
+                // functional keys sit subtly flatter/recessed.
+                val shouldAddElevationLip =
+                    !spec.isHighContrast &&
+                        hasKeyBorders &&
+                        !isPressed &&
+                        isElevatedPrimarySlot(slot)
+                if (shouldAddElevationLip) {
+                    val lipBlend = if (isDarkSurface) 0.42f else 0.16f
+                    val lipColor = ColorUtils.blendARGB(fillColor, Color.BLACK, lipBlend)
+                    val lipShape = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radiusPx
+                        setColor(applyKeyFillAlpha(lipColor, OneUiKeyCapStyle.DEFAULT))
                     }
+                    LayerDrawable(arrayOf(lipShape, faceShape)).apply {
+                        setLayerInset(1, 0, 0, 0, dpPx(res, 1f).coerceAtLeast(1))
+                    }
+                } else {
+                    faceShape
                 }
             }
         }
@@ -462,6 +604,16 @@ class OneUiKeyboardColors(
         }
     }
 
+    @ColorInt
+    private fun pressShift(@ColorInt color: Int): Int {
+        val isDark = ColorUtils.calculateLuminance(color) < 0.35
+        return if (isDark) {
+            ColorUtils.blendARGB(color, Color.WHITE, 0.16f)
+        } else {
+            ColorUtils.blendARGB(color, Color.BLACK, 0.14f)
+        }
+    }
+
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private fun dp(res: android.content.res.Resources, dpValue: Float): Float =
@@ -469,4 +621,14 @@ class OneUiKeyboardColors(
 
     private fun dpPx(res: android.content.res.Resources, dpValue: Float): Int =
         (dpValue * res.displayMetrics.density + 0.5f).toInt()
+
+    companion object {
+        fun gradientOrientation(angleDegrees: Int): GradientDrawable.Orientation =
+            when (CustomThemeColors.normalizeGradientAngle(angleDegrees)) {
+                45 -> GradientDrawable.Orientation.TL_BR
+                90 -> GradientDrawable.Orientation.TOP_BOTTOM
+                135 -> GradientDrawable.Orientation.BL_TR
+                else -> GradientDrawable.Orientation.LEFT_RIGHT
+            }
+    }
 }

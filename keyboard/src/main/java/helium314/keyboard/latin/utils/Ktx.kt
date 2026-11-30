@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.view.Gravity
@@ -104,9 +106,13 @@ fun Context.getDisplayContext(): Context {
 /** Override layout parameters to expand SoftInputWindow to the entire screen, See setInputView and SoftInputWindow.updateWidthHeight */
 fun InputMethodService.updateSoftInputWindowLayoutParameters(inputView: View?) {
     val window = window.window ?: return
+    window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    window.decorView.setBackgroundColor(Color.TRANSPARENT)
     ViewLayoutUtils.updateLayoutHeightOf(window, ViewGroup.LayoutParams.MATCH_PARENT)
 
     if (inputView == null) return
+    inputView.setBackgroundColor(Color.TRANSPARENT)
     // In non-fullscreen mode, InputView and its parent inputArea should expand to the entire screen
     // and be placed at the bottom of SoftInputWindow. In fullscreen mode, these shouldn't
     // expand to the entire screen and should be coexistent with mExtractedArea above.
@@ -116,6 +122,7 @@ fun InputMethodService.updateSoftInputWindowLayoutParameters(inputView: View?) {
     else
         ViewGroup.LayoutParams.MATCH_PARENT
     val inputArea = window.findViewById<View?>(R.id.inputArea)
+    inputArea?.setBackgroundColor(Color.TRANSPARENT)
     ViewLayoutUtils.updateLayoutHeightOf(inputArea, layoutHeight)
     ViewLayoutUtils.updateLayoutGravityOf(inputArea, Gravity.BOTTOM)
     ViewLayoutUtils.updateLayoutHeightOf(inputView, layoutHeight)

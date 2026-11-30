@@ -30,7 +30,7 @@
         name="KeyboardView.Rounded_Base"
         parent="KeyboardView.LXX"
         >
-        <item name="android:background">@color/keyboard_background_lxx_base</item>
+        <item name="android:background">@android:color/transparent</item>
         <item name="keyBackground">@drawable/btn_keyboard_key_rounded_base</item>
         <item name="functionalKeyBackground">@drawable/btn_keyboard_key_rounded_base</item>
         <item name="keyTextInactivatedColor">@color/key_text_inactive_color_lxx_light</item>
@@ -61,17 +61,17 @@
         parent="MainKeyboardView.Rounded_Base"
         >
         <item name="categoryPageIndicatorBackground">@color/emoji_tab_page_indicator_background_lxx_base</item>
-        <item name="iconEmojiRecentsTab">@drawable/ic_emoji_recents_rounded</item>
-        <item name="iconEmojiSmileysTab">@drawable/ic_emoji_smileys_emotion_rounded</item>
-        <item name="iconEmojiPeopleTab">@drawable/ic_emoji_people_body_rounded</item>
-        <item name="iconEmojiNatureTab">@drawable/ic_emoji_animals_nature_lxx</item>
-        <item name="iconEmojiFoodTab">@drawable/ic_emoji_food_drink_rounded</item>
-        <item name="iconEmojiTravelPlacesTab">@drawable/ic_emoji_travel_places_rounded</item>
-        <item name="iconEmojiActivitiesTab">@drawable/ic_emoji_activities_rounded</item>
-        <item name="iconEmojiObjectsTab">@drawable/ic_emoji_objects_rounded</item>
-        <item name="iconEmojiSymbolsTab">@drawable/ic_emoji_symbols_rounded</item>
-        <item name="iconEmojiFlagsTab">@drawable/ic_emoji_flags_rounded</item>
-        <item name="iconEmojiEmoticonsTab">@drawable/ic_emoji_emoticons_rounded</item>
+        <item name="iconEmojiRecentsTab">@drawable/kb_ic_emoji_cat_recents</item>
+        <item name="iconEmojiSmileysTab">@drawable/kb_ic_emoji_cat_smileys</item>
+        <item name="iconEmojiPeopleTab">@drawable/kb_ic_emoji_cat_people</item>
+        <item name="iconEmojiNatureTab">@drawable/kb_ic_emoji_cat_nature</item>
+        <item name="iconEmojiFoodTab">@drawable/kb_ic_emoji_cat_food</item>
+        <item name="iconEmojiTravelPlacesTab">@drawable/kb_ic_emoji_cat_travel</item>
+        <item name="iconEmojiActivitiesTab">@drawable/kb_ic_emoji_cat_activities</item>
+        <item name="iconEmojiObjectsTab">@drawable/kb_ic_emoji_cat_objects</item>
+        <item name="iconEmojiSymbolsTab">@drawable/kb_ic_emoji_cat_symbols</item>
+        <item name="iconEmojiFlagsTab">@drawable/kb_ic_emoji_cat_flags</item>
+        <item name="iconEmojiEmoticonsTab">@drawable/kb_ic_emoji_cat_emoticons</item>
     </style>
 
     <style
@@ -122,7 +122,7 @@
         <item name="centerSuggestionPercentile">@fraction/config_center_suggestion_percentile</item>
         <item name="maxMoreSuggestionsRow">@integer/config_max_more_suggestions_row</item>
         <item name="minMoreSuggestionsWidth">@fraction/config_min_more_suggestions_width</item>
-        <item name="android:background">@drawable/keyboard_background_lxx_base</item>
+        <item name="android:background">@android:color/transparent</item>
         <item name="android:src">@drawable/suggestions_strip_divider</item>
         <item name="suggestionStripOptions">autoCorrectBold|validTypedWordBold</item>
         <item name="alphaObsoleted">70%</item>

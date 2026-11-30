@@ -80,6 +80,8 @@ class KeyboardIconsSet private constructor() {
         const val NAME_RESIZE_ONEHANDED_KEY = "resize_onehanded_key"
         const val NAME_TOOLBAR_KEY = "toolbar_key"
         const val NAME_BIN = "bin"
+        const val NAME_KEYBOARD_SIZE = "keyboard_size"
+        const val NAME_TOOLS_GRID = "tools_grid"
 
         // names used in the past, and we can't just delete them because they might still be in use in some layouts
         // (also some of them are in use for internal layouts, but there we could just remove them...)
@@ -121,6 +123,8 @@ class KeyboardIconsSet private constructor() {
             NAME_RESIZE_ONEHANDED_KEY to        R.drawable.ic_arrow_horizontal,
             NAME_TOOLBAR_KEY to                 R.drawable.ic_arrow_right,
             NAME_BIN to                         R.drawable.ic_bin,
+            NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
+            NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {
@@ -186,6 +190,8 @@ class KeyboardIconsSet private constructor() {
             NAME_RESIZE_ONEHANDED_KEY to        R.drawable.ic_arrow_horizontal,
             NAME_TOOLBAR_KEY to                 R.drawable.ic_arrow_right,
             NAME_BIN to                         R.drawable.ic_bin,
+            NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
+            NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {
@@ -246,33 +252,35 @@ class KeyboardIconsSet private constructor() {
             NAME_LANGUAGE_SWITCH_KEY to         R.drawable.sym_keyboard_language_switch_lxx,
             NAME_ZWNJ_KEY to                    R.drawable.sym_keyboard_zwnj_lxx,
             NAME_ZWJ_KEY to                     R.drawable.sym_keyboard_zwj_lxx,
-            NAME_STOP_ONEHANDED_KEY to          R.drawable.sym_keyboard_stop_onehanded_rounded,
-            NAME_SWITCH_ONEHANDED_KEY to        R.drawable.ic_arrow_left_rounded,
+            NAME_STOP_ONEHANDED_KEY to          R.drawable.kb_ic_expand_full,
+            NAME_SWITCH_ONEHANDED_KEY to        R.drawable.kb_ic_chevron_left,
             NAME_RESIZE_ONEHANDED_KEY to        R.drawable.ic_arrow_horizontal_rounded,
             NAME_TOOLBAR_KEY to                 R.drawable.ic_arrow_right_rounded,
             NAME_BIN to                         R.drawable.ic_bin_rounded,
+            NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
+            NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {
-                    ToolbarKey.VOICE -> R.drawable.sym_keyboard_voice_rounded
-                    ToolbarKey.CLIPBOARD -> R.drawable.sym_keyboard_clipboard_rounded
+                    ToolbarKey.VOICE -> R.drawable.kb_ic_mic
+                    ToolbarKey.CLIPBOARD -> R.drawable.kb_ic_clipboard
                     ToolbarKey.NUMPAD -> R.drawable.sym_keyboard_numpad_key_lxx
-                    ToolbarKey.DPAD -> R.drawable.ic_dpad_rounded
-                    ToolbarKey.UNDO -> R.drawable.ic_undo_rounded
-                    ToolbarKey.REDO -> R.drawable.ic_redo_rounded
-                    ToolbarKey.SETTINGS -> R.drawable.sym_keyboard_settings_rounded
+                    ToolbarKey.DPAD -> R.drawable.kb_ic_text_editing
+                    ToolbarKey.UNDO -> R.drawable.kb_ic_undo
+                    ToolbarKey.REDO -> R.drawable.kb_ic_redo
+                    ToolbarKey.SETTINGS -> R.drawable.kb_ic_settings
                     ToolbarKey.SELECT_ALL -> R.drawable.ic_select_all_rounded
                     ToolbarKey.SELECT_WORD -> R.drawable.ic_select_rounded
                     ToolbarKey.COPY -> R.drawable.sym_keyboard_copy_rounded
                     ToolbarKey.CUT -> R.drawable.sym_keyboard_cut_rounded
-                    ToolbarKey.PASTE -> R.drawable.sym_keyboard_paste_rounded
-                    ToolbarKey.ONE_HANDED -> R.drawable.sym_keyboard_start_onehanded_rounded
-                    ToolbarKey.FLOATING -> R.drawable.ic_drag_indicator
+                    ToolbarKey.PASTE -> R.drawable.kb_ic_clipboard
+                    ToolbarKey.ONE_HANDED -> R.drawable.kb_ic_one_handed
+                    ToolbarKey.FLOATING -> R.drawable.kb_ic_floating
                     ToolbarKey.INCOGNITO -> R.drawable.sym_keyboard_incognito_lxx
-                    ToolbarKey.AUTOCORRECT -> R.drawable.ic_autocorrect_rounded
+                    ToolbarKey.AUTOCORRECT -> R.drawable.kb_ic_autocorrect
                     ToolbarKey.CLEAR_CLIPBOARD -> R.drawable.sym_keyboard_clear_clipboard_rounded
-                    ToolbarKey.CLOSE_HISTORY -> R.drawable.ic_close_rounded
-                    ToolbarKey.EMOJI -> R.drawable.sym_keyboard_smiley_rounded
+                    ToolbarKey.CLOSE_HISTORY -> R.drawable.kb_ic_close
+                    ToolbarKey.EMOJI -> R.drawable.kb_ic_emoji
                     ToolbarKey.LEFT -> R.drawable.ic_dpad_left_rounded
                     ToolbarKey.RIGHT -> R.drawable.ic_dpad_right_rounded
                     ToolbarKey.UP -> R.drawable.ic_dpad_up_rounded
@@ -285,9 +293,9 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.FULL_RIGHT -> R.drawable.ic_to_end_rounded
                     ToolbarKey.PAGE_START -> R.drawable.ic_page_start_rounded
                     ToolbarKey.PAGE_END -> R.drawable.ic_page_end_rounded
-                    ToolbarKey.SPLIT -> R.drawable.ic_ime_switcher
+                    ToolbarKey.SPLIT -> R.drawable.kb_ic_split
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
-                    ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_more_horiz
+                    ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_tools_grid
                 })
             }
         } }

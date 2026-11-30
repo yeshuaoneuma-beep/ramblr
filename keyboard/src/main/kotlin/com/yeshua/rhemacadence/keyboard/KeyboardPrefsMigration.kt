@@ -15,7 +15,7 @@ import helium314.keyboard.latin.utils.defaultToolbarPref
  * preserving K2.1 suggestions/autocorrect policies and subsequent user edits.
  */
 object KeyboardPrefsMigration {
-    const val CURRENT_MIGRATION_VERSION = 2
+    const val CURRENT_MIGRATION_VERSION = 3
 
     fun migrateIfNeeded(context: Context) {
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
@@ -23,7 +23,20 @@ object KeyboardPrefsMigration {
         if (currentVersion >= CURRENT_MIGRATION_VERSION) {
             return
         }
+        if (currentVersion == 2) {
+            migrateV2ToV3(context)
+            return
+        }
         applyK2Defaults(context)
+    }
+
+    private fun migrateV2ToV3(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit {
+            putBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS)
+            putString(Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+            putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION)
+        }
     }
 
     fun applyK2Defaults(context: Context) {
@@ -39,7 +52,9 @@ object KeyboardPrefsMigration {
             putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, false)
             putString(Settings.PREF_HIGH_CONTRAST_PALETTE, HighContrastPalette.BLACK_ON_YELLOW.key)
             putInt(Settings.PREF_KEY_FILL_ALPHA_PERCENT, 100)
+            putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
             putBoolean(Settings.PREF_SHOW_NUMBER_ROW, true)
+            putBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS)
             putString(Settings.PREF_TOOLBAR_MODE, ToolbarMode.EXPANDABLE.name)
             putBoolean(Settings.PREF_AUTO_SHOW_TOOLBAR, true)
             putBoolean(Settings.PREF_AUTO_HIDE_TOOLBAR, true)

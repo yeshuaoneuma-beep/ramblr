@@ -56,6 +56,7 @@ object Defaults {
     const val PREF_HIGH_CONTRAST_PALETTE = "black_on_yellow"
     const val PREF_CUSTOM_THEME_JSON = ""
     const val PREF_KEY_FILL_ALPHA_PERCENT = 100
+    const val PREF_FLOATING_ALPHA_PERCENT = 100
     const val PREF_CUSTOM_ICON_NAMES = ""
     const val PREF_TOOLBAR_CUSTOM_KEY_CODES = ""
     const val PREF_AUTO_CAP = true
@@ -154,7 +155,7 @@ object Defaults {
     const val PREF_LOCALIZED_NUMBER_ROW = true
     const val PREF_SHOW_NUMBER_ROW_HINTS = false
     const val PREF_CUSTOM_CURRENCY_KEY = ""
-    const val PREF_SHOW_HINTS = true
+    const val PREF_SHOW_HINTS = false
     const val PREF_POPUP_KEYS_ORDER = POPUP_KEYS_ORDER_DEFAULT
     const val PREF_POPUP_KEYS_HINT_ORDER = POPUP_KEYS_LABEL_DEFAULT
     const val PREF_SHOW_POPUP_HINTS = false

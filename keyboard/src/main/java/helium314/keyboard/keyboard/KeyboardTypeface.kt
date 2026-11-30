@@ -33,15 +33,8 @@ object KeyboardTypeface {
 
     @JvmStatic
     fun customTypeface(): Typeface? {
-        if (customTypefaceLoaded) return cachedCustomTypeface
-        val context = Settings.getCurrentContext() ?: return null
-        synchronized(lock) {
-            if (!customTypefaceLoaded) {
-                cachedCustomTypeface = loadCustomTypeface(context)
-                customTypefaceLoaded = true
-            }
-            return cachedCustomTypeface
-        }
+        // K2.4A: Always inherit the phone's active system font (including Samsung FlipFonts) for normal text.
+        return null
     }
 
     @JvmStatic
@@ -66,7 +59,7 @@ object KeyboardTypeface {
         return if (emojiTypeface != null && text != null && isEmoji(text)) {
             emojiTypeface
         } else {
-            customTypeface() ?: defaultTypeface
+            defaultTypeface
         }
     }
 
@@ -77,7 +70,12 @@ object KeyboardTypeface {
 
     @JvmStatic
     fun applyToTextView(textView: TextView, text: CharSequence?, defaultTypeface: Typeface) {
-        textView.typeface = resolve(text, defaultTypeface = defaultTypeface)
+        val emojiTypeface = emojiTypeface()
+        if (emojiTypeface != null && text != null && isEmoji(text)) {
+            textView.typeface = emojiTypeface
+        } else {
+            textView.setTypeface(null, defaultTypeface.style)
+        }
     }
 
     @JvmStatic

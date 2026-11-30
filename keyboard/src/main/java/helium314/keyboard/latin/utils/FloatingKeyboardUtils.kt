@@ -3,32 +3,46 @@ package helium314.keyboard.latin.utils
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
+import android.view.ViewOutlineProvider
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.define.DebugFlags
 import helium314.keyboard.latin.settings.Settings
-import helium314.keyboard.latin.settings.setFloatingSize
+import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
 
-// todo: add a frame around the keyboard (because other people care more about optics than I do)
+/**
+ * Samsung One UI-style floating keyboard card controller with rounded card framing,
+ * true container translucency (35%..100%), cobalt drag border feedback, single centered
+ * bottom drag pill, and drag-to-bottom snap-to-dock back into Standard mode.
+ */
 object FloatingKeyboardUtils {
     private val TAG = this::class.java.simpleName
     private val windowFrame = Rect()
     private var extraHeight = 0f
 
+    private const val COLOR_COBALT = 0xFF2563EB.toInt()
+    private const val COLOR_DOCK_CUE = 0xFF3B82F6.toInt()
+    private const val COLOR_RESTING_BORDER = 0x552563EB
+
     @JvmStatic
     fun setFloating(view: View?) {
         val lp = view?.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val sv = Settings.getValues() ?: return
         view.getWindowVisibleDisplayFrame(windowFrame)
         // On Android 15+ (edge-to-edge) getWindowVisibleDisplayFrame includes the area behind the navbar, so we remove it here
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -37,48 +51,62 @@ object FloatingKeyboardUtils {
             windowFrame.bottom -= navBarBottom
         }
         extraHeight = getSuggestionStripHeight(view.resources) + getFloatingHandleHeight(view.resources)
+        val availableWidth = (windowFrame.right - windowFrame.left).coerceAtLeast(sv.mFloatingWidth)
+        val availableHeight = (windowFrame.bottom - windowFrame.top).coerceAtLeast(extraHeight.toInt() + sv.mFloatingHeight)
         val (x, y) = readPosition(
             view.context,
-            windowFrame.right - windowFrame.left - Settings.getValues().mFloatingWidth,
-            windowFrame.bottom - windowFrame.top - extraHeight.toInt() - Settings.getValues().mFloatingHeight
+            availableWidth - sv.mFloatingWidth,
+            availableHeight - extraHeight.toInt() - sv.mFloatingHeight,
         )
-        if (DebugFlags.DEBUG_ENABLED)
-            Log.d(TAG, "place floating view at $x, $y, width ${Settings.getValues().mFloatingWidth}, height ${Settings.getValues().mFloatingHeight}")
-        ViewLayoutUtils.placeViewAt(view, x, y, Settings.getValues().mFloatingWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
-        if (view.findViewById<View>(R.id.float_handle_container)?.isVisible == true)
-            return
-        view.findViewById<View>(R.id.float_handle_container)?.isVisible = true
-        view.findViewById<ImageView>(R.id.drag_handle)?.setDragListener(view)
-        view.findViewById<ImageView>(R.id.resize_handle)?.setResizeListener(lp)
+        if (DebugFlags.DEBUG_ENABLED) {
+            Log.d(TAG, "place floating view at $x, $y, width ${sv.mFloatingWidth}, height ${sv.mFloatingHeight}")
+        }
+        ViewLayoutUtils.placeViewAt(view, x, y, sv.mFloatingWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+        val frame = view.findViewById<View>(R.id.main_keyboard_frame)
+        applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+
+        val handleContainer = view.findViewById<View>(R.id.float_handle_container)
+        val dragPill = view.findViewById<View>(R.id.kb_floating_drag_pill)
+        handleContainer?.isVisible = true
+        styleDragPill(dragPill, isDragging = false, inDockZone = false)
+        handleContainer?.setDragListener(view, frame, dragPill)
     }
 
     @JvmStatic
     fun disableFloating(view: View?) {
         val lp = view?.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val frame = view.findViewById<View>(R.id.main_keyboard_frame)
+        clearFloatingCardAppearance(frame)
+        view.findViewById<View>(R.id.float_handle_container)?.isGone = true
         if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT) return // not floating
-        if (DebugFlags.DEBUG_ENABLED)
+        if (DebugFlags.DEBUG_ENABLED) {
             Log.d(TAG, "disable floating view")
+        }
         lp.width = ViewGroup.LayoutParams.MATCH_PARENT
         lp.height = ViewGroup.LayoutParams.MATCH_PARENT
         lp.leftMargin = 0
         lp.topMargin = 0
-        view.findViewById<View>(R.id.float_handle_container)?.isGone = true
+        view.layoutParams = lp
     }
 
     @JvmStatic
-    fun getFloatingHandleHeight(resources: Resources) = resources.getDimension(R.dimen.config_floating_handle_height)
+    fun getFloatingHandleHeight(resources: Resources): Float =
+        resources.getDimension(R.dimen.config_floating_handle_height)
 
     @JvmStatic
     fun readPosition(context: Context, maxX: Int, maxY: Int): Pair<Int, Int> {
-        // got a crash report where max was < 0 -> probably some crap like visibleDisplayFrame size 0
-        val maxX = maxX.coerceAtLeast(0)
-        val maxY = maxY.coerceAtLeast(0)
+        val clampedMaxX = maxX.coerceAtLeast(0)
+        val clampedMaxY = maxY.coerceAtLeast(0)
         val width = context.resources.displayMetrics.widthPixels
-        val x = context.prefs().getInt(Settings.PREF_FLOATING_POS_X_PREFIX + width, width / 2)
-        val y = context.prefs().getInt(Settings.PREF_FLOATING_POS_Y_PREFIX + width, context.resources.displayMetrics.heightPixels / 2)
-        if (x > maxX || y > maxY)
-            savePosition(context, maxX, maxY)
-        return x.coerceIn(0, maxX) to y.coerceIn(0, maxY)
+        val defaultX = clampedMaxX / 2
+        val defaultY = (clampedMaxY * 0.72f).toInt()
+        val x = context.prefs().getInt(Settings.PREF_FLOATING_POS_X_PREFIX + width, defaultX)
+        val y = context.prefs().getInt(Settings.PREF_FLOATING_POS_Y_PREFIX + width, defaultY)
+        if (x > clampedMaxX || y > clampedMaxY) {
+            savePosition(context, x.coerceIn(0, clampedMaxX), y.coerceIn(0, clampedMaxY))
+        }
+        return x.coerceIn(0, clampedMaxX) to y.coerceIn(0, clampedMaxY)
     }
 
     private fun savePosition(context: Context, x: Int, y: Int) {
@@ -89,82 +117,149 @@ object FloatingKeyboardUtils {
         }
     }
 
-    private fun getSuggestionStripHeight(resources: Resources) =
-        if (Settings.getValues().mToolbarMode == ToolbarMode.HIDDEN) 0
+    private fun getSuggestionStripHeight(resources: Resources): Int =
+        if (Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN) 0
         else resources.getDimension(R.dimen.config_suggestions_strip_height).toInt()
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun View.setDragListener(view: View) {
-        var startX = 0f
-        var startY = 0f
-        val lp = view.layoutParams as ViewGroup.MarginLayoutParams
-        var positionX = lp.leftMargin.toFloat()
-        var positionY = lp.topMargin.toFloat()
-        setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = event.rawX
-                    startY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - startX
-                    val dy = event.rawY - startY
-                    startX = event.rawX
-                    startY = event.rawY
-                    val sv = Settings.getValues()
-                    val availableWidth = windowFrame.right - windowFrame.left
-                    val availableHeight = windowFrame.bottom - windowFrame.top
-                    positionX = (positionX + dx).coerceIn(0f, (availableWidth - sv.mFloatingWidth).toFloat())
-                    positionY = (positionY + dy).coerceIn(0f, availableHeight - extraHeight - sv.mFloatingHeight)
-                    lp.leftMargin = positionX.toInt()
-                    lp.topMargin = positionY.toInt()
-                    savePosition(context, lp.leftMargin, lp.topMargin)
-                    view.layoutParams = lp // to update immediately
-                    true
-                }
-                else -> false
+    private fun applyFloatingCardAppearance(frame: View?, isDragging: Boolean, inDockZone: Boolean) {
+        if (frame == null) return
+        val sv = Settings.getValues() ?: return
+        val res = frame.resources
+        val density = res.displayMetrics.density
+        val cornerPx = 16f * density
+        val isHighContrast = (sv.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+
+        // True container translucency (35%..100%) on standard themes; always 100% in High Contrast.
+        frame.alpha = if (isHighContrast) 1.0f else (sv.mFloatingAlphaPercent / 100f).coerceIn(0.35f, 1.0f)
+        frame.elevation = 8f * density
+        frame.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, cornerPx)
+            }
+        }
+        frame.clipToOutline = true
+
+        val borderStrokePx = ((if (inDockZone) 2.5f else if (isDragging) 2f else 1.5f) * density + 0.5f).toInt().coerceAtLeast(2)
+        val borderColor = when {
+            inDockZone -> COLOR_DOCK_CUE
+            isDragging -> COLOR_COBALT
+            isHighContrast -> sv.mColors.get(helium314.keyboard.latin.common.ColorType.KEY_TEXT)
+            else -> COLOR_RESTING_BORDER
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            frame.foreground = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerPx
+                setColor(Color.TRANSPARENT)
+                setStroke(borderStrokePx, borderColor)
             }
         }
     }
 
+    private fun clearFloatingCardAppearance(frame: View?) {
+        if (frame == null) return
+        frame.alpha = 1.0f
+        frame.elevation = 0f
+        frame.clipToOutline = false
+        frame.outlineProvider = ViewOutlineProvider.BACKGROUND
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            frame.foreground = null
+        }
+    }
+
+    private fun styleDragPill(pill: View?, isDragging: Boolean, inDockZone: Boolean) {
+        if (pill == null) return
+        val sv = Settings.getValues() ?: return
+        val density = pill.resources.displayMetrics.density
+        val fillColor = when {
+            inDockZone -> COLOR_DOCK_CUE
+            isDragging -> COLOR_COBALT
+            else -> {
+                val base = sv.mColors.get(helium314.keyboard.latin.common.ColorType.TOOL_BAR_KEY)
+                androidx.core.graphics.ColorUtils.setAlphaComponent(base, 145)
+            }
+        }
+        pill.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 3f * density
+            setColor(fillColor)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun View.setResizeListener(lp: ViewGroup.MarginLayoutParams) {
+    private fun View.setDragListener(rootView: View, frame: View?, dragPill: View?) {
         var startX = 0f
         var startY = 0f
-        val scale = 3 / context.resources.displayMetrics.density
-        setOnTouchListener { _, event ->
-            when (event.action) {
+        var inDockZone = false
+        val dockZoneThresholdPx = 36f * resources.displayMetrics.density
+        setOnTouchListener { v, event ->
+            val lp = rootView.layoutParams as? ViewGroup.MarginLayoutParams ?: return@setOnTouchListener false
+            val sv = Settings.getValues() ?: return@setOnTouchListener false
+            val availableWidth = (windowFrame.right - windowFrame.left).coerceAtLeast(sv.mFloatingWidth)
+            val availableHeight = (windowFrame.bottom - windowFrame.top).coerceAtLeast(extraHeight.toInt() + sv.mFloatingHeight)
+            val maxX = (availableWidth - sv.mFloatingWidth).coerceAtLeast(0).toFloat()
+            val maxY = (availableHeight - extraHeight - sv.mFloatingHeight).coerceAtLeast(0f)
+
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.rawX
                     startY = event.rawY
+                    inDockZone = false
+                    applyFloatingCardAppearance(frame, isDragging = true, inDockZone = false)
+                    styleDragPill(dragPill, isDragging = true, inDockZone = false)
                     true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - startX
                     val dy = event.rawY - startY
                     startX = event.rawX
                     startY = event.rawY
-                    val availableWidth = windowFrame.right - windowFrame.left
-                    val availableHeight = windowFrame.bottom - windowFrame.top
-                    val maxWidth = (availableWidth * 0.9f).toInt()
-                    val maxHeight = (availableHeight * 0.9f).toInt()
-                    // min size should be independent of orientation
-                    val minWidth = (minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.2)
-                        .toInt().coerceAtLeast(200)
-                    val minHeight = (minWidth * 0.75).toInt()
-                    // avoid setting window outside windowFrame, view behaves strange otherwise
-                    val newWidth = (Settings.getValues().mFloatingWidth + dx / scale).toInt()
-                        .coerceIn(minWidth, maxWidth)
-                        .coerceAtMost(availableWidth - lp.leftMargin)
-                    val newHeight = (Settings.getValues().mFloatingHeight + dy / scale).toInt()
-                        .coerceIn(minHeight, maxHeight)
-                        .coerceAtMost(availableHeight - extraHeight.toInt() - lp.topMargin)
-                    setFloatingSize(context, newWidth, newHeight)
-                    KeyboardSwitcher.getInstance().reloadKeyboard()
-                    // updating window is done in updateFloating, called by reloadKeyboard
+                    val nextX = (lp.leftMargin + dx).coerceIn(0f, maxX)
+                    val nextY = (lp.topMargin + dy).coerceIn(0f, maxY)
+                    lp.leftMargin = nextX.toInt()
+                    lp.topMargin = nextY.toInt()
+                    savePosition(context, lp.leftMargin, lp.topMargin)
+                    rootView.layoutParams = lp
+
+                    val nowInDockZone = maxY > dockZoneThresholdPx && nextY >= (maxY - dockZoneThresholdPx)
+                    if (nowInDockZone != inDockZone) {
+                        inDockZone = nowInDockZone
+                        if (inDockZone) {
+                            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        applyFloatingCardAppearance(frame, isDragging = true, inDockZone = inDockZone)
+                        styleDragPill(dragPill, isDragging = true, inDockZone = inDockZone)
+                    }
                     true
                 }
+
+                MotionEvent.ACTION_UP -> {
+                    if (inDockZone) {
+                        // Snap cleanly back to docked Standard mode.
+                        setFloatingKeyboardEnabled(context, false)
+                        disableFloating(rootView)
+                        Settings.getInstance().loadSettings(
+                            context,
+                            sv.mLocale,
+                            sv.mInputAttributes,
+                        )
+                        KeyboardSwitcher.getInstance().reloadKeyboard()
+                    } else {
+                        applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                        styleDragPill(dragPill, isDragging = false, inDockZone = false)
+                    }
+                    inDockZone = false
+                    true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    inDockZone = false
+                    applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
+                    styleDragPill(dragPill, isDragging = false, inDockZone = false)
+                    true
+                }
+
                 else -> false
             }
         }

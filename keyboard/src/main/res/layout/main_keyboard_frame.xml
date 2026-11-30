@@ -40,61 +40,85 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
+        <com.yeshua.rhemacadence.keyboard.KeyboardResizeOverlayView
+            android:id="@+id/kb_resize_overlay_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
 
+        <!-- Samsung One UI matte 2-icon side dock rail for One-Handed mode -->
+        <LinearLayout
+            android:id="@+id/kb_one_handed_rail"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:gravity="bottom|center_horizontal"
+            android:paddingBottom="12dp"
+            android:paddingTop="8dp"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/kb_one_handed_expand_btn"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginBottom="10dp"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/kb_one_handed_expand" />
+
+            <ImageButton
+                android:id="@+id/kb_one_handed_flip_btn"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/kb_one_handed_switch_left" />
+        </LinearLayout>
+
+        <!-- Legacy one-handed IDs kept strictly GONE for safety -->
         <ImageButton
             android:id="@+id/btn_stop_one_handed_mode"
             android:contentDescription="@string/label_stop_onehanded_mode_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btn_switch_one_handed_mode"
             android:contentDescription="@string/label_switch_onehanded_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btn_resize_one_handed_mode"
             android:contentDescription="@string/label_resize_onehanded_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
 
+        <!-- Legacy gathering indicator strictly GONE (bottom-left red dot eliminated) -->
         <ImageView
             android:id="@+id/backgroundGatheringIndicator"
-            android:visibility="visible"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
-            android:src="@drawable/btn_keyboard_key_action_normal_lxx_base"
-            android:tint="#a00000"
-            android:layout_gravity="top"
-            />
+            android:visibility="gone"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:contentDescription="@null" />
     </helium314.keyboard.latin.KeyboardWrapperView>
-    <LinearLayout
+
+    <!-- Sleek Samsung-style floating card bottom drag strip -->
+    <FrameLayout
         android:id="@+id/float_handle_container"
-        android:orientation="horizontal"
         android:visibility="gone"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-        <ImageView
-            android:id="@+id/resize_handle"
-            android:layout_weight="1"
-            android:layout_width="wrap_content"
-            android:layout_height="@dimen/config_floating_handle_height"
-            android:src="@drawable/ic_arrow_horizontal"/>
-        <ImageView
-            android:id="@+id/drag_handle"
-            android:layout_weight="1"
-            android:layout_width="wrap_content"
-            android:layout_height="@dimen/config_floating_handle_height"
-            android:src="@drawable/ic_drag_indicator"/>
-    </LinearLayout>
+        android:layout_height="@dimen/config_floating_handle_height"
+        android:contentDescription="@string/kb_floating_drag_handle">
+        <View
+            android:id="@+id/kb_floating_drag_pill"
+            android:layout_width="44dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center" />
+    </FrameLayout>
 </LinearLayout>

@@ -4,6 +4,7 @@ package com.yeshua.rhemacadence.keyboard
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.common.ColorType
@@ -156,17 +157,29 @@ class OneUiKeyboardPalettesTest {
     fun `calibrated One UI stock palettes match specs and KeyboardTheme preserves underlying theme on HC toggle`() {
         assertEquals(0xFF121316.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.canvasBackground)
         assertEquals(0xFF2B2E36.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.keyFill)
-        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.actionFill)
+        // K2.4A: Calm neutral Enter & active Shift on standard palettes (never loud solid blue block).
+        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiDarkSpec.actionFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.keyText, OneUiKeyboardPalettes.OneUiDarkSpec.actionIcon)
+        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiDarkSpec.activeShiftFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.accent, OneUiKeyboardPalettes.OneUiDarkSpec.activeShiftIcon)
 
         assertEquals(0xFF000000.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.canvasBackground)
         assertEquals(0xFF1C1E24.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.keyFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.keyText, OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionIcon)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidDarkSpec.activeShiftFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.accent, OneUiKeyboardPalettes.OneUiSolidDarkSpec.activeShiftIcon)
 
         assertEquals(0xFFECEEF2.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.canvasBackground)
         assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.keyFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiLightSpec.functionalFill, OneUiKeyboardPalettes.OneUiLightSpec.actionFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiLightSpec.functionalText, OneUiKeyboardPalettes.OneUiLightSpec.actionIcon)
         assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.activeShiftIcon)
 
         assertEquals(0xFFF5F6F8.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.canvasBackground)
         assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.stripBackground)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidLightSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidLightSpec.actionFill)
+        assertEquals(OneUiKeyboardPalettes.OneUiSolidLightSpec.functionalText, OneUiKeyboardPalettes.OneUiSolidLightSpec.actionIcon)
         assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.activeShiftIcon)
 
         KeyboardSettingsController.setThemeMode(context, OneUiThemeMode.LIGHT)
@@ -180,6 +193,73 @@ class OneUiKeyboardPalettesTest {
         KeyboardSettingsController.setHighContrastEnabled(context, false)
         val restoredColors = KeyboardTheme.getColorsForCurrentTheme(context) as OneUiKeyboardColors
         assertEquals(0xFFECEEF2.toInt(), restoredColors.spec.canvasBackground)
+    }
+
+    @Test
+    fun `CustomThemeColors supports 2-color gradient strands JSON round-trip and suppresses gradients in High Contrast`() {
+        val custom = CustomThemeColors(
+            surface = 0xFF0E172A.toInt(),
+            keyFill = 0xFF1E293B.toInt(),
+            label = 0xFFF8FAFC.toInt(),
+            functionalKey = 0xFF172033.toInt(),
+            border = 0xFF334155.toInt(),
+            accent = 0xFF2563EB.toInt(),
+            keyCapStyle = OneUiKeyCapStyle.DEFAULT,
+            keyFillAlphaPercent = 75,
+            surfaceEndColor = 0xFF1E1B4B.toInt(),
+            keyFillEndColor = 0xFF312E81.toInt(),
+            surfaceGradientEnabled = true,
+            keyFillGradientEnabled = true,
+            gradientAngleDegrees = 135,
+        )
+
+        val roundTrip = CustomThemeColors.fromJson(custom.toJson())
+        assertEquals(custom.surfaceEndColor, roundTrip.surfaceEndColor)
+        assertEquals(custom.keyFillEndColor, roundTrip.keyFillEndColor)
+        assertTrue(roundTrip.surfaceGradientEnabled)
+        assertTrue(roundTrip.keyFillGradientEnabled)
+        assertEquals(135, roundTrip.gradientAngleDegrees)
+
+        val spec = roundTrip.toPaletteSpec()
+        assertEquals(custom.functionalKey, spec.actionFill)
+        assertEquals(custom.functionalKey, spec.activeShiftFill)
+        assertEquals(custom.accent, spec.activeShiftIcon)
+        assertEquals(custom.surfaceEndColor, spec.canvasGradientEnd)
+        assertEquals(custom.keyFillEndColor, spec.keyFillGradientEnd)
+
+        val colors = OneUiKeyboardColors(context, spec, hasKeyBorders = true)
+        assertTrue(colors.hasCanvasGradient)
+        assertTrue(colors.hasKeyFillGradient)
+        assertEquals(75, colors.effectiveFillAlphaPercent)
+        assertEquals(255, Color.alpha(colors.get(ColorType.KEY_TEXT)))
+
+        val mainView = View(context)
+        colors.setBackground(mainView, ColorType.MAIN_BACKGROUND)
+        assertTrue(mainView.background is GradientDrawable)
+
+        val keyView = View(context)
+        colors.setBackground(keyView, ColorType.KEY_BACKGROUND)
+        assertNotNull(keyView.background)
+
+        // Backwards-compatible legacy K2.2 JSON without gradient fields defaults gradients OFF.
+        val legacyJson = """{"surface":-15592682,"keyFill":-13947338,"label":-723206,"functionalKey":-14802906,"border":-12828338,"accent":-14326805,"keyCapStyle":"glass","keyFillAlphaPercent":80}"""
+        val legacyParsed = CustomThemeColors.fromJson(legacyJson)
+        assertFalse(legacyParsed.surfaceGradientEnabled)
+        assertFalse(legacyParsed.keyFillGradientEnabled)
+        assertEquals(legacyParsed.surface, legacyParsed.surfaceEndColor)
+        assertEquals(legacyParsed.keyFill, legacyParsed.keyFillEndColor)
+
+        // High-Contrast strictly suppresses gradients even if gradient fields are copied onto spec.
+        val hcWithGradients = OneUiKeyboardColors(
+            context = context,
+            spec = OneUiKeyboardPalettes.WhiteOnBlackSpec.copy(
+                canvasGradientEnd = 0xFF333333.toInt(),
+                keyFillGradientEnd = 0xFF444444.toInt(),
+            ),
+            hasKeyBorders = true,
+        )
+        assertFalse(hcWithGradients.hasCanvasGradient)
+        assertFalse(hcWithGradients.hasKeyFillGradient)
     }
 
     @Test

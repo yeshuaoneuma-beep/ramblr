@@ -68,18 +68,18 @@
     <dimen name="config_gesture_floating_preview_vertical_padding">16dp</dimen>
     <dimen name="config_gesture_floating_preview_round_radius">2dp</dimen>
 
-    <!-- Emoji keyboard -->
-    <fraction name="config_emoji_keyboard_key_width">12.5%p</fraction>
-    <fraction name="config_emoji_keyboard_row_height">30%p</fraction>
-    <fraction name="config_emoji_keyboard_key_letter_size">78%p</fraction>
-    <fraction name="config_emoji_keyboard_key_label_size">78%p</fraction>
-    <integer name="config_emoji_keyboard_max_recents_key_count">32</integer>
+    <!-- Emoji keyboard (K2.4A: 9 compact, well-spaced columns with generous breathing room) -->
+    <fraction name="config_emoji_keyboard_key_width">11.11%p</fraction>
+    <fraction name="config_emoji_keyboard_row_height">26%p</fraction>
+    <fraction name="config_emoji_keyboard_key_letter_size">64%p</fraction>
+    <fraction name="config_emoji_keyboard_key_label_size">64%p</fraction>
+    <integer name="config_emoji_keyboard_max_recents_key_count">36</integer>
 
     <!-- Clipboard keyboard -->
     <integer name="config_clipboard_keyboard_col_count">2</integer>
 
     <!-- Floating keyboard -->
-    <dimen name="config_floating_handle_height">30dp</dimen>
+    <dimen name="config_floating_handle_height">22dp</dimen>
 
     <!-- Key codes of hardware keys that can be used to toggle the Emoji layout.
          Each array defines a comma-separated tuple containing:

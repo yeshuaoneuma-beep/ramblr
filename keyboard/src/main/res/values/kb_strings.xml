@@ -2,11 +2,13 @@
 <resources>
     <string name="kb_ime_name">Rhema Cadence Keyboard</string>
     <string name="kb_more_tools">More tools</string>
+    <string name="kb_tools_pill_desc">Keyboard tools</string>
     <string name="kb_overflow_tools_title">Keyboard tools</string>
     <string name="kb_overflow_close">Close tools</string>
     <string name="kb_overflow_tool_one_handed">One-handed</string>
     <string name="kb_overflow_tool_split">Split</string>
     <string name="kb_overflow_tool_floating">Floating</string>
+    <string name="kb_overflow_tool_keyboard_size">Keyboard size</string>
     <string name="kb_overflow_tool_dpad">Text editing</string>
     <string name="kb_overflow_tool_numpad">Number pad</string>
     <string name="kb_overflow_tool_undo">Undo</string>
@@ -14,4 +16,13 @@
     <string name="kb_overflow_tool_incognito">Incognito</string>
     <string name="kb_overflow_tool_autocorrect">Autocorrect</string>
     <string name="kb_overflow_tool_settings">Settings</string>
+    <string name="kb_resize_reset">Reset</string>
+    <string name="kb_resize_done">Done</string>
+    <string name="kb_resize_drag_top">Adjust keyboard height</string>
+    <string name="kb_resize_drag_left">Adjust keyboard left margin</string>
+    <string name="kb_resize_drag_right">Adjust keyboard right margin</string>
+    <string name="kb_one_handed_expand">Exit one-handed mode</string>
+    <string name="kb_one_handed_switch_left">Move keyboard to left</string>
+    <string name="kb_one_handed_switch_right">Move keyboard to right</string>
+    <string name="kb_floating_drag_handle">Move floating keyboard</string>
 </resources>
