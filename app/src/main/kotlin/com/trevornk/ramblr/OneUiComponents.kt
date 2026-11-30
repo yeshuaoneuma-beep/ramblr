@@ -228,7 +228,7 @@ object OneUiComponents {
         val circle = TextView(context).apply {
             text = clamped.toString()
             textSize = 11f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -264,7 +264,7 @@ object OneUiComponents {
     fun unreadBadge(context: Context, count: Int = 0): TextView = TextView(context).apply {
         tag = "unread_badge"
         textSize = 10f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = Typeface.DEFAULT_BOLD
         includeFontPadding = false
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
@@ -342,7 +342,7 @@ object OneUiComponents {
                 tag = "choice_label"
                 text = label
                 textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (selected) accent else primaryText)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
                     marginEnd = dp(context, 12)
@@ -398,7 +398,7 @@ object OneUiComponents {
         root.addView(TextView(context).apply {
             text = "Select attempts"
             textSize = 18f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(primaryText)
             setPadding(dp(context, 24), 0, dp(context, 24), dp(context, 4))
         })
@@ -445,7 +445,7 @@ object OneUiComponents {
             col.addView(TextView(context).apply {
                 text = if (count == 1) "1 attempt" else "$count attempts"
                 textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (isSelected) accent else primaryText)
             })
             col.addView(TextView(context).apply {
@@ -536,7 +536,7 @@ object OneUiComponents {
             labelRow.addView(TextView(context).apply {
                 text = if (label.isNotBlank()) " \u00b7 $statusText" else statusText
                 textSize = 11f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                typeface = Typeface.DEFAULT
                 setTextColor(statusColor ?: secondaryText)
             })
         }
@@ -548,7 +548,7 @@ object OneUiComponents {
             textSize = 15f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.DEFAULT
             setTextColor(if (hasValue) primaryText else secondaryText)
             setPadding(0, dp(context, 2), 0, 0)
         })
@@ -584,14 +584,14 @@ object OneUiComponents {
         headerRow.addView(TextView(context).apply {
             text = title
             textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(secondaryText)
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         })
         headerRow.addView(TextView(context).apply {
             text = "Pool $usedAttempts/$maxAttempts"
             textSize = 12f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.DEFAULT
             setTextColor(poolColor)
         })
         container.addView(headerRow)
@@ -599,7 +599,7 @@ object OneUiComponents {
         container.addView(TextView(context).apply {
             text = orderText
             textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.DEFAULT
             setTextColor(primaryText)
             setPadding(0, dp(context, 3), 0, 0)
         })
@@ -636,7 +636,7 @@ object OneUiComponents {
         root.addView(TextView(context).apply {
             text = "Custom timer"
             textSize = 18f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(primaryText)
             setPadding(dp(context, 24), 0, dp(context, 24), dp(context, 4))
         })
@@ -668,7 +668,7 @@ object OneUiComponents {
             row.addView(TextView(context).apply {
                 text = KeepScreenAwakePrefs.formatDuration(presetMs)
                 textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (isSelected) accent else primaryText)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply { marginEnd = dp(context, 12) }
             })
@@ -738,7 +738,7 @@ object OneUiComponents {
             text = "Save"
             textSize = 15f
             gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(accent)
             minimumHeight = dp(context, 48)
             setPadding(dp(context, 24), dp(context, 12), dp(context, 24), dp(context, 12))
@@ -807,7 +807,7 @@ object OneUiComponents {
             if (titleTag) tag = "title"
             text = label
             textSize = 16f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (enabled) accent else secondaryText)
         })
         if (!subtitle.isNullOrBlank()) {
@@ -877,7 +877,7 @@ object OneUiComponents {
             headerRow.addView(TextView(context).apply {
                 text = title
                 textSize = 18f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(primaryText)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
             })
@@ -903,7 +903,7 @@ object OneUiComponents {
                 val refreshBtn = TextView(context).apply {
                     text = "Refresh"
                     textSize = 13f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = Typeface.DEFAULT_BOLD
                     setTextColor(accent)
                     setPadding(dp(context, 8), dp(context, 6), dp(context, 4), dp(context, 6))
                     applySelectableRipple(this)
@@ -966,7 +966,7 @@ object OneUiComponents {
                 skipRow.addView(TextView(context).apply {
                     text = skipOptionLabel
                     textSize = 14f
-                    typeface = Typeface.create("sans-serif-medium", if (skipSelected) Typeface.BOLD else Typeface.NORMAL)
+                    typeface = if (skipSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     setTextColor(if (skipSelected) accent else primaryText)
                     layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
                         marginEnd = dp(context, 12)
@@ -1045,7 +1045,7 @@ object OneUiComponents {
                         textCol.addView(TextView(context).apply {
                             text = item.title
                             textSize = 15f
-                            typeface = Typeface.create("sans-serif-medium", if (item.selected) Typeface.BOLD else Typeface.NORMAL)
+                            typeface = if (item.selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                             setTextColor(if (item.selected) accent else primaryText)
                         })
 
@@ -1136,7 +1136,7 @@ object OneUiComponents {
                 val useCustomBtn = TextView(context).apply {
                     text = "Use"
                     textSize = 14f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = Typeface.DEFAULT_BOLD
                     setTextColor(accent)
                     setPadding(dp(context, 8), dp(context, 8), dp(context, 4), dp(context, 8))
                     applySelectableRipple(this)

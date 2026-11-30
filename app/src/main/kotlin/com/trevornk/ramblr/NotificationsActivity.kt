@@ -33,7 +33,7 @@ class NotificationsActivity : BaseSettingsActivity() {
         clearAllButton = TextView(this).apply {
             text = "Clear all"
             textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(attrColor(com.google.android.material.R.attr.colorPrimary))
             setPadding(dp(10), dp(8), dp(4), dp(8))
             isClickable = true
@@ -95,7 +95,7 @@ class NotificationsActivity : BaseSettingsActivity() {
             metaRow.addView(TextView(this).apply {
                 text = categoryLabel(entry.category)
                 textSize = 11f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(accent)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
             })
@@ -109,7 +109,7 @@ class NotificationsActivity : BaseSettingsActivity() {
             row.addView(TextView(this).apply {
                 text = entry.title
                 textSize = 16f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                typeface = Typeface.DEFAULT
                 setTextColor(primaryText)
                 setPadding(0, dp(4), 0, 0)
             })

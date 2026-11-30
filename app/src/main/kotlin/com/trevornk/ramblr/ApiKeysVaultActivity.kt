@@ -161,13 +161,13 @@ class ApiKeysVaultActivity : BaseSettingsActivity() {
         headerRow.addView(TextView(this).apply {
             text = initialEntry.displayLabel
             textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(primaryText)
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         })
         val statusText = TextView(this).apply {
             textSize = 11f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.DEFAULT
         }
         headerRow.addView(statusText)
         section.addView(headerRow)
@@ -359,7 +359,7 @@ class ApiKeysVaultActivity : BaseSettingsActivity() {
             TextView(this).apply {
                 text = label
                 textSize = 13f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(color)
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 isClickable = true

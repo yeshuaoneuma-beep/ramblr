@@ -274,7 +274,7 @@ class CloudProviderActivity : BaseSettingsActivity() {
         topMeta.addView(TextView(this).apply {
             text = "Priority ${displayPos + 1}"
             textSize = 12f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(secondaryText)
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         })

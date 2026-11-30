@@ -345,7 +345,7 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
                     text = label
                     textSize = 14f
                     gravity = Gravity.CENTER
-                    typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     setTextColor(if (selected) accent else secondaryText)
                     setPadding(0, dp(10), 0, dp(10))
                 })
@@ -475,7 +475,7 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
         header.addView(TextView(this).apply {
             text = "${index + 1}. $providerName"
             textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(attrColor(android.R.attr.textColorPrimary))
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         })

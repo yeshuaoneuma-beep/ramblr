@@ -448,14 +448,14 @@ class DataLogsActivity : BaseSettingsActivity() {
             headerRow.addView(TextView(this).apply {
                 text = if (version.wasInserted) "${version.label} (Inserted)" else version.label
                 textSize = 13f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setTextColor(if (version.wasInserted) accent else secondaryText)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
             })
             headerRow.addView(TextView(this).apply {
                 text = "Copy"
                 textSize = 13f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setTextColor(accent)
                 setPadding(dp(12), dp(4), dp(4), dp(4))
                 isClickable = true

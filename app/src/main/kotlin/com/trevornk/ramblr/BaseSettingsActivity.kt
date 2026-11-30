@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 abstract class BaseSettingsActivity : AppCompatActivity() {
 
     private var createdNightModeMask: Int = 0
+    protected var activeOneUiScrollView: ScrollView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // targetSdk 36 lays every window out behind the system bars with no opt-out. Declaring it
@@ -147,6 +148,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         trailingAction: View? = null,
         content: View,
         onBack: (() -> Unit)? = null,
+        bottomBar: View? = null,
     ) {
         val canvasColor = ContextCompat.getColor(this, R.color.oneui_canvas)
         val hairlineColor = withAlpha(attrColor(android.R.attr.textColorPrimary), 0x40)
@@ -214,7 +216,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         titleCol.addView(TextView(this).apply {
             text = title
             textSize = 22f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(attrColor(android.R.attr.textColorPrimary))
         })
         if (!subtitle.isNullOrBlank()) {
@@ -241,11 +243,23 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, 0, 1f)
             addView(content)
         }
+        activeOneUiScrollView = scrollView
 
         root.addView(appBar)
         root.addView(scrollView)
+        if (bottomBar != null) {
+            if (bottomBar.layoutParams == null) {
+                bottomBar.layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP)
+            }
+            root.addView(bottomBar)
+        }
 
         super.setContentView(root)
+
+        val baseBottomBarLeft = bottomBar?.paddingLeft ?: 0
+        val baseBottomBarTop = bottomBar?.paddingTop ?: 0
+        val baseBottomBarRight = bottomBar?.paddingRight ?: 0
+        val baseBottomBarBottom = bottomBar?.paddingBottom ?: 0
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -261,7 +275,17 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
                 imeBottom = ime.bottom,
             )
             appBar.setPadding(p.left, p.top, p.right, 0)
-            scrollView.setPadding(p.left, dp(4), p.right, p.bottom + dp(BOTTOM_SPACE_DP))
+            if (bottomBar != null) {
+                scrollView.setPadding(p.left, dp(4), p.right, dp(16))
+                bottomBar.setPadding(
+                    baseBottomBarLeft + p.left,
+                    baseBottomBarTop,
+                    baseBottomBarRight + p.right,
+                    baseBottomBarBottom + maxOf(ime.bottom, bars.bottom),
+                )
+            } else {
+                scrollView.setPadding(p.left, dp(4), p.right, p.bottom + dp(BOTTOM_SPACE_DP))
+            }
             insets
         }
         ViewCompat.requestApplyInsets(root)
@@ -344,7 +368,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
             tag = "title"
             text = title
             textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.DEFAULT
             setTextColor(attrColor(android.R.attr.textColorPrimary))
         })
 

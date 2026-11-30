@@ -4,18 +4,18 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.provider.UserDictionary
-import android.text.Editable
-import android.text.InputType
 import android.text.TextUtils
-import android.text.TextWatcher
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -28,30 +28,126 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.ColorInt
+import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
-import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
 import com.yeshua.rhemacadence.keyboard.LandscapeKeyboardMode
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardPalettes
 import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
+import helium314.keyboard.latin.R as KeyboardR
 import helium314.keyboard.latin.utils.ToolbarKey
 import java.util.Locale
 
 /**
- * Pure policy, label formatting, and diagnostic helpers for [KeyboardSettingsActivity].
+ * Pure policy, label formatting, contrast balancing, and diagnostic helpers for [KeyboardSettingsActivity].
  */
 object KeyboardSettingsPolicy {
     const val HIGH_CONTRAST_THEME_DISABLED_SUBTITLE =
         "Turn off High contrast keyboard to select a theme."
+
+    enum class EngineHealthState {
+        READY,
+        WARNING,
+        UNINITIALIZED,
+    }
+
+    data class QuickPalettePreset(
+        val name: String,
+        val colors: CustomThemeColors,
+    )
+
+    val QUICK_PALETTE_PRESETS: List<QuickPalettePreset> = listOf(
+        QuickPalettePreset(
+            name = "Midnight Cobalt",
+            colors = CustomThemeColors(
+                surface = 0xFF0A0F1F.toInt(),
+                keyFill = 0xFF1A2540.toInt(),
+                label = 0xFFF4F7FF.toInt(),
+                functionalKey = 0xFF131B30.toInt(),
+                border = 0xFF334770.toInt(),
+                accent = 0xFF3B82F6.toInt(),
+                keyCapStyle = OneUiKeyCapStyle.SOFT_DEPTH,
+                keyFillAlphaPercent = 100,
+                surfaceEndColor = 0xFF16213E.toInt(),
+                surfaceGradientEnabled = true,
+                gradientAngleDegrees = 45,
+            ),
+        ),
+        QuickPalettePreset(
+            name = "Obsidian Glass",
+            colors = CustomThemeColors(
+                surface = 0xFF080A10.toInt(),
+                keyFill = 0xFF232734.toInt(),
+                label = 0xFFF8FAFC.toInt(),
+                functionalKey = 0xFF161922.toInt(),
+                border = 0xFF475066.toInt(),
+                accent = 0xFF60A5FA.toInt(),
+                keyCapStyle = OneUiKeyCapStyle.GLASS,
+                keyFillAlphaPercent = 76,
+            ),
+        ),
+        QuickPalettePreset(
+            name = "Emerald Slate",
+            colors = CustomThemeColors(
+                surface = 0xFF0B1614.toInt(),
+                keyFill = 0xFF182C28.toInt(),
+                label = 0xFFECFDF5.toInt(),
+                functionalKey = 0xFF12211E.toInt(),
+                border = 0xFF2B4C45.toInt(),
+                accent = 0xFF10B981.toInt(),
+                keyCapStyle = OneUiKeyCapStyle.DEFAULT,
+                keyFillAlphaPercent = 100,
+                surfaceEndColor = 0xFF102A24.toInt(),
+                surfaceGradientEnabled = true,
+                gradientAngleDegrees = 90,
+            ),
+        ),
+        QuickPalettePreset(
+            name = "Sunset Ember",
+            colors = CustomThemeColors(
+                surface = 0xFF1B1018.toInt(),
+                keyFill = 0xFF331D28.toInt(),
+                label = 0xFFFFF7ED.toInt(),
+                functionalKey = 0xFF261520.toInt(),
+                border = 0xFF5A3142.toInt(),
+                accent = 0xFFF97316.toInt(),
+                keyCapStyle = OneUiKeyCapStyle.SOFT_DEPTH,
+                keyFillAlphaPercent = 100,
+                surfaceEndColor = 0xFF3B1822.toInt(),
+                surfaceGradientEnabled = true,
+                gradientAngleDegrees = 45,
+            ),
+        ),
+        QuickPalettePreset(
+            name = "Pure Frost",
+            colors = CustomThemeColors(
+                surface = 0xFFEBF0F7.toInt(),
+                keyFill = 0xFFFFFFFF.toInt(),
+                label = 0xFF0F172A.toInt(),
+                functionalKey = 0xFFD9E2EE.toInt(),
+                border = 0xFFCBD5E1.toInt(),
+                accent = 0xFF2563EB.toInt(),
+                keyCapStyle = OneUiKeyCapStyle.GLASS,
+                keyFillAlphaPercent = 84,
+                surfaceEndColor = 0xFFF8FAFC.toInt(),
+                surfaceGradientEnabled = true,
+                gradientAngleDegrees = 90,
+            ),
+        ),
+    )
 
     fun isThemeSelectionEnabled(highContrastEnabled: Boolean): Boolean = !highContrastEnabled
 
@@ -60,12 +156,12 @@ object KeyboardSettingsPolicy {
         else themeModeLabel(themeMode)
 
     fun themeModeLabel(mode: OneUiThemeMode): String = when (mode) {
-        OneUiThemeMode.DARK -> "One UI Dark"
-        OneUiThemeMode.SOLID_DARK -> "Solid dark (AMOLED)"
-        OneUiThemeMode.LIGHT -> "One UI Light"
-        OneUiThemeMode.SOLID_LIGHT -> "Solid light"
+        OneUiThemeMode.DARK -> "Cadence Obsidian"
+        OneUiThemeMode.SOLID_DARK -> "Stealth AMOLED"
+        OneUiThemeMode.LIGHT -> "Titanium Light"
+        OneUiThemeMode.SOLID_LIGHT -> "Pure Light"
         OneUiThemeMode.SYSTEM -> "Match system"
-        OneUiThemeMode.CUSTOM -> "Custom (Theme Park)"
+        OneUiThemeMode.CUSTOM -> "Custom Studio"
     }
 
     fun highContrastPaletteLabel(palette: HighContrastPalette): String = when (palette) {
@@ -83,6 +179,18 @@ object KeyboardSettingsPolicy {
         OneUiKeyCapStyle.OUTLINE -> "Outline"
         OneUiKeyCapStyle.PILL_FILLED -> "Rounded pill"
         OneUiKeyCapStyle.PILL_OUTLINE -> "Outlined pill"
+    }
+
+    fun autoCorrectConfidenceLabel(tier: AutoCorrectConfidenceTier): String = when (tier) {
+        AutoCorrectConfidenceTier.MODEST -> "Modest"
+        AutoCorrectConfidenceTier.BALANCED -> "Balanced"
+        AutoCorrectConfidenceTier.AGGRESSIVE -> "Aggressive"
+    }
+
+    fun autoCorrectConfidenceDescription(tier: AutoCorrectConfidenceTier): String = when (tier) {
+        AutoCorrectConfidenceTier.MODEST -> "Only correct obvious typos"
+        AutoCorrectConfidenceTier.BALANCED -> "Recommended balance of accuracy and speed"
+        AutoCorrectConfidenceTier.AGGRESSIVE -> "Auto-replace more aggressively on Space"
     }
 
     fun languageLabel(tag: String): String = when {
@@ -107,6 +215,106 @@ object KeyboardSettingsPolicy {
         LandscapeKeyboardMode.STANDARD -> "Standard keyboard"
         LandscapeKeyboardMode.SPLIT -> "Split keyboard"
         LandscapeKeyboardMode.FLOATING -> "Floating keyboard"
+    }
+
+    fun engineHealthState(status: KeyboardEngineStatus): EngineHealthState = when {
+        status.jniLoaded && status.mainDictStatus == MainDictStatus.LOADED -> EngineHealthState.READY
+        status.updatedAtMs == 0L && !status.jniLoaded && status.mainDictStatus == MainDictStatus.UNKNOWN ->
+            EngineHealthState.UNINITIALIZED
+        else -> EngineHealthState.WARNING
+    }
+
+    /**
+     * When the user edits a custom slot while still on a stock preset and hasn't customized
+     * [CustomThemeColors] yet, seed all 6 color slots from the currently active preset so editing
+     * a single slot (e.g. Surface) preserves the rest of the active palette instead of snapping
+     * back to dark defaults.
+     */
+    fun seedCustomColorsFromPreset(
+        activeMode: OneUiThemeMode,
+        isSystemNight: Boolean,
+        currentCustom: CustomThemeColors,
+    ): CustomThemeColors {
+        if (activeMode == OneUiThemeMode.CUSTOM) return currentCustom
+        val baseUnmodified = currentCustom.surface == CustomThemeColors.DEFAULT.surface &&
+            currentCustom.keyFill == CustomThemeColors.DEFAULT.keyFill &&
+            currentCustom.label == CustomThemeColors.DEFAULT.label &&
+            currentCustom.functionalKey == CustomThemeColors.DEFAULT.functionalKey &&
+            currentCustom.border == CustomThemeColors.DEFAULT.border &&
+            currentCustom.accent == CustomThemeColors.DEFAULT.accent &&
+            !currentCustom.surfaceGradientEnabled &&
+            !currentCustom.keyFillGradientEnabled
+        if (!baseUnmodified) return currentCustom
+
+        val presetSpec = OneUiKeyboardPalettes.oneUiSpec(
+            mode = activeMode,
+            isSystemNight = isSystemNight,
+            customColors = currentCustom,
+            keyCapStyle = currentCustom.keyCapStyle,
+            keyFillAlphaPercent = currentCustom.keyFillAlphaPercent,
+        )
+        return currentCustom.copy(
+            surface = presetSpec.canvasBackground,
+            keyFill = presetSpec.keyFill,
+            label = presetSpec.keyText,
+            functionalKey = presetSpec.functionalFill,
+            border = presetSpec.keyBorder ?: ColorUtils.blendARGB(presetSpec.keyFill, presetSpec.keyText, 0.24f),
+            accent = presetSpec.accent,
+            surfaceEndColor = presetSpec.canvasBackground,
+            keyFillEndColor = presetSpec.keyFill,
+            surfaceGradientEnabled = false,
+            keyFillGradientEnabled = false,
+        ).normalized()
+    }
+
+    /**
+     * Computes surface and keyFill luminance and auto-tunes label, functionalKey, and border
+     * for WCAG readability (>= 7.0:1 on dark/light keys, >= 4.5:1 guaranteed across all key fills).
+     */
+    fun autoBalanceContrast(colors: CustomThemeColors): CustomThemeColors {
+        val norm = colors.normalized()
+        val keyBg = norm.keyFill or 0xFF000000.toInt()
+        val surfBg = norm.surface or 0xFF000000.toInt()
+
+        val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, keyBg)
+        val blackContrast = ColorUtils.calculateContrast(Color.BLACK, keyBg)
+        val useLightText = whiteContrast >= blackContrast
+
+        val softLightLabel = 0xFFF8FAFC.toInt()
+        val softDarkLabel = 0xFF0B0E14.toInt()
+        val tunedLabel = if (useLightText) {
+            if (ColorUtils.calculateContrast(softLightLabel, keyBg) >= 7.0) softLightLabel else Color.WHITE
+        } else {
+            if (ColorUtils.calculateContrast(softDarkLabel, keyBg) >= 7.0) softDarkLabel else Color.BLACK
+        }
+
+        val surfaceLum = ColorUtils.calculateLuminance(surfBg)
+        val rawFunctional = if (surfaceLum < 0.45) {
+            ColorUtils.blendARGB(surfBg, Color.WHITE, 0.12f)
+        } else {
+            ColorUtils.blendARGB(surfBg, Color.BLACK, 0.12f)
+        } or 0xFF000000.toInt()
+
+        // Ensure functional key also maintains >= 4.5:1 contrast with tunedLabel
+        val tunedFunctional = if (ColorUtils.calculateContrast(tunedLabel, rawFunctional) >= 4.5) {
+            rawFunctional
+        } else {
+            val pushTarget = if (useLightText) Color.BLACK else Color.WHITE
+            var candidate = rawFunctional
+            for (step in 1..6) {
+                candidate = ColorUtils.blendARGB(rawFunctional, pushTarget, step * 0.15f) or 0xFF000000.toInt()
+                if (ColorUtils.calculateContrast(tunedLabel, candidate) >= 4.5) break
+            }
+            candidate
+        }
+
+        val tunedBorder = ColorUtils.blendARGB(keyBg, tunedLabel, 0.28f) or 0xFF000000.toInt()
+
+        return norm.copy(
+            label = tunedLabel,
+            functionalKey = tunedFunctional,
+            border = tunedBorder,
+        ).normalized()
     }
 
     fun toolbarKeyLabel(key: ToolbarKey): String = when (key) {
@@ -327,18 +535,66 @@ object PersonalDictionaryHelper {
 }
 
 /**
- * Modular programmatic One UI 9 view builders, preview cards, and dialogs for [KeyboardSettingsActivity].
+ * Modular programmatic flat-hairline view builders, visual theme tiles, ambient previews,
+ * sticky IME test bar, and dialogs for [KeyboardSettingsActivity].
  */
 object KeyboardSettingsPickers {
 
     private const val LP_MATCH = LinearLayout.LayoutParams.MATCH_PARENT
     private const val LP_WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
 
-    private val PRESET_COLORS = intArrayOf(
-        0xFF000000.toInt(), 0xFF121316.toInt(), 0xFF1E2026.toInt(), 0xFF2B2E36.toInt(), 0xFF4B5563.toInt(), 0xFF9CA3AF.toInt(),
-        0xFFFFFFFF.toInt(), 0xFFF5F6F8.toInt(), 0xFFE6E8EC.toInt(), 0xFFD8DCE4.toInt(), 0xFF2563EB.toInt(), 0xFF0A24F4.toInt(),
-        0xFF0284C7.toInt(), 0xFF059669.toInt(), 0xFFF7E34D.toInt(), 0xFFE6A832.toInt(), 0xFFDC2626.toInt(), 0xFF7C3AED.toInt(),
+    data class SelectableRowHandle(
+        val row: LinearLayout,
+        val titleView: TextView,
+        val dotView: FrameLayout,
+    ) {
+        fun setSelectedState(selected: Boolean) {
+            val context = row.context
+            OneUiComponents.setSelectionDotChecked(dotView, selected)
+            titleView.setTextColor(
+                if (selected) OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+                else OneUiComponents.attrColor(context, android.R.attr.textColorPrimary),
+            )
+            titleView.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
+    data class ThemeModeTileHandle(
+        val tile: FrameLayout,
+        val updateSelected: (Boolean) -> Unit,
     )
+
+    data class HighContrastTileHandle(
+        val tile: FrameLayout,
+        val updateSelected: (Boolean) -> Unit,
+    )
+
+    data class SliderControlHandle(
+        val container: LinearLayout,
+        val seekBar: SeekBar,
+        val valueView: TextView,
+        val setValueSilently: (Int) -> Unit,
+    )
+
+    data class FloatingPreviewHandle(
+        val container: FrameLayout,
+        val updateAlpha: (Int) -> Unit,
+    )
+
+    private fun leadingIconView(context: Context, @DrawableRes iconRes: Int): ImageView =
+        ImageView(context).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(
+                OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary),
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                dp(context, BaseSettingsActivity.ICON_DP),
+                dp(context, BaseSettingsActivity.ICON_DP),
+            ).apply {
+                marginEnd = dp(context, BaseSettingsActivity.ICON_GAP_DP)
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
 
     fun createSwitchCompat(
         context: Context,
@@ -367,6 +623,7 @@ object KeyboardSettingsPickers {
         title: String,
         subtitle: String,
         checked: Boolean,
+        @DrawableRes icon: Int? = null,
         switchTag: String? = null,
         onToggle: (Boolean) -> Unit,
     ): Pair<LinearLayout, SwitchCompat> {
@@ -380,6 +637,9 @@ object KeyboardSettingsPickers {
             isClickable = true
             isFocusable = true
             OneUiComponents.applySelectableRipple(this)
+        }
+        if (icon != null) {
+            row.addView(leadingIconView(context, icon))
         }
         val textCol = buildTextColumn(context, title, subtitle).apply {
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
@@ -402,6 +662,7 @@ object KeyboardSettingsPickers {
         title: String,
         subtitle: String,
         checked: Boolean,
+        @DrawableRes icon: Int? = null,
         rowTag: String? = null,
         switchTag: String? = null,
         onRowClick: () -> Unit,
@@ -414,7 +675,9 @@ object KeyboardSettingsPickers {
             setPadding(0, 0, dp(context, 16), 0)
         }
 
-        val textCol = buildTextColumn(context, title, subtitle).apply {
+        val leftTapZone = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(context, 24), dp(context, 16), dp(context, 16), dp(context, 16))
             isClickable = true
             isFocusable = true
@@ -425,6 +688,14 @@ object KeyboardSettingsPickers {
                 onRowClick()
             }
         }
+        if (icon != null) {
+            leftTapZone.addView(leadingIconView(context, icon))
+        }
+        leftTapZone.addView(
+            buildTextColumn(context, title, subtitle).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
+            },
+        )
 
         val verticalDivider = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(1, dp(context, 28)).apply {
@@ -442,21 +713,20 @@ object KeyboardSettingsPickers {
             }
         }
 
-        row.addView(textCol)
+        row.addView(leftTapZone)
         row.addView(verticalDivider)
         row.addView(toggle)
         return row to toggle
     }
 
-    fun selectableRow(
+    fun selectableRowWithHandle(
         context: Context,
         title: String,
         subtitle: String? = null,
         selected: Boolean,
+        @DrawableRes icon: Int? = null,
         onClick: () -> Unit,
-    ): LinearLayout {
-        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
-        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+    ): SelectableRowHandle {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -469,57 +739,436 @@ object KeyboardSettingsPickers {
                 onClick()
             }
         }
+        if (icon != null) {
+            row.addView(leadingIconView(context, icon))
+        }
         val textCol = buildTextColumn(context, title, subtitle).apply {
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
                 marginEnd = dp(context, 12)
             }
         }
-        textCol.findViewWithTag<TextView>("title")?.apply {
-            setTextColor(if (selected) accent else primaryText)
-            typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
-        }
+        val titleView = textCol.findViewWithTag<TextView>("title")
         val dot = OneUiComponents.selectionDot(context, selected)
         row.addView(textCol)
         row.addView(dot)
+        return SelectableRowHandle(row, titleView, dot).also { it.setSelectedState(selected) }
+    }
+
+    fun selectableRow(
+        context: Context,
+        title: String,
+        subtitle: String? = null,
+        selected: Boolean,
+        @DrawableRes icon: Int? = null,
+        onClick: () -> Unit,
+    ): LinearLayout = selectableRowWithHandle(context, title, subtitle, selected, icon, onClick).row
+
+    /**
+     * Elevated flat-hairline Engine status row with cobalt leading icon, live 1-line summary
+     * tagged [KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER], and concentric ring-with-core
+     * health indicator (green when Ready, amber when Loading/Degraded, neutral when Uninitialized).
+     */
+    fun buildEngineStatusRow(
+        context: Context,
+        status: KeyboardEngineStatus,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val secondaryText = OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
+
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 24), dp(context, 16), dp(context, 16), dp(context, 16))
+            isClickable = true
+            isFocusable = true
+            OneUiComponents.applySelectableRipple(this)
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                onClick()
+            }
+        }
+
+        row.addView(leadingIconView(context, R.drawable.ic_kb_settings_engine))
+
+        val textCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginEnd = dp(context, 12)
+            }
+        }
+        textCol.addView(TextView(context).apply {
+            tag = "title"
+            text = "Keyboard engine"
+            textSize = 17f
+            typeface = Typeface.DEFAULT
+            setTextColor(primaryText)
+        })
+        textCol.addView(TextView(context).apply {
+            tag = KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER
+            text = status.toFooterSummary()
+            textSize = 13f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(secondaryText)
+            setPadding(0, dp(context, 3), 0, 0)
+            isClickable = true
+            setOnClickListener {
+                UiTapHaptics.tick(row)
+                onClick()
+            }
+        })
+        row.addView(textCol)
+
+        val health = KeyboardSettingsPolicy.engineHealthState(status)
+        val indicator = buildStatusRingIndicator(context, health)
+        row.addView(indicator)
+
         return row
     }
 
-    fun checkmarkBadge(context: Context, visible: Boolean): FrameLayout {
-        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
-        val icon = ImageView(context).apply {
-            setImageResource(R.drawable.ic_check)
-            setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
-            layoutParams = FrameLayout.LayoutParams(dp(context, 14), dp(context, 14), Gravity.CENTER)
+    private fun buildStatusRingIndicator(
+        context: Context,
+        health: KeyboardSettingsPolicy.EngineHealthState,
+    ): FrameLayout {
+        val ringColor = when (health) {
+            KeyboardSettingsPolicy.EngineHealthState.READY ->
+                ContextCompat.getColor(context, R.color.oneui_locked_green)
+            KeyboardSettingsPolicy.EngineHealthState.WARNING ->
+                ContextCompat.getColor(context, R.color.oneui_warning_amber)
+            KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED ->
+                ContextCompat.getColor(context, R.color.oneui_indicator_ring)
         }
-        return FrameLayout(context).apply {
+        val active = health != KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED
+
+        val container = FrameLayout(context).apply {
+            tag = "engine_status_indicator"
+            layoutParams = LinearLayout.LayoutParams(
+                dp(context, OneUiComponents.INDICATOR_TOUCH_DP),
+                dp(context, OneUiComponents.INDICATOR_TOUCH_DP),
+            )
+            contentDescription = when (health) {
+                KeyboardSettingsPolicy.EngineHealthState.READY -> "Engine ready"
+                KeyboardSettingsPolicy.EngineHealthState.WARNING -> "Engine attention needed"
+                KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED -> "Engine uninitialized"
+            }
+        }
+        if (active) {
+            // Subtle ambient glow halo around the active status ring
+            container.addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(ColorUtils.setAlphaComponent(ringColor, 0x26))
+                }
+                layoutParams = FrameLayout.LayoutParams(dp(context, 28), dp(context, 28), Gravity.CENTER)
+            })
+        }
+        container.addView(View(context).apply {
+            tag = OneUiComponents.TAG_DOT_RING
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(accent)
+                setColor(Color.TRANSPARENT)
+                setStroke(dpFloat(context, OneUiComponents.INDICATOR_RING_STROKE_DP), ringColor)
             }
-            visibility = if (visible) View.VISIBLE else View.GONE
-            addView(icon)
-        }
+            layoutParams = FrameLayout.LayoutParams(
+                dp(context, OneUiComponents.INDICATOR_RING_DP),
+                dp(context, OneUiComponents.INDICATOR_RING_DP),
+                Gravity.CENTER,
+            )
+        })
+        container.addView(View(context).apply {
+            tag = OneUiComponents.TAG_DOT_CORE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(ringColor)
+            }
+            visibility = if (active) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                dp(context, OneUiComponents.INDICATOR_CORE_DP),
+                dp(context, OneUiComponents.INDICATOR_CORE_DP),
+                Gravity.CENTER,
+            )
+        })
+        return container
     }
 
-    fun buildHighContrastTile(
+    /**
+     * Miniature concentric ring-with-core badge for visual theme/contrast tiles.
+     */
+    private fun buildCompactActiveBadge(context: Context, selected: Boolean): FrameLayout {
+        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+        val neutral = ContextCompat.getColor(context, R.color.oneui_indicator_ring)
+        val container = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(context, 20), dp(context, 20), Gravity.TOP or Gravity.END)
+        }
+        val ring = View(context).apply {
+            tag = OneUiComponents.TAG_DOT_RING
+            layoutParams = FrameLayout.LayoutParams(dp(context, 18), dp(context, 18), Gravity.CENTER)
+        }
+        val core = View(context).apply {
+            tag = OneUiComponents.TAG_DOT_CORE
+            layoutParams = FrameLayout.LayoutParams(dp(context, 8), dp(context, 8), Gravity.CENTER)
+        }
+        container.addView(ring)
+        container.addView(core)
+        paintCompactActiveBadge(container, selected, accent, neutral)
+        return container
+    }
+
+    private fun paintCompactActiveBadge(
+        badge: FrameLayout,
+        selected: Boolean,
+        @ColorInt accent: Int,
+        @ColorInt neutral: Int,
+    ) {
+        val ctx = badge.context
+        badge.findViewWithTag<View>(OneUiComponents.TAG_DOT_RING)?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+            setStroke(dpFloat(ctx, 1.6f), if (selected) accent else neutral)
+        }
+        val core = badge.findViewWithTag<View>(OneUiComponents.TAG_DOT_CORE)
+        core?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accent)
+        }
+        core?.visibility = if (selected) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Visual 2-column theme mode tile with miniature keyboard key grid, cobalt selection border,
+     * and crisp concentric active badge. Returns a direct [ThemeModeTileHandle] for mutation-safe updates.
+     */
+    fun buildThemeModeTile(
+        context: Context,
+        mode: OneUiThemeMode,
+        spec: OneUiPaletteSpec,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ): ThemeModeTileHandle {
+        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+        val neutralRing = ContextCompat.getColor(context, R.color.oneui_indicator_ring)
+        val tileBg = ContextCompat.getColor(context, R.color.oneui_pill_surface)
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val hairline = OneUiComponents.hairlineColor(context)
+
+        val tile = FrameLayout(context).apply {
+            tag = "theme_tile_${mode.key}"
+            setPadding(dp(context, 10), dp(context, 10), dp(context, 10), dp(context, 10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                onClick()
+            }
+        }
+
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(LP_MATCH, LP_WRAP)
+        }
+
+        // Miniature themed keyboard preview inside the tile
+        val miniBoard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6))
+            background = createCanvasDrawable(
+                context = context,
+                spec = spec,
+                cornerDp = 10f,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                bottomMargin = dp(context, 8)
+            }
+        }
+
+        // Row 1: 4 miniature letter keys
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                bottomMargin = dp(context, 4)
+            }
+        }
+        listOf("Q", "W", "E", "R").forEachIndexed { idx, letter ->
+            topRow.addView(TextView(context).apply {
+                text = letter
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTextColor(spec.keyText)
+                background = createMiniTileKeyDrawable(context, spec.keyFill, spec.keyFillGradientEnd, spec.gradientAngleDegrees, spec.keyBorder)
+                layoutParams = LinearLayout.LayoutParams(0, dp(context, 19), 1f).apply {
+                    if (idx < 3) marginEnd = dp(context, 3)
+                }
+            })
+        }
+        miniBoard.addView(topRow)
+
+        // Row 2: Shift + spacebar + Enter
+        val bottomRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        bottomRow.addView(TextView(context).apply {
+            text = "\u21E7"
+            textSize = 9f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(spec.activeShiftIcon)
+            background = createMiniTileKeyDrawable(context, spec.functionalFill, null, 0, spec.functionalBorder)
+            layoutParams = LinearLayout.LayoutParams(0, dp(context, 18), 1f).apply {
+                marginEnd = dp(context, 3)
+            }
+        })
+        bottomRow.addView(View(context).apply {
+            background = createMiniTileKeyDrawable(context, spec.spacebarFill, spec.keyFillGradientEnd, spec.gradientAngleDegrees, spec.spacebarBorder)
+            layoutParams = LinearLayout.LayoutParams(0, dp(context, 18), 2.4f).apply {
+                marginEnd = dp(context, 3)
+            }
+        })
+        bottomRow.addView(TextView(context).apply {
+            text = "\u21B5"
+            textSize = 9f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(spec.actionIcon)
+            background = createMiniTileKeyDrawable(context, spec.actionFill, null, 0, spec.actionBorder)
+            layoutParams = LinearLayout.LayoutParams(0, dp(context, 18), 1f)
+        })
+        miniBoard.addView(bottomRow)
+        column.addView(miniBoard)
+
+        val footerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val label = TextView(context).apply {
+            text = KeyboardSettingsPolicy.themeModeLabel(mode)
+            textSize = 13f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginEnd = dp(context, 6)
+            }
+        }
+        val badge = buildCompactActiveBadge(context, selected).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(context, 20), dp(context, 20))
+        }
+        footerRow.addView(label)
+        footerRow.addView(badge)
+        column.addView(footerRow)
+        tile.addView(column)
+
+        fun applySelection(isSelected: Boolean) {
+            tile.isSelected = isSelected
+            tile.background = OneUiComponents.roundedBg(
+                fillColor = tileBg,
+                radiusPx = dp(context, 16).toFloat(),
+                strokeWidthPx = dp(context, if (isSelected) 2 else 1).coerceAtLeast(1),
+                strokeColor = if (isSelected) accent else hairline,
+            )
+            label.setTextColor(if (isSelected) accent else primaryText)
+            label.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paintCompactActiveBadge(badge, isSelected, accent, neutralRing)
+        }
+        applySelection(selected)
+
+        return ThemeModeTileHandle(tile = tile, updateSelected = ::applySelection)
+    }
+
+    private fun createMiniTileKeyDrawable(
+        context: Context,
+        @ColorInt fill: Int,
+        @ColorInt gradientEnd: Int?,
+        angleDegrees: Int,
+        @ColorInt border: Int?,
+    ): GradientDrawable {
+        val drawable = if (gradientEnd != null && gradientEnd != fill) {
+            GradientDrawable(OneUiKeyboardColors.gradientOrientation(angleDegrees), intArrayOf(fill, gradientEnd))
+        } else {
+            GradientDrawable().apply { setColor(fill) }
+        }
+        drawable.shape = GradientDrawable.RECTANGLE
+        drawable.cornerRadius = dpFloat(context, 4.5f).toFloat()
+        if (border != null) {
+            drawable.setStroke(1, ColorUtils.setAlphaComponent(border, 0x80))
+        }
+        return drawable
+    }
+
+    /**
+     * Quick-starter palette chip rendered in a horizontal strip inside Custom Studio.
+     */
+    fun buildQuickPaletteChip(
+        context: Context,
+        preset: KeyboardSettingsPolicy.QuickPalettePreset,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val pillSurface = ContextCompat.getColor(context, R.color.oneui_pill_surface)
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val chip = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = OneUiComponents.roundedBg(
+                fillColor = pillSurface,
+                radiusPx = dp(context, 18).toFloat(),
+                strokeWidthPx = 1,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 12), dp(context, 8))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                onClick()
+            }
+        }
+
+        val dot = View(context).apply {
+            background = if (preset.colors.surfaceGradientEnabled) {
+                GradientDrawable(
+                    OneUiKeyboardColors.gradientOrientation(preset.colors.gradientAngleDegrees),
+                    intArrayOf(preset.colors.surface, preset.colors.accent),
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(1, OneUiComponents.hairlineColor(context))
+                }
+            } else {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(preset.colors.accent)
+                    setStroke(dp(context, 2), preset.colors.surface)
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(context, 18), dp(context, 18)).apply {
+                marginEnd = dp(context, 8)
+            }
+        }
+        chip.addView(dot)
+        chip.addView(TextView(context).apply {
+            text = preset.name
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(primaryText)
+        })
+        return chip
+    }
+
+    fun buildHighContrastTileWithHandle(
         context: Context,
         palette: HighContrastPalette,
         spec: OneUiPaletteSpec,
         selected: Boolean,
         onClick: () -> Unit,
-    ): FrameLayout {
+    ): HighContrastTileHandle {
         val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
-        val surface = ContextCompat.getColor(context, R.color.oneui_card_surface)
-        val neutralBorder = ContextCompat.getColor(context, R.color.oneui_card_border)
+        val neutralRing = ContextCompat.getColor(context, R.color.oneui_indicator_ring)
+        val surface = ContextCompat.getColor(context, R.color.oneui_pill_surface)
+        val hairline = OneUiComponents.hairlineColor(context)
         val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
 
         val card = FrameLayout(context).apply {
-            background = OneUiComponents.roundedBg(
-                fillColor = surface,
-                radiusPx = dp(context, 18).toFloat(),
-                strokeWidthPx = dp(context, if (selected) 2 else 1).coerceAtLeast(1),
-                strokeColor = if (selected) accent else neutralBorder,
-            )
             setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
             isClickable = true
             isFocusable = true
@@ -543,7 +1192,7 @@ object KeyboardSettingsPickers {
                 fillColor = spec.canvasBackground,
                 radiusPx = dp(context, 12).toFloat(),
                 strokeWidthPx = 1,
-                strokeColor = OneUiComponents.hairlineColor(context),
+                strokeColor = hairline,
             )
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
                 bottomMargin = dp(context, 10)
@@ -559,23 +1208,45 @@ object KeyboardSettingsPickers {
         miniCanvas.addView(buildMiniSampleKey(context, "A", spec.keyFill, spec.keyText, spec.keyBorder, spec.keyBorderWidthDp, miniGap))
         miniCanvas.addView(buildMiniSampleKey(context, "#", spec.functionalFill, spec.functionalText, spec.functionalBorder, spec.functionalBorderWidthDp, 0))
 
+        val footerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP)
+        }
         val label = TextView(context).apply {
             text = KeyboardSettingsPolicy.highContrastPaletteLabel(palette)
-            textSize = 14f
-            gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(if (selected) accent else primaryText)
+            textSize = 13f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginEnd = dp(context, 6)
+            }
         }
+        val badge = buildCompactActiveBadge(context, selected).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(context, 20), dp(context, 20))
+        }
+        footerRow.addView(label)
+        footerRow.addView(badge)
 
         column.addView(miniCanvas)
-        column.addView(label)
+        column.addView(footerRow)
         card.addView(column)
 
-        val badge = checkmarkBadge(context, visible = selected).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(context, 22), dp(context, 22), Gravity.TOP or Gravity.END)
+        fun applySelection(isSelected: Boolean) {
+            card.isSelected = isSelected
+            card.background = OneUiComponents.roundedBg(
+                fillColor = surface,
+                radiusPx = dp(context, 16).toFloat(),
+                strokeWidthPx = dp(context, if (isSelected) 2 else 1).coerceAtLeast(1),
+                strokeColor = if (isSelected) accent else hairline,
+            )
+            label.setTextColor(if (isSelected) accent else primaryText)
+            label.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paintCompactActiveBadge(badge, isSelected, accent, neutralRing)
         }
-        card.addView(badge)
-        return card
+        applySelection(selected)
+
+        return HighContrastTileHandle(tile = card, updateSelected = ::applySelection)
     }
 
     private fun buildMiniSampleKey(
@@ -589,12 +1260,12 @@ object KeyboardSettingsPickers {
     ): TextView = TextView(context).apply {
         text = symbol
         textSize = 14f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         setTextColor(textColor)
         background = OneUiComponents.roundedBg(
             fillColor = fill,
-            radiusPx = dp(context, 7).toFloat(),
+            radiusPx = dpFloat(context, 6.5f).toFloat(),
             strokeWidthPx = if (border != null && borderWidthDp > 0f) dpFloat(context, borderWidthDp) else 0,
             strokeColor = border ?: Color.TRANSPARENT,
         )
@@ -603,65 +1274,182 @@ object KeyboardSettingsPickers {
         }
     }
 
+    /**
+     * Subtle ambient geometric backdrop so glass/key translucency, floating opacity, and 2-color
+     * gradient strands visibly shine in Settings previews.
+     */
+    internal class AmbientBackdropView(context: Context) : View(context) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x333B82F6
+            style = Paint.Style.FILL
+        }
+        private val orbPaint1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x3A2563EB
+            style = Paint.Style.FILL
+        }
+        private val orbPaint2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x2E10B981
+            style = Paint.Style.FILL
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            bgPaint.shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                0xFF0B1120.toInt(), 0xFF172554.toInt(),
+                Shader.TileMode.CLAMP,
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (width <= 0 || height <= 0) return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            canvas.drawCircle(w * 0.22f, h * 0.30f, h * 0.42f, orbPaint1)
+            canvas.drawCircle(w * 0.80f, h * 0.72f, h * 0.48f, orbPaint2)
+
+            val step = (context.resources.displayMetrics.density * 14f).coerceAtLeast(10f)
+            val r = (context.resources.displayMetrics.density * 1.4f).coerceAtLeast(1.5f)
+            var y = step * 0.5f
+            while (y < h) {
+                var x = step * 0.5f
+                while (x < w) {
+                    canvas.drawCircle(x, y, r, dotPaint)
+                    x += step
+                }
+                y += step
+            }
+        }
+    }
+
+    private fun createCanvasDrawable(
+        context: Context,
+        spec: OneUiPaletteSpec,
+        cornerDp: Float,
+        @ColorInt strokeColor: Int,
+        alphaOverride: Int = 255,
+    ): GradientDrawable {
+        val start = if (alphaOverride < 255) ColorUtils.setAlphaComponent(spec.canvasBackground, alphaOverride) else spec.canvasBackground
+        val end = spec.canvasGradientEnd?.let {
+            if (alphaOverride < 255) ColorUtils.setAlphaComponent(it, alphaOverride) else it
+        }
+        val drawable = if (!spec.isHighContrast && end != null && end != start) {
+            GradientDrawable(OneUiKeyboardColors.gradientOrientation(spec.gradientAngleDegrees), intArrayOf(start, end))
+        } else {
+            GradientDrawable().apply { setColor(start) }
+        }
+        drawable.shape = GradientDrawable.RECTANGLE
+        drawable.cornerRadius = dpFloat(context, cornerDp).toFloat()
+        drawable.setStroke(1, strokeColor)
+        return drawable
+    }
+
+    /**
+     * Upgraded Theme Park miniature keyboard preview rendered over an ambient patterned backdrop,
+     * with real thin-stroke toolbar icons, realistic K2.4A proportions (`!#1`, neutral Shift with
+     * cobalt arrow, `EN (UK)` spacebar, neutral Enter, 6.5dp corners), and real 2-color gradients.
+     */
     fun buildThemePreviewCard(
         context: Context,
         spec: OneUiPaletteSpec,
         hasBorders: Boolean,
-    ): LinearLayout {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+    ): FrameLayout {
+        val outer = FrameLayout(context).apply {
             background = OneUiComponents.roundedBg(
-                fillColor = spec.canvasBackground,
+                fillColor = Color.TRANSPARENT,
                 radiusPx = dp(context, 18).toFloat(),
-                strokeWidthPx = dp(context, 1).coerceAtLeast(1),
-                strokeColor = ContextCompat.getColor(context, R.color.oneui_card_border),
+                strokeWidthPx = 1,
+                strokeColor = OneUiComponents.hairlineColor(context),
             )
+            clipToOutline = true
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                marginStart = dp(context, 16)
-                marginEnd = dp(context, 16)
+                marginStart = dp(context, 20)
+                marginEnd = dp(context, 20)
                 bottomMargin = dp(context, 12)
             }
         }
 
+        // Ambient patterned backdrop so frosted key translucency visibly shines
+        outer.addView(AmbientBackdropView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(LP_MATCH, LP_MATCH)
+        })
+
+        // Keep keyboard canvas slightly translucent in preview when keyFillAlphaPercent < 100
+        // so the ambient pattern subtly shines through the glass keyboard look.
+        val canvasAlpha = if (!spec.isHighContrast && (spec.keyFillAlphaPercent < 100 || spec.keyCapStyle == OneUiKeyCapStyle.GLASS)) {
+            ((spec.keyFillAlphaPercent.coerceIn(30, 100) / 100f) * 235f).toInt().coerceIn(130, 240)
+        } else {
+            255
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = createCanvasDrawable(
+                context = context,
+                spec = spec,
+                cornerDp = 16f,
+                strokeColor = Color.TRANSPARENT,
+                alphaOverride = canvasAlpha,
+            )
+            layoutParams = FrameLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                setMargins(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8))
+            }
+        }
+
+        // Toolbar strip with real K2.4A thin-stroke icons (left Tools pill + Emoji + Clipboard + Mic)
         val strip = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
+            setPadding(dp(context, 10), dp(context, 7), dp(context, 10), dp(context, 7))
             background = OneUiComponents.roundedBg(
-                fillColor = spec.stripBackground,
-                radiusPx = dp(context, 16).toFloat(),
+                fillColor = ColorUtils.setAlphaComponent(spec.stripBackground, canvasAlpha),
+                radiusPx = dp(context, 14).toFloat(),
             )
         }
-        repeat(6) { idx ->
-            val dot = FrameLayout(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(spec.toolbarBadge)
-                }
-                layoutParams = LinearLayout.LayoutParams(dp(context, 24), dp(context, 24)).apply {
-                    if (idx < 5) marginEnd = dp(context, 8)
-                }
+
+        val toolsPill = FrameLayout(context).apply {
+            background = OneUiComponents.roundedBg(
+                fillColor = spec.toolbarBadge,
+                radiusPx = dp(context, 12).toFloat(),
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(context, 30), dp(context, 24)).apply {
+                marginEnd = dp(context, 10)
             }
-            val inner = View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(spec.toolbarIcon)
+        }
+        toolsPill.addView(ImageView(context).apply {
+            setImageResource(KeyboardR.drawable.kb_ic_tools_grid)
+            setColorFilter(spec.toolbarIcon, PorterDuff.Mode.SRC_IN)
+            layoutParams = FrameLayout.LayoutParams(dp(context, 15), dp(context, 15), Gravity.CENTER)
+        })
+        strip.addView(toolsPill)
+
+        listOf(
+            KeyboardR.drawable.kb_ic_emoji,
+            KeyboardR.drawable.kb_ic_clipboard,
+            KeyboardR.drawable.kb_ic_mic,
+        ).forEachIndexed { idx, iconRes ->
+            strip.addView(ImageView(context).apply {
+                setImageResource(iconRes)
+                setColorFilter(spec.toolbarIcon, PorterDuff.Mode.SRC_IN)
+                layoutParams = LinearLayout.LayoutParams(dp(context, 16), dp(context, 16)).apply {
+                    if (idx < 2) marginEnd = dp(context, 14)
                 }
-                layoutParams = FrameLayout.LayoutParams(dp(context, 8), dp(context, 8), Gravity.CENTER)
-            }
-            dot.addView(inner)
-            strip.addView(dot)
+            })
         }
         card.addView(strip)
 
         val keysBody = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 10), dp(context, 10), dp(context, 10), dp(context, 10))
+            setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8))
         }
 
+        // Row 1: Number row
         val numRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply { bottomMargin = dp(context, 6) }
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply { bottomMargin = dp(context, 5) }
         }
         listOf("1", "2", "3", "4", "5").forEachIndexed { idx, label ->
             numRow.addView(
@@ -675,15 +1463,17 @@ object KeyboardSettingsPickers {
                     spec = spec,
                     hasBorders = hasBorders,
                     weight = 1f,
-                    endMarginPx = if (idx < 4) dp(context, 5) else 0,
+                    endMarginPx = if (idx < 4) dp(context, 4) else 0,
+                    isPrimaryKey = true,
                 ),
             )
         }
         keysBody.addView(numRow)
 
+        // Row 2: Letters
         val alphaRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply { bottomMargin = dp(context, 6) }
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply { bottomMargin = dp(context, 5) }
         }
         listOf("Q", "W", "E", "R", "T").forEachIndexed { idx, label ->
             alphaRow.addView(
@@ -697,15 +1487,33 @@ object KeyboardSettingsPickers {
                     spec = spec,
                     hasBorders = hasBorders,
                     weight = 1f,
-                    endMarginPx = if (idx < 4) dp(context, 5) else 0,
+                    endMarginPx = if (idx < 4) dp(context, 4) else 0,
+                    isPrimaryKey = true,
                 ),
             )
         }
         keysBody.addView(alphaRow)
 
+        // Row 3: !#1 | neutral Shift (cobalt arrow) | EN (UK) spacebar | neutral Enter
         val bottomRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+        bottomRow.addView(
+            buildStyledPreviewKey(
+                context = context,
+                label = "!#1",
+                fill = spec.functionalFill,
+                textColor = spec.functionalText,
+                border = spec.functionalBorder,
+                borderWidthDp = spec.functionalBorderWidthDp,
+                spec = spec,
+                hasBorders = hasBorders,
+                weight = 1.05f,
+                endMarginPx = dp(context, 4),
+                isAlwaysVisibleCard = true,
+                textSizeSp = 11f,
+            ),
+        )
         bottomRow.addView(
             buildStyledPreviewKey(
                 context = context,
@@ -716,23 +1524,26 @@ object KeyboardSettingsPickers {
                 borderWidthDp = spec.activeShiftBorderWidthDp,
                 spec = spec,
                 hasBorders = hasBorders,
-                weight = 1f,
-                endMarginPx = dp(context, 5),
+                weight = 0.9f,
+                endMarginPx = dp(context, 4),
+                isAlwaysVisibleCard = true,
             ),
         )
         bottomRow.addView(
             buildStyledPreviewKey(
                 context = context,
-                label = "English",
+                label = "EN (UK)",
                 fill = spec.spacebarFill,
                 textColor = spec.spacebarText,
                 border = spec.spacebarBorder,
                 borderWidthDp = spec.keyBorderWidthDp,
                 spec = spec,
                 hasBorders = hasBorders,
-                weight = 2.6f,
-                endMarginPx = dp(context, 5),
+                weight = 2.25f,
+                endMarginPx = dp(context, 4),
                 isAlwaysVisibleCard = true,
+                isPrimaryKey = true,
+                textSizeSp = 11f,
             ),
         )
         bottomRow.addView(
@@ -745,14 +1556,123 @@ object KeyboardSettingsPickers {
                 borderWidthDp = spec.actionBorderWidthDp,
                 spec = spec,
                 hasBorders = hasBorders,
-                weight = 1.2f,
+                weight = 1.0f,
                 endMarginPx = 0,
                 isAlwaysVisibleCard = true,
             ),
         )
         keysBody.addView(bottomRow)
         card.addView(keysBody)
-        return card
+        outer.addView(card)
+        return outer
+    }
+
+    /**
+     * Miniature floating keyboard over an ambient patterned app-like backdrop so users immediately
+     * see floating transparency (35%..100%) update in real time as they slide.
+     */
+    fun buildFloatingTransparencyPreview(
+        context: Context,
+        initialAlphaPercent: Int,
+        spec: OneUiPaletteSpec,
+    ): FloatingPreviewHandle {
+        val outer = FrameLayout(context).apply {
+            background = OneUiComponents.roundedBg(
+                fillColor = Color.TRANSPARENT,
+                radiusPx = dp(context, 16).toFloat(),
+                strokeWidthPx = 1,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(context, 124)).apply {
+                marginStart = dp(context, 24)
+                marginEnd = dp(context, 24)
+                topMargin = dp(context, 4)
+                bottomMargin = dp(context, 12)
+            }
+        }
+
+        outer.addView(AmbientBackdropView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(LP_MATCH, LP_MATCH)
+        })
+
+        // Subtle mock app text lines behind the floating keyboard to make translucency unmistakable
+        val bgLines = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
+            layoutParams = FrameLayout.LayoutParams(LP_MATCH, LP_MATCH)
+        }
+        listOf("Rhema Cadence Notes", "The quick brown fox jumps over", "the lazy dog in real time...").forEach { line ->
+            bgLines.addView(TextView(context).apply {
+                text = line
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0x99E2E8F0.toInt())
+                setPadding(0, 0, 0, dp(context, 6))
+            })
+        }
+        outer.addView(bgLines)
+
+        val floatingMini = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8))
+            background = createCanvasDrawable(
+                context = context,
+                spec = spec,
+                cornerDp = 12f,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            layoutParams = FrameLayout.LayoutParams(dp(context, 224), LP_WRAP, Gravity.CENTER)
+        }
+
+        val keyRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                bottomMargin = dp(context, 5)
+            }
+        }
+        listOf("Q", "W", "E", "R", "T").forEachIndexed { idx, letter ->
+            keyRow.addView(TextView(context).apply {
+                text = letter
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(spec.keyText)
+                background = OneUiComponents.roundedBg(
+                    fillColor = spec.keyFill,
+                    radiusPx = dpFloat(context, 6f).toFloat(),
+                )
+                layoutParams = LinearLayout.LayoutParams(0, dp(context, 24), 1f).apply {
+                    if (idx < 4) marginEnd = dp(context, 4)
+                }
+            })
+        }
+        floatingMini.addView(keyRow)
+
+        val spaceRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        spaceRow.addView(TextView(context).apply {
+            text = "EN (UK)"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(spec.spacebarText)
+            background = OneUiComponents.roundedBg(
+                fillColor = spec.spacebarFill,
+                radiusPx = dpFloat(context, 6f).toFloat(),
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(context, 118), dp(context, 22))
+        })
+        floatingMini.addView(spaceRow)
+        outer.addView(floatingMini)
+
+        fun applyAlpha(percent: Int) {
+            floatingMini.alpha = (percent.coerceIn(35, 100) / 100f)
+        }
+        applyAlpha(initialAlphaPercent)
+
+        return FloatingPreviewHandle(container = outer, updateAlpha = ::applyAlpha)
     }
 
     private fun buildStyledPreviewKey(
@@ -767,10 +1687,12 @@ object KeyboardSettingsPickers {
         weight: Float,
         endMarginPx: Int,
         isAlwaysVisibleCard: Boolean = false,
+        isPrimaryKey: Boolean = false,
+        textSizeSp: Float = 13f,
     ): TextView = TextView(context).apply {
         text = label
-        textSize = 13f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        textSize = textSizeSp
+        typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         setTextColor(textColor)
         background = createStyledKeyDrawable(
@@ -781,6 +1703,7 @@ object KeyboardSettingsPickers {
             spec = spec,
             hasBorders = hasBorders,
             isAlwaysVisibleCard = isAlwaysVisibleCard,
+            isPrimaryKey = isPrimaryKey,
         )
         layoutParams = LinearLayout.LayoutParams(0, dp(context, 34), weight).apply {
             marginEnd = endMarginPx
@@ -795,13 +1718,14 @@ object KeyboardSettingsPickers {
         spec: OneUiPaletteSpec,
         hasBorders: Boolean,
         isAlwaysVisibleCard: Boolean,
+        isPrimaryKey: Boolean = false,
     ): Drawable {
         val style = if (spec.isHighContrast) OneUiKeyCapStyle.DEFAULT else spec.keyCapStyle
-        val radius = dp(
+        val radius = dpFloat(
             context,
             when (style) {
-                OneUiKeyCapStyle.PILL_FILLED, OneUiKeyCapStyle.PILL_OUTLINE -> 18
-                else -> 8
+                OneUiKeyCapStyle.PILL_FILLED, OneUiKeyCapStyle.PILL_OUTLINE -> 18f
+                else -> 6.5f
             },
         ).toFloat()
         val alphaPercent = if (spec.isHighContrast) 100 else spec.keyFillAlphaPercent.coerceIn(
@@ -809,9 +1733,33 @@ object KeyboardSettingsPickers {
             CustomThemeColors.MAX_ALPHA_PERCENT,
         )
         val effectivePercent = if (style == OneUiKeyCapStyle.GLASS) minOf(alphaPercent, 82) else alphaPercent
-        val alphaFill = if (effectivePercent >= 100) fill else {
-            ColorUtils.setAlphaComponent(fill, ((Color.alpha(fill) * effectivePercent) / 100f).toInt().coerceIn(0, 255))
+        fun applyAlpha(@ColorInt c: Int): Int = if (effectivePercent >= 100) c else {
+            ColorUtils.setAlphaComponent(c, ((Color.alpha(c) * effectivePercent) / 100f).toInt().coerceIn(0, 255))
         }
+
+        val alphaFill = applyAlpha(fill)
+        val gradientEnd = if (!spec.isHighContrast && isPrimaryKey && spec.keyFillGradientEnd != null && spec.keyFillGradientEnd != fill) {
+            applyAlpha(spec.keyFillGradientEnd!!)
+        } else {
+            null
+        }
+
+        fun makeFaceShape(solidOrStart: Int, end: Int?): GradientDrawable = if (end != null) {
+            GradientDrawable(
+                OneUiKeyboardColors.gradientOrientation(spec.gradientAngleDegrees),
+                intArrayOf(solidOrStart, end),
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+            }
+        } else {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(solidOrStart)
+            }
+        }
+
         val showBorder = when {
             spec.isHighContrast -> border != null && borderWidthDp > 0f
             style == OneUiKeyCapStyle.OUTLINE || style == OneUiKeyCapStyle.PILL_OUTLINE -> true
@@ -826,10 +1774,7 @@ object KeyboardSettingsPickers {
                     cornerRadius = radius
                     setColor(ColorUtils.blendARGB(fill, Color.BLACK, 0.32f))
                 }
-                val top = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radius
-                    setColor(alphaFill)
+                val top = makeFaceShape(alphaFill, gradientEnd).apply {
                     if (effectiveBorder != null && borderWidthDp > 0f) {
                         setStroke(dpFloat(context, borderWidthDp), effectiveBorder)
                     }
@@ -838,10 +1783,7 @@ object KeyboardSettingsPickers {
                     setLayerInset(1, 0, 0, 0, dpFloat(context, 1.5f))
                 }
             }
-            OneUiKeyCapStyle.GLASS -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = radius
-                setColor(alphaFill)
+            OneUiKeyCapStyle.GLASS -> makeFaceShape(alphaFill, gradientEnd).apply {
                 setStroke(dp(context, 1).coerceAtLeast(1), ColorUtils.setAlphaComponent(effectiveBorder ?: Color.WHITE, 72))
             }
             OneUiKeyCapStyle.BOTTOM_BORDER -> {
@@ -850,11 +1792,7 @@ object KeyboardSettingsPickers {
                     cornerRadius = radius
                     setColor(effectiveBorder ?: spec.accent)
                 }
-                val face = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radius
-                    setColor(alphaFill)
-                }
+                val face = makeFaceShape(alphaFill, gradientEnd)
                 LayerDrawable(arrayOf(bar, face)).apply {
                     setLayerInset(1, 0, 0, 0, dp(context, 2).coerceAtLeast(2))
                 }
@@ -867,13 +1805,18 @@ object KeyboardSettingsPickers {
             }
             OneUiKeyCapStyle.DEFAULT, OneUiKeyCapStyle.PILL_FILLED -> {
                 val borderlessDefault =
-                    !spec.isHighContrast && !hasBorders && style == OneUiKeyCapStyle.DEFAULT && !isAlwaysVisibleCard
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = radius
-                    setColor(if (borderlessDefault) Color.TRANSPARENT else alphaFill)
-                    if (!borderlessDefault && effectiveBorder != null && borderWidthDp > 0f) {
-                        setStroke(dpFloat(context, borderWidthDp), effectiveBorder)
+                    !spec.isHighContrast && !hasBorders && style == OneUiKeyCapStyle.DEFAULT && !isAlwaysVisibleCard && gradientEnd == null
+                if (borderlessDefault) {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radius
+                        setColor(Color.TRANSPARENT)
+                    }
+                } else {
+                    makeFaceShape(alphaFill, gradientEnd).apply {
+                        if (effectiveBorder != null && borderWidthDp > 0f) {
+                            setStroke(dpFloat(context, borderWidthDp), effectiveBorder)
+                        }
                     }
                 }
             }
@@ -891,14 +1834,14 @@ object KeyboardSettingsPickers {
             orientation = LinearLayout.HORIZONTAL
             background = OneUiComponents.roundedBg(
                 fillColor = ContextCompat.getColor(context, R.color.oneui_pill_surface),
-                radiusPx = dp(context, 24).toFloat(),
+                radiusPx = dp(context, 22).toFloat(),
                 strokeWidthPx = 1,
-                strokeColor = ContextCompat.getColor(context, R.color.oneui_card_border),
+                strokeColor = OneUiComponents.hairlineColor(context),
             )
             setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                marginStart = dp(context, 16)
-                marginEnd = dp(context, 16)
+                marginStart = dp(context, 24)
+                marginEnd = dp(context, 24)
                 bottomMargin = dp(context, 12)
             }
         }
@@ -911,11 +1854,11 @@ object KeyboardSettingsPickers {
                 text = label
                 textSize = 14f
                 gravity = Gravity.CENTER
-                typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (selected) Color.WHITE else primaryText)
-                setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
+                setPadding(dp(context, 12), dp(context, 9), dp(context, 12), dp(context, 9))
                 if (selected) {
-                    background = OneUiComponents.roundedBg(accent, dp(context, 20).toFloat())
+                    background = OneUiComponents.roundedBg(accent, dp(context, 18).toFloat())
                 }
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
                 isClickable = true
@@ -937,8 +1880,9 @@ object KeyboardSettingsPickers {
         onClick: () -> Unit,
     ): LinearLayout {
         val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
-        val surface = ContextCompat.getColor(context, R.color.oneui_card_surface)
-        val border = ContextCompat.getColor(context, R.color.oneui_card_border)
+        val neutralRing = ContextCompat.getColor(context, R.color.oneui_indicator_ring)
+        val surface = ContextCompat.getColor(context, R.color.oneui_pill_surface)
+        val hairline = OneUiComponents.hairlineColor(context)
         val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
 
         val chip = LinearLayout(context).apply {
@@ -946,9 +1890,9 @@ object KeyboardSettingsPickers {
             gravity = Gravity.CENTER_VERTICAL
             background = OneUiComponents.roundedBg(
                 fillColor = surface,
-                radiusPx = dp(context, 16).toFloat(),
+                radiusPx = dp(context, 14).toFloat(),
                 strokeWidthPx = dp(context, if (selected) 2 else 1).coerceAtLeast(1),
-                strokeColor = if (selected) accent else border,
+                strokeColor = if (selected) accent else hairline,
             )
             setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
             isClickable = true
@@ -963,7 +1907,7 @@ object KeyboardSettingsPickers {
         val sampleKey = TextView(context).apply {
             text = "A"
             textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(sampleSpec.keyText)
             background = createStyledKeyDrawable(
@@ -974,6 +1918,7 @@ object KeyboardSettingsPickers {
                 spec = sampleSpec,
                 hasBorders = true,
                 isAlwaysVisibleCard = true,
+                isPrimaryKey = true,
             )
             layoutParams = LinearLayout.LayoutParams(dp(context, 34), dp(context, 30)).apply {
                 marginEnd = dp(context, 10)
@@ -983,18 +1928,18 @@ object KeyboardSettingsPickers {
         val title = TextView(context).apply {
             text = KeyboardSettingsPolicy.keyCapStyleLabel(style)
             textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+            typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setTextColor(if (selected) accent else primaryText)
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         }
 
         chip.addView(sampleKey)
         chip.addView(title)
-        if (selected) {
-            chip.addView(checkmarkBadge(context, visible = true).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(context, 20), dp(context, 20))
-            })
+        val badge = buildCompactActiveBadge(context, selected).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(context, 20), dp(context, 20))
         }
+        paintCompactActiveBadge(badge, selected, accent, neutralRing)
+        chip.addView(badge)
         return chip
     }
 
@@ -1002,8 +1947,17 @@ object KeyboardSettingsPickers {
         context: Context,
         label: String,
         @ColorInt colorInt: Int,
+        @ColorInt gradientEndColor: Int? = null,
+        gradientAngleDegrees: Int = 0,
         onClick: () -> Unit,
     ): LinearLayout {
+        val endColor = if (gradientEndColor != null && gradientEndColor != colorInt) gradientEndColor else null
+        val hexCaption = if (endColor != null) {
+            "${KeyboardSettingsPolicy.formatHexColor(colorInt)} \u2192 ${KeyboardSettingsPolicy.formatHexColor(endColor)}"
+        } else {
+            KeyboardSettingsPolicy.formatHexColor(colorInt)
+        }
+
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1017,172 +1971,39 @@ object KeyboardSettingsPickers {
             }
         }
 
-        val textCol = buildTextColumn(context, label, KeyboardSettingsPolicy.formatHexColor(colorInt)).apply {
+        val textCol = buildTextColumn(context, label, hexCaption).apply {
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
                 marginEnd = dp(context, 16)
             }
         }
         val swatch = View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(colorInt)
-                setStroke(dp(context, 1).coerceAtLeast(1), OneUiComponents.hairlineColor(context))
+            background = if (endColor != null) {
+                GradientDrawable(
+                    OneUiKeyboardColors.gradientOrientation(gradientAngleDegrees),
+                    intArrayOf(colorInt, endColor),
+                ).apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(context, 14).toFloat()
+                    setStroke(dp(context, 1).coerceAtLeast(1), OneUiComponents.hairlineColor(context))
+                }
+            } else {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(colorInt)
+                    setStroke(dp(context, 1).coerceAtLeast(1), OneUiComponents.hairlineColor(context))
+                }
             }
-            layoutParams = LinearLayout.LayoutParams(dp(context, 28), dp(context, 28))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(context, if (endColor != null) 46 else 28),
+                dp(context, 28),
+            )
         }
         row.addView(textCol)
         row.addView(swatch)
         return row
     }
 
-    fun showColorSwatchDialog(
-        context: Context,
-        title: String,
-        @ColorInt initialColor: Int,
-        onApply: (Int) -> Unit,
-    ): AlertDialog {
-        var selectedColor = initialColor or 0xFF000000.toInt()
-        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
-        val secondaryText = OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
-        val dangerColor = ContextCompat.getColor(context, R.color.oneui_danger_red)
-        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
-
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 8))
-        }
-
-        val previewRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                bottomMargin = dp(context, 12)
-            }
-        }
-        val previewCircle = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(context, 34), dp(context, 34)).apply {
-                marginEnd = dp(context, 12)
-            }
-        }
-        val hexInput = EditText(context).apply {
-            setText(KeyboardSettingsPolicy.formatHexColor(selectedColor))
-            hint = "#RRGGBB"
-            textSize = 15f
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-            setTextColor(primaryText)
-            setHintTextColor(secondaryText)
-            background = OneUiComponents.flatUnderlineBg(context)
-            setPadding(dp(context, 4), dp(context, 8), dp(context, 4), dp(context, 8))
-            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
-        }
-        previewRow.addView(previewCircle)
-        previewRow.addView(hexInput)
-        root.addView(previewRow)
-
-        val errorView = TextView(context).apply {
-            text = "Enter a valid 6-digit hex color (e.g. #2563EB)"
-            textSize = 12f
-            setTextColor(dangerColor)
-            visibility = View.GONE
-            setPadding(0, 0, 0, dp(context, 8))
-        }
-        root.addView(errorView)
-
-        fun updatePreview(color: Int) {
-            previewCircle.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(color)
-                setStroke(dp(context, 1).coerceAtLeast(1), OneUiComponents.hairlineColor(context))
-            }
-        }
-        updatePreview(selectedColor)
-
-        val grid = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        var idx = 0
-        while (idx < PRESET_COLORS.size) {
-            val swatchRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                    bottomMargin = dp(context, 10)
-                }
-            }
-            for (col in 0 until 6) {
-                if (idx < PRESET_COLORS.size) {
-                    val preset = PRESET_COLORS[idx]
-                    val dotHolder = FrameLayout(context).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, dp(context, 40), 1f)
-                        isClickable = true
-                        isFocusable = true
-                    }
-                    val dot = View(context).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(preset)
-                            setStroke(
-                                dp(context, if (preset == selectedColor) 2 else 1).coerceAtLeast(1),
-                                if (preset == selectedColor) accent else OneUiComponents.hairlineColor(context),
-                            )
-                        }
-                        layoutParams = FrameLayout.LayoutParams(dp(context, 30), dp(context, 30), Gravity.CENTER)
-                    }
-                    dotHolder.addView(dot)
-                    dotHolder.setOnClickListener {
-                        UiTapHaptics.tick(dotHolder)
-                        selectedColor = preset
-                        hexInput.setText(KeyboardSettingsPolicy.formatHexColor(preset))
-                        hexInput.setSelection(hexInput.text.length)
-                        errorView.visibility = View.GONE
-                        updatePreview(preset)
-                    }
-                    swatchRow.addView(dotHolder)
-                    idx++
-                }
-            }
-            grid.addView(swatchRow)
-        }
-        root.addView(grid)
-
-        hexInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                val parsed = KeyboardSettingsPolicy.parseHexColor(s?.toString().orEmpty())
-                if (parsed != null) {
-                    selectedColor = parsed
-                    updatePreview(parsed)
-                    errorView.visibility = View.GONE
-                }
-            }
-        })
-
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(title)
-            .setView(ScrollView(context).apply { addView(root) })
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Apply", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { btn ->
-                val parsed = KeyboardSettingsPolicy.parseHexColor(hexInput.text?.toString().orEmpty())
-                if (parsed == null) {
-                    errorView.visibility = View.VISIBLE
-                    return@setOnClickListener
-                }
-                UiTapHaptics.tick(btn)
-                dialog.dismiss()
-                onApply(parsed)
-            }
-        }
-        dialog.show()
-        dialog.window?.setDimAmount(0.6f)
-        return dialog
-    }
-
-    fun buildSliderControl(
+    fun buildSliderControlWithHandle(
         context: Context,
         label: String,
         valueText: String,
@@ -1190,20 +2011,22 @@ object KeyboardSettingsPickers {
         max: Int,
         current: Int,
         enabled: Boolean = true,
+        description: String? = null,
         disabledNote: String? = null,
         stepDelta: Int = 5,
         formatValue: (Int) -> String = { "$it%" },
         onValueChanged: (Int) -> Unit,
-    ): LinearLayout {
+    ): SliderControlHandle {
         val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
         val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
         val secondaryText = OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
         val pillSurface = ContextCompat.getColor(context, R.color.oneui_pill_surface)
         val clamped = current.coerceIn(min, max)
+        var updatingSilently = false
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 24), dp(context, 16), dp(context, 24), dp(context, 16))
+            setPadding(dp(context, 24), dp(context, 14), dp(context, 24), dp(context, 14))
             alpha = if (enabled) 1f else 0.45f
         }
 
@@ -1211,25 +2034,35 @@ object KeyboardSettingsPickers {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                bottomMargin = dp(context, 8)
+                bottomMargin = dp(context, 4)
             }
         }
         headerRow.addView(TextView(context).apply {
             tag = "title"
             text = label
-            textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 16f
+            typeface = Typeface.DEFAULT
             setTextColor(primaryText)
             layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
         })
         val valueView = TextView(context).apply {
             text = valueText
             textSize = 15f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(accent)
         }
         headerRow.addView(valueView)
         container.addView(headerRow)
+
+        if (!description.isNullOrBlank()) {
+            container.addView(TextView(context).apply {
+                text = description
+                textSize = 13f
+                setLineSpacing(dp(context, 2).toFloat(), 1f)
+                setTextColor(secondaryText)
+                setPadding(0, 0, 0, dp(context, 8))
+            })
+        }
 
         val sliderRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1251,7 +2084,7 @@ object KeyboardSettingsPickers {
         fun stepButton(symbol: String, delta: Int): TextView = TextView(context).apply {
             text = symbol
             textSize = 18f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(primaryText)
             background = GradientDrawable().apply {
@@ -1276,6 +2109,7 @@ object KeyboardSettingsPickers {
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (updatingSilently) return
                 val value = (min + progress).coerceIn(min, max)
                 valueView.text = formatValue(value)
                 if (fromUser && enabled) {
@@ -1299,8 +2133,48 @@ object KeyboardSettingsPickers {
                 setPadding(0, dp(context, 8), 0, 0)
             })
         }
-        return container
+
+        return SliderControlHandle(
+            container = container,
+            seekBar = seekBar,
+            valueView = valueView,
+            setValueSilently = { target ->
+                val bounded = target.coerceIn(min, max)
+                updatingSilently = true
+                seekBar.progress = bounded - min
+                valueView.text = formatValue(bounded)
+                updatingSilently = false
+            },
+        )
     }
+
+    fun buildSliderControl(
+        context: Context,
+        label: String,
+        valueText: String,
+        min: Int,
+        max: Int,
+        current: Int,
+        enabled: Boolean = true,
+        description: String? = null,
+        disabledNote: String? = null,
+        stepDelta: Int = 5,
+        formatValue: (Int) -> String = { "$it%" },
+        onValueChanged: (Int) -> Unit,
+    ): LinearLayout = buildSliderControlWithHandle(
+        context = context,
+        label = label,
+        valueText = valueText,
+        min = min,
+        max = max,
+        current = current,
+        enabled = enabled,
+        description = description,
+        disabledNote = disabledNote,
+        stepDelta = stepDelta,
+        formatValue = formatValue,
+        onValueChanged = onValueChanged,
+    ).container
 
     fun buildPillButton(
         context: Context,
@@ -1316,7 +2190,7 @@ object KeyboardSettingsPickers {
             text = label
             textSize = 14f
             gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (primary) Color.WHITE else primaryText)
             background = OneUiComponents.roundedBg(
                 fillColor = if (primary) accent else pillSurface,
@@ -1338,55 +2212,80 @@ object KeyboardSettingsPickers {
         }
     }
 
-    fun buildLiveKeyboardPreviewCard(context: Context): LinearLayout {
-        val surface = ContextCompat.getColor(context, R.color.oneui_card_surface)
-        val border = ContextCompat.getColor(context, R.color.oneui_card_border)
+    /**
+     * Compact sticky bottom Test Keyboard bar pinned directly above the IME inset via
+     * [BaseSettingsActivity.setOneUiScreenContent]'s `bottomBar` parameter.
+     */
+    fun buildStickyTestKeyboardBar(context: Context): LinearLayout {
+        val canvasColor = ContextCompat.getColor(context, R.color.oneui_canvas)
         val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
         val secondaryText = OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
 
-        val card = LinearLayout(context).apply {
+        val bar = LinearLayout(context).apply {
+            tag = KeyboardSettingsActivity.TAG_STICKY_TEST_BAR
             orientation = LinearLayout.VERTICAL
-            background = OneUiComponents.roundedBg(
-                fillColor = surface,
-                radiusPx = dp(context, 24).toFloat(),
-                strokeWidthPx = dp(context, 1).coerceAtLeast(1),
-                strokeColor = border,
-            )
-            setPadding(dp(context, 20), dp(context, 16), dp(context, 20), dp(context, 16))
-            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                marginStart = dp(context, 16)
-                marginEnd = dp(context, 16)
-                bottomMargin = dp(context, 12)
-            }
+            setBackgroundColor(canvasColor)
+        }
+        bar.addView(OneUiComponents.hairlineDivider(context, insetStartDp = 0, insetEndDp = 0))
+
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 20), dp(context, 10), dp(context, 16), dp(context, 10))
         }
 
         val input = EditText(context).apply {
+            tag = KeyboardSettingsActivity.TAG_STICKY_TEST_INPUT
             hint = "Tap here to test keyboard\u2026"
             textSize = 15f
+            isSingleLine = true
             setTextColor(primaryText)
             setHintTextColor(secondaryText)
             background = OneUiComponents.flatUnderlineBg(context)
             setPadding(dp(context, 4), dp(context, 8), dp(context, 4), dp(context, 10))
-            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                bottomMargin = dp(context, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginEnd = dp(context, 12)
             }
         }
 
-        val showButton = buildPillButton(context, "Show keyboard", primary = true) {
-            input.requestFocus()
-            runCatching {
-                val imm = context.getSystemService(InputMethodManager::class.java)
-                imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        var imeVisible = false
+        lateinit var togglePill: TextView
+        togglePill = buildPillButton(context, "Show", primary = false) {
+            val imm = context.getSystemService(InputMethodManager::class.java)
+            if (imeVisible) {
+                runCatching { imm?.hideSoftInputFromWindow(input.windowToken, 0) }
+                input.clearFocus()
+                imeVisible = false
+                togglePill.text = "Show"
+            } else {
+                input.requestFocus()
+                runCatching { imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }
+                imeVisible = true
+                togglePill.text = "Hide"
             }
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LP_WRAP, LP_WRAP).apply {
-                gravity = Gravity.END
+            minWidth = dp(context, 72)
+        }
+
+        input.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                imeVisible = true
+                togglePill.text = "Hide"
             }
         }
 
-        card.addView(input)
-        card.addView(showButton)
-        return card
+        // Keep Show/Hide pill label synchronized with real IME inset visibility
+        ViewCompat.setOnApplyWindowInsetsListener(row) { _, insets ->
+            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            imeVisible = visible
+            togglePill.text = if (visible) "Hide" else "Show"
+            insets
+        }
+
+        row.addView(input)
+        row.addView(togglePill)
+        bar.addView(row)
+        return bar
     }
 
     fun showAddTextShortcutDialog(
@@ -1497,7 +2396,7 @@ object KeyboardSettingsPickers {
                 tag = "title"
                 text = title
                 textSize = 17f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                typeface = Typeface.DEFAULT
                 setTextColor(primaryText)
             })
             if (!subtitle.isNullOrBlank()) {

@@ -3,17 +3,20 @@ package com.trevornk.ramblr
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.widget.SwitchCompat
-import androidx.core.content.ContextCompat
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardPrefsMigration
@@ -25,15 +28,16 @@ import com.yeshua.rhemacadence.keyboard.OneUiKeyboardPalettes
 import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
+import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.ToolbarKey
 import kotlin.math.roundToInt
 
 /**
- * Dedicated Samsung One UI 9 / 9.5 Keyboard Settings screen in `:app`.
+ * Dedicated Rhema Cadence Keyboard Settings screen in `:app` (flat `#000000` hairline architecture).
  *
  * All preferences delegate to `:keyboard`'s [KeyboardSettingsController] and trigger live IME
- * reloads via [com.yeshua.rhemacadence.keyboard.RhemaLatinIME.requestLiveReload].
+ * reloads via [RhemaLatinIME.requestLiveReload].
  */
 class KeyboardSettingsActivity : BaseSettingsActivity() {
 
@@ -54,8 +58,17 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
     internal var currentPage: Page = Page.ROOT
         private set
+    internal var rootScrollY: Int = 0
+        private set
+    internal var renderCount: Int = 0
+        private set
+
     private var selectedThemeTab: Int = 0
+    private var hasRenderedCurrentPage: Boolean = false
+    private var skipNextOnResumeRefresh: Boolean = false
+    private var pendingRootScrollRestore: Boolean = false
     private var activeDialog: AlertDialog? = null
+    private var activeSheet: BottomSheetDialog? = null
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -73,35 +86,72 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             ?.let { name -> Page.entries.firstOrNull { it.name == name } }
         currentPage = restored ?: Page.ROOT
         selectedThemeTab = savedInstanceState?.getInt(STATE_THEME_TAB, 0) ?: 0
-        renderPage(currentPage)
+        rootScrollY = savedInstanceState?.getInt(STATE_ROOT_SCROLL_Y, 0) ?: 0
+        renderPage(currentPage, restoreRootScroll = (currentPage == Page.ROOT && rootScrollY > 0))
+        skipNextOnResumeRefresh = true
     }
 
     override fun onResume() {
         super.onResume()
-        renderPage(currentPage)
+        if (skipNextOnResumeRefresh) {
+            skipNextOnResumeRefresh = false
+            return
+        }
+        if (!hasRenderedCurrentPage) {
+            renderPage(currentPage, restoreRootScroll = (currentPage == Page.ROOT && rootScrollY > 0))
+        } else if (currentPage == Page.ROOT) {
+            // Preserve exact scroll offset while refreshing root subtitles/engine status on resume.
+            captureRootScrollY()
+            renderPage(Page.ROOT, restoreRootScroll = true)
+        }
+    }
+
+    override fun onPause() {
+        captureRootScrollY()
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        captureRootScrollY()
         super.onSaveInstanceState(outState)
         outState.putString(STATE_PAGE, currentPage.name)
         outState.putInt(STATE_THEME_TAB, selectedThemeTab)
+        outState.putInt(STATE_ROOT_SCROLL_Y, rootScrollY)
     }
 
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        activeSheet?.dismiss()
+        activeSheet = null
         super.onDestroy()
     }
 
+    private fun captureRootScrollY() {
+        if (currentPage == Page.ROOT && !pendingRootScrollRestore) {
+            activeOneUiScrollView?.let { sv ->
+                if (sv.height > 0 || sv.scrollY > 0) {
+                    rootScrollY = sv.scrollY
+                }
+            }
+        }
+    }
+
     private fun navigateTo(page: Page) {
+        if (currentPage == Page.ROOT && page != Page.ROOT) {
+            captureRootScrollY()
+        }
         currentPage = page
-        renderPage(page)
+        renderPage(page, restoreRootScroll = false)
     }
 
     internal fun navigateBack() {
         if (currentPage != Page.ROOT) {
+            if (currentPage == Page.SIZE_AND_TRANSPARENCY) {
+                RhemaLatinIME.requestResizeMode(false)
+            }
             currentPage = Page.ROOT
-            renderPage(Page.ROOT)
+            renderPage(Page.ROOT, restoreRootScroll = true)
         } else {
             finish()
         }
@@ -112,8 +162,29 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         activeDialog = dialog
     }
 
-    private fun renderPage(page: Page) {
+    private fun showManagedSheet(sheet: BottomSheetDialog) {
+        activeSheet?.dismiss()
+        activeSheet = sheet
+    }
+
+    private fun isSystemNight(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun addFlatRows(container: LinearLayout, rows: List<View>) {
+        rows.forEachIndexed { idx, row ->
+            container.addView(row)
+            if (idx < rows.lastIndex) {
+                container.addView(hairlineDivider(24, 24))
+            }
+        }
+    }
+
+    private fun renderPage(page: Page, restoreRootScroll: Boolean = false) {
         backCallback.isEnabled = (page != Page.ROOT)
+        renderCount++
+        hasRenderedCurrentPage = true
+
         val content: View = when (page) {
             Page.ROOT -> buildRootContent()
             Page.TEXT_SHORTCUTS -> buildTextShortcutsContent()
@@ -128,136 +199,150 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             Page.SWIPE_CONTROLS -> buildSwipeControlsContent()
             Page.RESET -> buildResetContent()
         }
+
+        val stickyBottomBar: View? = when (page) {
+            Page.HIGH_CONTRAST, Page.THEME, Page.FONT_SIZE ->
+                KeyboardSettingsPickers.buildStickyTestKeyboardBar(this)
+            else -> null
+        }
+
         setOneUiScreenContent(
             title = page.title,
             showBack = true,
             icon = if (page == Page.ROOT) R.drawable.ic_settings_keyboard else null,
             content = content,
             onBack = { navigateBack() },
+            bottomBar = stickyBottomBar,
         )
+
+        if (page == Page.ROOT && restoreRootScroll && rootScrollY > 0) {
+            val savedY = rootScrollY
+            pendingRootScrollRestore = true
+            activeOneUiScrollView?.let { sv ->
+                fun applySavedScroll(): Boolean {
+                    if (sv.childCount > 0 && sv.getChildAt(0).height > 0) {
+                        sv.scrollTo(0, savedY)
+                        pendingRootScrollRestore = false
+                        return true
+                    }
+                    return false
+                }
+                sv.post { applySavedScroll() }
+                sv.viewTreeObserver.addOnGlobalLayoutListener(
+                    object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                        override fun onGlobalLayout() {
+                            if (applySavedScroll() && sv.viewTreeObserver.isAlive) {
+                                sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                            }
+                        }
+                    },
+                )
+            }
+        } else {
+            pendingRootScrollRestore = false
+        }
     }
 
-    // ---- Root screen ----
+    // ---- Root screen (flat #000000 hairline architecture matching MainActivity & CloudProviderActivity) ----
 
     private fun buildRootContent(): LinearLayout {
         val root = vertical(0, 0)
 
         // 1. Languages and types
         root.addView(sectionHeader("Languages and types"))
-        val langCard = oneUiCard()
-        val langRows = linkedMapOf<String, LinearLayout>()
+        val langHandles = linkedMapOf<String, KeyboardSettingsPickers.SelectableRowHandle>()
         val activeLang = KeyboardSettingsController.getActiveLanguageTag(this)
         val languages = listOf("en-GB", "en-US")
 
-        fun updateLanguageDots(selectedTag: String) {
-            langRows.forEach { (tag, row) ->
-                val selected = tag.equals(selectedTag, ignoreCase = true)
-                row.findViewWithTag<FrameLayout>("selected")?.let { dot ->
-                    OneUiComponents.setSelectionDotChecked(dot, selected)
-                }
-                row.findViewWithTag<FrameLayout>("unselected")?.let { dot ->
-                    OneUiComponents.setSelectionDotChecked(dot, selected)
-                }
-                row.findViewWithTag<TextView>("title")?.apply {
-                    setTextColor(
-                        if (selected) attrColor(com.google.android.material.R.attr.colorPrimary)
-                        else attrColor(android.R.attr.textColorPrimary),
-                    )
-                    typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
-                }
-            }
-        }
-
-        languages.forEachIndexed { idx, tag ->
+        val langRows = languages.map { tag ->
             val selected = tag.equals(activeLang, ignoreCase = true)
-            val row = KeyboardSettingsPickers.selectableRow(
+            val handle = KeyboardSettingsPickers.selectableRowWithHandle(
                 context = this,
                 title = KeyboardSettingsPolicy.languageLabel(tag),
                 subtitle = "QWERTY",
                 selected = selected,
+                icon = R.drawable.ic_kb_settings_language,
             ) {
                 KeyboardSettingsController.setActiveLanguageTag(this, tag)
-                updateLanguageDots(tag)
+                langHandles.forEach { (k, h) ->
+                    h.setSelectedState(k.equals(tag, ignoreCase = true))
+                }
             }
-            langRows[tag] = row
-            langCard.addView(row)
-            if (idx < languages.lastIndex) langCard.addView(hairlineDivider())
+            langHandles[tag] = handle
+            handle.row
         }
-        root.addView(langCard)
+        addFlatRows(root, langRows)
 
         // 2. Smart typing
         root.addView(sectionHeader("Smart typing"))
-        val smartCard = oneUiCard()
-
         val (predictiveRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Predictive text",
             subtitle = "Show word suggestions above the keyboard while typing",
             checked = KeyboardSettingsController.isShowSuggestionsEnabled(this),
+            icon = R.drawable.ic_settings_auto_awesome,
             switchTag = TAG_PREDICTIVE_TEXT_SWITCH,
         ) { enabled ->
             KeyboardSettingsController.setShowSuggestionsEnabled(this, enabled)
         }
-        smartCard.addView(predictiveRow)
-        smartCard.addView(hairlineDivider())
 
         val (autoReplaceRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Auto replace",
             subtitle = "Automatically replace mistyped words when pressing Space",
             checked = KeyboardSettingsController.isAutoCorrectEnabled(this),
+            icon = R.drawable.ic_kb_settings_autocorrect,
             switchTag = TAG_AUTO_REPLACE_SWITCH,
         ) { enabled ->
             KeyboardSettingsController.setAutoCorrectEnabled(this, enabled)
         }
-        smartCard.addView(autoReplaceRow)
-        smartCard.addView(hairlineDivider())
 
         val (nextWordRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Next-word predictions",
             subtitle = "Suggest the next word based on previous words",
             checked = KeyboardSettingsController.isNextWordPredictionEnabled(this),
+            icon = R.drawable.ic_kb_settings_next_word,
         ) { enabled ->
             KeyboardSettingsController.setNextWordPredictionEnabled(this, enabled)
         }
-        smartCard.addView(nextWordRow)
-        smartCard.addView(hairlineDivider())
 
         val (suggestEmojiRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Suggest emojis",
             subtitle = "Offer matching emojis in the suggestion strip",
             checked = KeyboardSettingsController.isSuggestEmojisEnabled(this),
+            icon = R.drawable.ic_kb_settings_emoji,
         ) { enabled ->
             KeyboardSettingsController.setSuggestEmojisEnabled(this, enabled)
         }
-        smartCard.addView(suggestEmojiRow)
-        smartCard.addView(hairlineDivider())
 
-        smartCard.addView(
-            settingsRow(
-                title = "Text shortcuts",
-                subtitle = "Manage personal words and expansion shortcuts",
-            ) {
-                navigateTo(Page.TEXT_SHORTCUTS)
-            },
-        )
-        smartCard.addView(hairlineDivider())
+        val shortcutsRow = settingsRow(
+            title = "Text shortcuts",
+            subtitle = "Manage personal words and expansion shortcuts",
+            icon = R.drawable.ic_settings_menu_book,
+        ) {
+            navigateTo(Page.TEXT_SHORTCUTS)
+        }
 
-        smartCard.addView(
-            settingsRow(
-                title = "More typing options",
-                subtitle = "Auto capitalise, double-space full stop, auto spacing",
-            ) {
-                navigateTo(Page.MORE_TYPING_OPTIONS)
-            },
+        val confidenceLabel = KeyboardSettingsPolicy.autoCorrectConfidenceLabel(
+            KeyboardSettingsController.getAutoCorrectConfidenceTier(this),
         )
-        root.addView(smartCard)
+        val moreTypingRow = settingsRow(
+            title = "More typing options",
+            subtitle = "Confidence: $confidenceLabel \u00b7 Backspace undo, auto capitalise, auto spacing",
+            icon = R.drawable.ic_settings_tune,
+        ) {
+            navigateTo(Page.MORE_TYPING_OPTIONS)
+        }
+
+        addFlatRows(
+            root,
+            listOf(predictiveRow, autoReplaceRow, nextWordRow, suggestEmojiRow, shortcutsRow, moreTypingRow),
+        )
 
         // 3. Style and layout
         root.addView(sectionHeader("Style and layout"))
-        val styleCard = oneUiCard()
 
         fun toolbarSubtitle(): String {
             val enabled = KeyboardSettingsController.isToolbarEnabled(this)
@@ -271,6 +356,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             title = "Keyboard toolbar",
             subtitle = toolbarSubtitle(),
             checked = KeyboardSettingsController.isToolbarEnabled(this),
+            icon = R.drawable.ic_kb_settings_toolbar,
             onRowClick = { navigateTo(Page.TOOLBAR) },
             onToggle = { enabled ->
                 KeyboardSettingsController.setToolbarEnabled(this, enabled)
@@ -278,8 +364,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             },
         )
         toolbarRow = builtToolbarRow
-        styleCard.addView(toolbarRow)
-        styleCard.addView(hairlineDivider())
 
         fun highContrastSubtitle(): String {
             val enabled = KeyboardSettingsController.isHighContrastEnabled(this)
@@ -307,6 +391,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             title = "High contrast keyboard",
             subtitle = highContrastSubtitle(),
             checked = KeyboardSettingsController.isHighContrastEnabled(this),
+            icon = R.drawable.ic_kb_settings_contrast,
             switchTag = TAG_HIGH_CONTRAST_SWITCH,
             onRowClick = { navigateTo(Page.HIGH_CONTRAST) },
             onToggle = { enabled ->
@@ -316,8 +401,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             },
         )
         hcRow = builtHcRow
-        styleCard.addView(hcRow)
-        styleCard.addView(hairlineDivider())
 
         themeRow = settingsRow(
             title = "Theme",
@@ -325,6 +408,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 KeyboardSettingsController.isHighContrastEnabled(this),
                 KeyboardSettingsController.getThemeMode(this),
             ),
+            icon = R.drawable.ic_kb_settings_theme,
         ) {
             if (KeyboardSettingsController.isHighContrastEnabled(this)) return@settingsRow
             navigateTo(Page.THEME)
@@ -332,74 +416,66 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             tag = TAG_THEME_ROW
         }
         refreshThemeRow()
-        styleCard.addView(themeRow)
-        styleCard.addView(hairlineDivider())
 
         val portraitMode = KeyboardSettingsController.getPortraitMode(this)
         val landscapeMode = KeyboardSettingsController.getLandscapeMode(this)
-        styleCard.addView(
-            settingsRow(
-                title = "Mode",
-                subtitle = "${KeyboardSettingsPolicy.portraitModeLabel(portraitMode)} / ${KeyboardSettingsPolicy.landscapeModeLabel(landscapeMode)}",
-            ) {
-                navigateTo(Page.MODE)
-            },
-        )
-        styleCard.addView(hairlineDivider())
+        val modeRow = settingsRow(
+            title = "Mode",
+            subtitle = "${KeyboardSettingsPolicy.portraitModeLabel(portraitMode)} / ${KeyboardSettingsPolicy.landscapeModeLabel(landscapeMode)}",
+            icon = R.drawable.ic_kb_settings_mode,
+        ) {
+            navigateTo(Page.MODE)
+        }
 
         val heightPct = (KeyboardSettingsController.getKeyboardHeightScale(this) * 100f).roundToInt()
-        val alphaPct = KeyboardSettingsController.getKeyFillAlphaPercent(this)
-        styleCard.addView(
-            settingsRow(
-                title = "Size and transparency",
-                subtitle = "Height $heightPct% \u00b7 Key transparency $alphaPct%",
-            ) {
-                navigateTo(Page.SIZE_AND_TRANSPARENCY)
-            },
-        )
-        styleCard.addView(hairlineDivider())
+        val floatingAlphaPct = KeyboardSettingsController.getFloatingAlphaPercent(this)
+        val sizeRow = settingsRow(
+            title = "Size and transparency",
+            subtitle = "Height $heightPct% \u00b7 Floating opacity $floatingAlphaPct%",
+            icon = R.drawable.ic_kb_settings_size,
+        ) {
+            navigateTo(Page.SIZE_AND_TRANSPARENCY)
+        }
 
         val numRowLabel = if (KeyboardSettingsController.isNumberRowEnabled(this)) "Number keys on" else "Number keys off"
         val bordersLabel = if (KeyboardSettingsController.isKeyBordersEnabled(this)) "Borders on" else "Borders off"
-        styleCard.addView(
-            settingsRow(
-                title = "Layout",
-                subtitle = "$numRowLabel \u00b7 $bordersLabel",
-            ) {
-                navigateTo(Page.LAYOUT)
-            },
-        )
-        styleCard.addView(hairlineDivider())
+        val layoutRow = settingsRow(
+            title = "Layout",
+            subtitle = "$numRowLabel \u00b7 $bordersLabel",
+            icon = R.drawable.ic_kb_settings_layout,
+        ) {
+            navigateTo(Page.LAYOUT)
+        }
 
         val fontPct = (KeyboardSettingsController.getFontSizeScale(this) * 100f).roundToInt()
-        styleCard.addView(
-            settingsRow(
-                title = "Font size",
-                subtitle = "$fontPct%",
-            ) {
-                navigateTo(Page.FONT_SIZE)
-            },
+        val fontSizeRow = settingsRow(
+            title = "Font size",
+            subtitle = "$fontPct%",
+            icon = R.drawable.ic_kb_settings_font_size,
+        ) {
+            navigateTo(Page.FONT_SIZE)
+        }
+
+        addFlatRows(
+            root,
+            listOf(toolbarRow, hcRow, themeRow, modeRow, sizeRow, layoutRow, fontSizeRow),
         )
-        root.addView(styleCard)
 
         // 4. Swipe, touch, and feedback
         root.addView(sectionHeader("Swipe, touch, and feedback"))
-        val feedbackCard = oneUiCard()
 
         val swipeSubtitle = if (KeyboardSettingsController.isSpacebarCursorControlEnabled(this)) {
             "Cursor control"
         } else {
             "None"
         }
-        feedbackCard.addView(
-            settingsRow(
-                title = "Keyboard swipe controls",
-                subtitle = swipeSubtitle,
-            ) {
-                navigateTo(Page.SWIPE_CONTROLS)
-            },
-        )
-        feedbackCard.addView(hairlineDivider())
+        val swipeRow = settingsRow(
+            title = "Keyboard swipe controls",
+            subtitle = swipeSubtitle,
+            icon = R.drawable.ic_kb_settings_swipe,
+        ) {
+            navigateTo(Page.SWIPE_CONTROLS)
+        }
 
         val delayOptions = listOf(
             200 to "Short (0.2 seconds)",
@@ -412,6 +488,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             subtitle = KeyboardSettingsPolicy.touchAndHoldLabel(
                 KeyboardSettingsController.getTouchAndHoldDelayMs(this),
             ),
+            icon = R.drawable.ic_settings_touch_app,
         ) {
             val currentDelay = KeyboardSettingsController.getTouchAndHoldDelayMs(this)
             val checkedIndex = when {
@@ -432,68 +509,52 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 },
             )
         }
-        feedbackCard.addView(delayRow)
-        feedbackCard.addView(hairlineDivider())
 
         val (vibrateRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Key-press vibration",
             subtitle = "Vibrate when tapping keys",
             checked = KeyboardSettingsController.isVibrationEnabled(this),
+            icon = R.drawable.ic_kb_settings_vibration,
         ) { enabled ->
             KeyboardSettingsController.setVibrationEnabled(this, enabled)
         }
-        feedbackCard.addView(vibrateRow)
-        feedbackCard.addView(hairlineDivider())
 
         val (soundRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Key-press sound",
             subtitle = "Play sound when tapping keys",
             checked = KeyboardSettingsController.isSoundEnabled(this),
+            icon = R.drawable.ic_kb_settings_sound,
         ) { enabled ->
             KeyboardSettingsController.setSoundEnabled(this, enabled)
         }
-        feedbackCard.addView(soundRow)
-        root.addView(feedbackCard)
 
-        // 5. Reset
+        addFlatRows(root, listOf(swipeRow, delayRow, vibrateRow, soundRow))
+
+        // 5. Reset & elevated Keyboard engine status row
         root.addView(sectionHeader("Reset"))
-        val resetCard = oneUiCard()
-        resetCard.addView(
-            settingsRow(
-                title = "Reset to default settings",
-                subtitle = "Restore keyboard preferences or erase learned words",
-            ) {
-                navigateTo(Page.RESET)
-            },
-        )
-        root.addView(resetCard)
-
-        // 6. Compact 1-line engine status footer
-        val engineStatus = RhemaKeyboardBridgeStub.getCurrentEngineStatus()
-        val footer = TextView(this).apply {
-            tag = TAG_ENGINE_STATUS_FOOTER
-            text = engineStatus.toFooterSummary()
-            textSize = 12f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(attrColor(android.R.attr.textColorSecondary))
-            setPadding(dp(24), dp(8), dp(24), dp(12))
-            isClickable = true
-            isFocusable = true
-            OneUiComponents.applySelectableRipple(this)
-            setOnClickListener {
-                UiTapHaptics.tick(this)
-                showManagedDialog(
-                    KeyboardSettingsPickers.showEngineStatusDialog(
-                        this@KeyboardSettingsActivity,
-                        RhemaKeyboardBridgeStub.getCurrentEngineStatus(),
-                    ),
-                )
-            }
+        val resetRow = settingsRow(
+            title = "Reset to default settings",
+            subtitle = "Restore keyboard preferences or erase learned words",
+            icon = R.drawable.ic_kb_settings_reset,
+        ) {
+            navigateTo(Page.RESET)
         }
-        root.addView(footer)
+
+        val engineRow = KeyboardSettingsPickers.buildEngineStatusRow(
+            context = this,
+            status = RhemaKeyboardBridgeStub.getCurrentEngineStatus(),
+        ) {
+            showManagedDialog(
+                KeyboardSettingsPickers.showEngineStatusDialog(
+                    this@KeyboardSettingsActivity,
+                    RhemaKeyboardBridgeStub.getCurrentEngineStatus(),
+                ),
+            )
+        }
+
+        addFlatRows(root, listOf(resetRow, engineRow))
 
         return root
     }
@@ -506,8 +567,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             explainer("Words and shortcuts saved here appear in suggestions across your apps."),
         )
 
-        val addCard = oneUiCard()
-        addCard.addView(
+        root.addView(
             OneUiComponents.flatActionRow(
                 context = this,
                 label = "+ Add text shortcut",
@@ -528,13 +588,11 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 )
             },
         )
-        root.addView(addCard)
 
         root.addView(sectionHeader("Saved entries"))
-        val listCard = oneUiCard()
         when (val result = PersonalDictionaryHelper.loadEntries(this)) {
             is PersonalDictionaryHelper.DictionaryResult.Unavailable -> {
-                listCard.addView(
+                root.addView(
                     settingsRow(
                         title = "Personal dictionary unavailable",
                         subtitle = result.reason,
@@ -543,14 +601,14 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             }
             is PersonalDictionaryHelper.DictionaryResult.Loaded -> {
                 if (result.entries.isEmpty()) {
-                    listCard.addView(
+                    root.addView(
                         settingsRow(
                             title = "No text shortcuts yet",
                             subtitle = "Tap \"+ Add text shortcut\" above to create one.",
                         ),
                     )
                 } else {
-                    result.entries.forEachIndexed { idx, entry ->
+                    val entryRows = result.entries.map { entry ->
                         val sub = buildString {
                             if (!entry.shortcut.isNullOrBlank()) {
                                 append("Shortcut: ${entry.shortcut}")
@@ -561,36 +619,63 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                                 append(" \u00b7 ${entry.locale}")
                             }
                         }
-                        listCard.addView(
-                            settingsRow(
-                                title = entry.word,
-                                subtitle = sub,
-                            ) {
-                                val dialog = AlertDialog.Builder(this)
-                                    .setTitle("Delete shortcut?")
-                                    .setMessage("Remove \"${entry.word}\" from your personal dictionary?")
-                                    .setNegativeButton("Cancel", null)
-                                    .setPositiveButton("Delete") { _, _ ->
-                                        val deleted = PersonalDictionaryHelper.deleteEntry(this, entry)
-                                        toast(if (deleted) "Deleted \"${entry.word}\"" else "Could not delete entry")
-                                        renderPage(Page.TEXT_SHORTCUTS)
-                                    }
-                                    .show()
-                                showManagedDialog(dialog)
-                            },
-                        )
-                        if (idx < result.entries.lastIndex) listCard.addView(hairlineDivider())
+                        settingsRow(
+                            title = entry.word,
+                            subtitle = sub,
+                        ) {
+                            val dialog = AlertDialog.Builder(this)
+                                .setTitle("Delete shortcut?")
+                                .setMessage("Remove \"${entry.word}\" from your personal dictionary?")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Delete") { _, _ ->
+                                    val deleted = PersonalDictionaryHelper.deleteEntry(this, entry)
+                                    toast(if (deleted) "Deleted \"${entry.word}\"" else "Could not delete entry")
+                                    renderPage(Page.TEXT_SHORTCUTS)
+                                }
+                                .show()
+                            showManagedDialog(dialog)
+                        }
                     }
+                    addFlatRows(root, entryRows)
                 }
             }
         }
-        root.addView(listCard)
         return root
     }
 
     private fun buildMoreTypingOptionsContent(): LinearLayout {
         val root = vertical(0, 0)
-        val card = oneUiCard()
+
+        // K2.4A: 3-tier Auto-correction confidence (Modest / Balanced / Aggressive)
+        root.addView(sectionHeader("Auto-correction confidence"))
+        val activeTier = KeyboardSettingsController.getAutoCorrectConfidenceTier(this)
+        val tierHandles = linkedMapOf<AutoCorrectConfidenceTier, KeyboardSettingsPickers.SelectableRowHandle>()
+        val tierRows = AutoCorrectConfidenceTier.entries.map { tier ->
+            val handle = KeyboardSettingsPickers.selectableRowWithHandle(
+                context = this,
+                title = KeyboardSettingsPolicy.autoCorrectConfidenceLabel(tier),
+                subtitle = KeyboardSettingsPolicy.autoCorrectConfidenceDescription(tier),
+                selected = tier == activeTier,
+            ) {
+                KeyboardSettingsController.setAutoCorrectConfidenceTier(this, tier)
+                tierHandles.forEach { (t, h) -> h.setSelectedState(t == tier) }
+            }
+            tierHandles[tier] = handle
+            handle.row
+        }
+        addFlatRows(root, tierRows)
+
+        root.addView(sectionHeader("Typing behaviour"))
+
+        val (backspaceRow, _) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Backspace reverts autocorrect",
+            subtitle = "Press Backspace immediately after an auto-replacement to restore what you typed",
+            checked = KeyboardSettingsController.isBackspaceRevertsAutocorrectEnabled(this),
+            switchTag = TAG_BACKSPACE_REVERTS_SWITCH,
+        ) { enabled ->
+            KeyboardSettingsController.setBackspaceRevertsAutocorrectEnabled(this, enabled)
+        }
 
         val (autoCapRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -600,8 +685,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setAutoCapEnabled(this, enabled)
         }
-        card.addView(autoCapRow)
-        card.addView(hairlineDivider())
 
         val (doubleSpaceRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -611,8 +694,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setDoubleSpacePeriodEnabled(this, enabled)
         }
-        card.addView(doubleSpaceRow)
-        card.addView(hairlineDivider())
 
         val (autoSpaceRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -622,35 +703,31 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setAutoSpacingEnabled(this, enabled)
         }
-        card.addView(autoSpaceRow)
 
-        root.addView(card)
+        addFlatRows(root, listOf(backspaceRow, autoCapRow, doubleSpaceRow, autoSpaceRow))
         return root
     }
 
     private fun buildToolbarContent(): LinearLayout {
         val root = vertical(0, 0)
-        val masterCard = oneUiCard()
         val (masterRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Show keyboard toolbar",
-            subtitle = "Display quick-access tool icons above the keyboard",
+            subtitle = "Display quick-access tool icons beside the left Tools pill",
             checked = KeyboardSettingsController.isToolbarEnabled(this),
         ) { enabled ->
             KeyboardSettingsController.setToolbarEnabled(this, enabled)
         }
-        masterCard.addView(masterRow)
-        root.addView(masterCard)
+        root.addView(masterRow)
 
         val selectedKeys = KeyboardSettingsController.getToolbarKeys(this).toMutableList()
         val counterHeader = sectionHeader("Toolbar icons (${selectedKeys.size} / $MAX_TOOLBAR_ICONS selected)")
         root.addView(counterHeader)
 
         val available = KeyboardSettingsController.getAvailableToolbarKeys()
-        val card = oneUiCard()
-        available.forEachIndexed { idx, key ->
-            var rowRef: LinearLayout? = null
-            val row = KeyboardSettingsPickers.selectableRow(
+        val keyRows = available.map { key ->
+            lateinit var handle: KeyboardSettingsPickers.SelectableRowHandle
+            handle = KeyboardSettingsPickers.selectableRowWithHandle(
                 context = this,
                 title = KeyboardSettingsPolicy.toolbarKeyLabel(key),
                 subtitle = null,
@@ -663,37 +740,24 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 } else {
                     if (selectedKeys.size >= MAX_TOOLBAR_ICONS) {
                         toast("You can select up to $MAX_TOOLBAR_ICONS toolbar icons.")
-                        return@selectableRow
+                        return@selectableRowWithHandle
                     }
                     selectedKeys.add(key)
                     nowSelected = true
                 }
                 KeyboardSettingsController.setToolbarKeys(this, selectedKeys)
                 counterHeader.text = "Toolbar icons (${selectedKeys.size} / $MAX_TOOLBAR_ICONS selected)"
-                rowRef?.let { r ->
-                    r.findViewWithTag<FrameLayout>("selected")?.let { OneUiComponents.setSelectionDotChecked(it, nowSelected) }
-                    r.findViewWithTag<FrameLayout>("unselected")?.let { OneUiComponents.setSelectionDotChecked(it, nowSelected) }
-                    r.findViewWithTag<TextView>("title")?.apply {
-                        setTextColor(
-                            if (nowSelected) attrColor(com.google.android.material.R.attr.colorPrimary)
-                            else attrColor(android.R.attr.textColorPrimary),
-                        )
-                        typeface = Typeface.create("sans-serif-medium", if (nowSelected) Typeface.BOLD else Typeface.NORMAL)
-                    }
-                }
+                handle.setSelectedState(nowSelected)
             }
-            rowRef = row
-            card.addView(row)
-            if (idx < available.lastIndex) card.addView(hairlineDivider())
+            handle.row
         }
-        root.addView(card)
+        addFlatRows(root, keyRows)
         return root
     }
 
     private fun buildHighContrastContent(): LinearLayout {
         val root = vertical(0, 0)
 
-        val toggleCard = oneUiCard()
         val (hcRow, hcSwitch) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "High contrast keyboard",
@@ -701,20 +765,21 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             checked = KeyboardSettingsController.isHighContrastEnabled(this),
             switchTag = TAG_HIGH_CONTRAST_SWITCH,
         ) { enabled ->
+            // In-place update only: never call renderPage() so an open test keyboard never closes.
             KeyboardSettingsController.setHighContrastEnabled(this, enabled)
-            renderPage(Page.HIGH_CONTRAST)
         }
-        toggleCard.addView(hcRow)
-        root.addView(toggleCard)
+        root.addView(hcRow)
 
         root.addView(sectionHeader("High-contrast palettes"))
         val currentPalette = KeyboardSettingsController.getHighContrastPalette(this)
         val palettes = HighContrastPalette.entries
+        val tileHandles = linkedMapOf<HighContrastPalette, KeyboardSettingsPickers.HighContrastTileHandle>()
+
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                marginStart = dp(16)
-                marginEnd = dp(16)
+                marginStart = dp(20)
+                marginEnd = dp(20)
                 bottomMargin = dp(12)
             }
         }
@@ -729,32 +794,31 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             for (col in 0 until 2) {
                 if (idx < palettes.size) {
                     val palette = palettes[idx]
-                    val tile = KeyboardSettingsPickers.buildHighContrastTile(
+                    val handle = KeyboardSettingsPickers.buildHighContrastTileWithHandle(
                         context = this,
                         palette = palette,
                         spec = OneUiKeyboardPalettes.highContrastSpec(palette),
                         selected = palette == currentPalette,
                     ) {
+                        // In-place selection update: never calls renderPage() so open IME stays visible.
                         KeyboardSettingsController.setHighContrastPalette(this, palette)
                         if (!hcSwitch.isChecked) {
+                            hcSwitch.isChecked = true
                             KeyboardSettingsController.setHighContrastEnabled(this, true)
                         }
-                        renderPage(Page.HIGH_CONTRAST)
-                    }.apply {
-                        layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
-                            if (col == 0) marginEnd = dp(10)
-                        }
+                        tileHandles.forEach { (p, h) -> h.updateSelected(p == palette) }
                     }
-                    row.addView(tile)
+                    tileHandles[palette] = handle
+                    handle.tile.layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                        if (col == 0) marginEnd = dp(10)
+                    }
+                    row.addView(handle.tile)
                     idx++
                 }
             }
             grid.addView(row)
         }
         root.addView(grid)
-
-        root.addView(sectionHeader("Test keyboard"))
-        root.addView(KeyboardSettingsPickers.buildLiveKeyboardPreviewCard(this))
         return root
     }
 
@@ -762,65 +826,110 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val root = vertical(0, 0)
 
         val previewHost = FrameLayout(this)
+        val tileHandles = linkedMapOf<OneUiThemeMode, KeyboardSettingsPickers.ThemeModeTileHandle>()
         lateinit var refreshPreview: () -> Unit
-
-        val modeCard = oneUiCard()
-        val modes = OneUiThemeMode.entries
-        val modeRows = linkedMapOf<OneUiThemeMode, LinearLayout>()
-
-        fun updateModeSelection(selectedMode: OneUiThemeMode) {
-            modeRows.forEach { (mode, row) ->
-                val selected = mode == selectedMode
-                row.findViewWithTag<FrameLayout>("selected")?.let { OneUiComponents.setSelectionDotChecked(it, selected) }
-                row.findViewWithTag<FrameLayout>("unselected")?.let { OneUiComponents.setSelectionDotChecked(it, selected) }
-                row.findViewWithTag<TextView>("title")?.apply {
-                    setTextColor(
-                        if (selected) attrColor(com.google.android.material.R.attr.colorPrimary)
-                        else attrColor(android.R.attr.textColorPrimary),
-                    )
-                    typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
-                }
-            }
-        }
-
-        val activeMode = KeyboardSettingsController.getThemeMode(this)
-        modes.forEachIndexed { idx, mode ->
-            val row = KeyboardSettingsPickers.selectableRow(
-                context = this,
-                title = KeyboardSettingsPolicy.themeModeLabel(mode),
-                subtitle = if (mode == OneUiThemeMode.CUSTOM) "Customize key colors, key cap styles, and transparency below" else null,
-                selected = mode == activeMode,
-            ) {
-                KeyboardSettingsController.setThemeMode(this, mode)
-                updateModeSelection(mode)
-                refreshPreview()
-            }
-            modeRows[mode] = row
-            modeCard.addView(row)
-            if (idx < modes.lastIndex) modeCard.addView(hairlineDivider())
-        }
-        root.addView(modeCard)
-
-        root.addView(sectionHeader("Theme Park customiser"))
-        root.addView(previewHost)
-
-        val tabHost = FrameLayout(this)
-        val editorHost = FrameLayout(this)
 
         fun resolvedPreviewSpec(): OneUiPaletteSpec {
             val mode = KeyboardSettingsController.getThemeMode(this)
             val custom = KeyboardSettingsController.getCustomThemeColors(this)
             val alpha = KeyboardSettingsController.getKeyFillAlphaPercent(this)
-            val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
             return OneUiKeyboardPalettes.oneUiSpec(
                 mode = mode,
-                isSystemNight = isNight,
+                isSystemNight = isSystemNight(),
                 customColors = custom,
                 keyCapStyle = custom.keyCapStyle,
                 keyFillAlphaPercent = alpha,
             )
         }
+
+        fun updateThemeTileSelection(selectedMode: OneUiThemeMode) {
+            tileHandles.forEach { (mode, handle) ->
+                handle.updateSelected(mode == selectedMode)
+            }
+        }
+
+        /**
+         * Ensures any Custom Studio edit smart-seeds untouched custom slots from the currently
+         * active stock preset (if not yet customized), activates OneUiThemeMode.CUSTOM, updates
+         * the 6 visual theme tiles directly, and live-refreshes the miniature preview.
+         */
+        fun editCustomStudio(transform: (CustomThemeColors) -> CustomThemeColors) {
+            val activeMode = KeyboardSettingsController.getThemeMode(this)
+            val baseCustom = KeyboardSettingsPolicy.seedCustomColorsFromPreset(
+                activeMode = activeMode,
+                isSystemNight = isSystemNight(),
+                currentCustom = KeyboardSettingsController.getCustomThemeColors(this),
+            )
+            val updated = transform(baseCustom).normalized()
+            KeyboardSettingsController.setCustomThemeColors(this, updated)
+            if (KeyboardSettingsController.getThemeMode(this) != OneUiThemeMode.CUSTOM) {
+                KeyboardSettingsController.setThemeMode(this, OneUiThemeMode.CUSTOM)
+            }
+            updateThemeTileSelection(OneUiThemeMode.CUSTOM)
+            refreshPreview()
+        }
+
+        // 3x2 visual theme mode tile grid (all 6 OneUiThemeMode values, zero orphans)
+        root.addView(sectionHeader("Themes"))
+        val modes = OneUiThemeMode.entries
+        val activeMode = KeyboardSettingsController.getThemeMode(this)
+        val currentCustom = KeyboardSettingsController.getCustomThemeColors(this)
+        val currentAlpha = KeyboardSettingsController.getKeyFillAlphaPercent(this)
+
+        val tileGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                marginStart = dp(20)
+                marginEnd = dp(20)
+                bottomMargin = dp(8)
+            }
+        }
+        var mIdx = 0
+        while (mIdx < modes.size) {
+            val gridRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                    bottomMargin = dp(10)
+                }
+            }
+            for (col in 0 until 2) {
+                if (mIdx < modes.size) {
+                    val mode = modes[mIdx]
+                    val tileSpec = OneUiKeyboardPalettes.oneUiSpec(
+                        mode = mode,
+                        isSystemNight = isSystemNight(),
+                        customColors = currentCustom,
+                        keyCapStyle = currentCustom.keyCapStyle,
+                        keyFillAlphaPercent = currentAlpha,
+                    )
+                    val handle = KeyboardSettingsPickers.buildThemeModeTile(
+                        context = this,
+                        mode = mode,
+                        spec = tileSpec,
+                        selected = mode == activeMode,
+                    ) {
+                        KeyboardSettingsController.setThemeMode(this, mode)
+                        updateThemeTileSelection(mode)
+                        refreshPreview()
+                    }
+                    tileHandles[mode] = handle
+                    handle.tile.layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                        if (col == 0) marginEnd = dp(10)
+                    }
+                    gridRow.addView(handle.tile)
+                    mIdx++
+                }
+            }
+            tileGrid.addView(gridRow)
+        }
+        root.addView(tileGrid)
+
+        // Flagship Theme Park Color Blending Studio
+        root.addView(sectionHeader("Theme Park Color Studio"))
+        root.addView(previewHost)
+
+        val tabHost = FrameLayout(this)
+        val editorHost = FrameLayout(this)
 
         refreshPreview = {
             previewHost.removeAllViews()
@@ -833,7 +942,52 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             )
         }
 
-        fun renderEditorTab() {
+        lateinit var renderEditorTab: () -> Unit
+
+        // Horizontal 1-tap quick-starter palette strip
+        val starterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(20), dp(2), dp(20), dp(10))
+        }
+        KeyboardSettingsPolicy.QUICK_PALETTE_PRESETS.forEachIndexed { idx, preset ->
+            val chip = KeyboardSettingsPickers.buildQuickPaletteChip(this, preset) {
+                KeyboardSettingsController.setCustomThemeColors(this, preset.colors)
+                KeyboardSettingsController.setThemeMode(this, OneUiThemeMode.CUSTOM)
+                updateThemeTileSelection(OneUiThemeMode.CUSTOM)
+                refreshPreview()
+                renderEditorTab()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LP_WRAP, LP_WRAP).apply {
+                    if (idx < KeyboardSettingsPolicy.QUICK_PALETTE_PRESETS.lastIndex) {
+                        marginEnd = dp(8)
+                    }
+                }
+            }
+            starterRow.addView(chip)
+        }
+        root.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(starterRow)
+        })
+
+        // 1-tap Auto-balance contrast flat hairline action
+        val autoBalanceRow = OneUiComponents.flatActionRow(
+            context = this,
+            label = "Auto-balance contrast",
+            subtitle = "Auto-tune label, functional key, and border readability for your surface & keys",
+            titleTag = true,
+        ) {
+            editCustomStudio { base -> KeyboardSettingsPolicy.autoBalanceContrast(base) }
+            renderEditorTab()
+            toast("Contrast auto-balanced for readability")
+        }.apply {
+            tag = TAG_AUTO_BALANCE_CONTRAST
+        }
+        root.addView(autoBalanceRow)
+        root.addView(hairlineDivider(24, 24))
+        root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(10)) })
+
+        renderEditorTab = {
             tabHost.removeAllViews()
             tabHost.addView(
                 KeyboardSettingsPickers.buildTwoPillTabToggle(
@@ -851,45 +1005,126 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
             editorHost.removeAllViews()
             if (selectedThemeTab == 0) {
-                val colorCard = oneUiCard()
+                val colorList = vertical(0, 0)
                 val custom = KeyboardSettingsController.getCustomThemeColors(this)
-                val slots = listOf(
-                    Triple("Surface", custom.surface) { c: CustomThemeColors, v: Int -> c.copy(surface = v) },
-                    Triple("Key fill", custom.keyFill) { c: CustomThemeColors, v: Int -> c.copy(keyFill = v) },
-                    Triple("Label", custom.label) { c: CustomThemeColors, v: Int -> c.copy(label = v) },
-                    Triple("Functional key", custom.functionalKey) { c: CustomThemeColors, v: Int -> c.copy(functionalKey = v) },
-                    Triple("Border", custom.border) { c: CustomThemeColors, v: Int -> c.copy(border = v) },
-                    Triple("Accent", custom.accent) { c: CustomThemeColors, v: Int -> c.copy(accent = v) },
+
+                data class ColorSlotSpec(
+                    val label: String,
+                    val color: Int,
+                    val supportsGradient: Boolean,
+                    val endColor: Int,
+                    val gradientEnabled: Boolean,
+                    val applyResult: (CustomThemeColors, KeyboardColorStudioSheet.ColorStudioResult) -> CustomThemeColors,
                 )
-                slots.forEachIndexed { idx, (label, colorValue, updater) ->
-                    colorCard.addView(
-                        KeyboardSettingsPickers.buildColorSwatchRow(this, label, colorValue) {
-                            val latest = KeyboardSettingsController.getCustomThemeColors(this)
-                            val initial = when (label) {
-                                "Surface" -> latest.surface
-                                "Key fill" -> latest.keyFill
-                                "Label" -> latest.label
-                                "Functional key" -> latest.functionalKey
-                                "Border" -> latest.border
-                                else -> latest.accent
-                            }
-                            showManagedDialog(
-                                KeyboardSettingsPickers.showColorSwatchDialog(this, "$label color", initial) { chosenColor ->
-                                    val updated = updater(KeyboardSettingsController.getCustomThemeColors(this), chosenColor)
-                                    KeyboardSettingsController.setCustomThemeColors(this, updated)
-                                    if (KeyboardSettingsController.getThemeMode(this) != OneUiThemeMode.CUSTOM) {
-                                        KeyboardSettingsController.setThemeMode(this, OneUiThemeMode.CUSTOM)
-                                        updateModeSelection(OneUiThemeMode.CUSTOM)
-                                    }
-                                    refreshPreview()
-                                    renderEditorTab()
-                                },
-                            )
-                        },
-                    )
-                    if (idx < slots.lastIndex) colorCard.addView(hairlineDivider())
+
+                val slots = listOf(
+                    ColorSlotSpec(
+                        label = "Surface",
+                        color = custom.surface,
+                        supportsGradient = true,
+                        endColor = custom.surfaceEndColor,
+                        gradientEnabled = custom.surfaceGradientEnabled,
+                    ) { c, r ->
+                        c.copy(
+                            surface = r.color,
+                            surfaceEndColor = if (r.gradientEnabled) r.endColor else r.color,
+                            surfaceGradientEnabled = r.gradientEnabled,
+                            gradientAngleDegrees = if (r.gradientEnabled) r.gradientAngleDegrees else c.gradientAngleDegrees,
+                        )
+                    },
+                    ColorSlotSpec(
+                        label = "Key fill",
+                        color = custom.keyFill,
+                        supportsGradient = true,
+                        endColor = custom.keyFillEndColor,
+                        gradientEnabled = custom.keyFillGradientEnabled,
+                    ) { c, r ->
+                        c.copy(
+                            keyFill = r.color,
+                            keyFillEndColor = if (r.gradientEnabled) r.endColor else r.color,
+                            keyFillGradientEnabled = r.gradientEnabled,
+                            gradientAngleDegrees = if (r.gradientEnabled) r.gradientAngleDegrees else c.gradientAngleDegrees,
+                        )
+                    },
+                    ColorSlotSpec(
+                        label = "Label",
+                        color = custom.label,
+                        supportsGradient = false,
+                        endColor = custom.label,
+                        gradientEnabled = false,
+                    ) { c, r -> c.copy(label = r.color) },
+                    ColorSlotSpec(
+                        label = "Functional key",
+                        color = custom.functionalKey,
+                        supportsGradient = false,
+                        endColor = custom.functionalKey,
+                        gradientEnabled = false,
+                    ) { c, r -> c.copy(functionalKey = r.color) },
+                    ColorSlotSpec(
+                        label = "Border",
+                        color = custom.border,
+                        supportsGradient = false,
+                        endColor = custom.border,
+                        gradientEnabled = false,
+                    ) { c, r -> c.copy(border = r.color) },
+                    ColorSlotSpec(
+                        label = "Accent",
+                        color = custom.accent,
+                        supportsGradient = false,
+                        endColor = custom.accent,
+                        gradientEnabled = false,
+                    ) { c, r -> c.copy(accent = r.color) },
+                )
+
+                val slotViews = slots.map { slot ->
+                    KeyboardSettingsPickers.buildColorSwatchRow(
+                        context = this,
+                        label = slot.label,
+                        colorInt = slot.color,
+                        gradientEndColor = if (slot.gradientEnabled) slot.endColor else null,
+                        gradientAngleDegrees = custom.gradientAngleDegrees,
+                    ) {
+                        val latest = KeyboardSettingsPolicy.seedCustomColorsFromPreset(
+                            activeMode = KeyboardSettingsController.getThemeMode(this),
+                            isSystemNight = isSystemNight(),
+                            currentCustom = KeyboardSettingsController.getCustomThemeColors(this),
+                        )
+                        val initialColor = when (slot.label) {
+                            "Surface" -> latest.surface
+                            "Key fill" -> latest.keyFill
+                            "Label" -> latest.label
+                            "Functional key" -> latest.functionalKey
+                            "Border" -> latest.border
+                            else -> latest.accent
+                        }
+                        val initialEnd = when (slot.label) {
+                            "Surface" -> latest.surfaceEndColor
+                            "Key fill" -> latest.keyFillEndColor
+                            else -> initialColor
+                        }
+                        val initialGradOn = when (slot.label) {
+                            "Surface" -> latest.surfaceGradientEnabled
+                            "Key fill" -> latest.keyFillGradientEnabled
+                            else -> false
+                        }
+                        showManagedSheet(
+                            KeyboardColorStudioSheet.show(
+                                context = this,
+                                title = "${slot.label} color",
+                                initialColor = initialColor,
+                                supportsGradient = slot.supportsGradient,
+                                initialEndColor = initialEnd,
+                                initialGradientEnabled = initialGradOn,
+                                initialGradientAngleDegrees = latest.gradientAngleDegrees,
+                            ) { result ->
+                                editCustomStudio { base -> slot.applyResult(base, result) }
+                                renderEditorTab()
+                            },
+                        )
+                    }
                 }
-                editorHost.addView(colorCard)
+                addFlatRows(colorList, slotViews)
+                editorHost.addView(colorList)
             } else {
                 val styleHost = vertical(0, 0)
                 val currentStyle = KeyboardSettingsController.getKeyCapStyle(this)
@@ -897,22 +1132,40 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 val chipGrid = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
-                        marginStart = dp(16)
-                        marginEnd = dp(16)
+                        marginStart = dp(20)
+                        marginEnd = dp(20)
                         bottomMargin = dp(8)
                     }
                 }
                 val styles = OneUiKeyCapStyle.entries
                 var sIdx = 0
                 while (sIdx < styles.size) {
+                    val remaining = styles.size - sIdx
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
                             bottomMargin = dp(8)
                         }
                     }
-                    for (col in 0 until 2) {
-                        if (sIdx < styles.size) {
+                    if (remaining == 1) {
+                        // Span the 7th tile (Outlined pill) cleanly full-width across the bottom row (zero orphan gap).
+                        val style = styles[sIdx]
+                        row.addView(
+                            KeyboardSettingsPickers.buildKeyCapStyleChip(
+                                context = this,
+                                style = style,
+                                spec = previewSpec,
+                                selected = style == currentStyle,
+                            ) {
+                                editCustomStudio { base -> base.copy(keyCapStyle = style) }
+                                renderEditorTab()
+                            }.apply {
+                                layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP)
+                            },
+                        )
+                        sIdx++
+                    } else {
+                        for (col in 0 until 2) {
                             val style = styles[sIdx]
                             row.addView(
                                 KeyboardSettingsPickers.buildKeyCapStyleChip(
@@ -921,8 +1174,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                                     spec = previewSpec,
                                     selected = style == currentStyle,
                                 ) {
-                                    KeyboardSettingsController.setKeyCapStyle(this, style)
-                                    refreshPreview()
+                                    editCustomStudio { base -> base.copy(keyCapStyle = style) }
                                     renderEditorTab()
                                 }.apply {
                                     layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
@@ -931,34 +1183,28 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                                 },
                             )
                             sIdx++
-                        } else {
-                            row.addView(View(this).apply {
-                                layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
-                            })
                         }
                     }
                     chipGrid.addView(row)
                 }
                 styleHost.addView(chipGrid)
 
-                val alphaCard = oneUiCard()
-                val currentAlpha = KeyboardSettingsController.getKeyFillAlphaPercent(this)
-                alphaCard.addView(
+                styleHost.addView(hairlineDivider(24, 24))
+                val currentAlphaVal = KeyboardSettingsController.getKeyFillAlphaPercent(this)
+                styleHost.addView(
                     KeyboardSettingsPickers.buildSliderControl(
                         context = this,
                         label = "Key fill transparency",
-                        valueText = "$currentAlpha%",
+                        valueText = "$currentAlphaVal%",
                         min = CustomThemeColors.MIN_ALPHA_PERCENT,
                         max = CustomThemeColors.MAX_ALPHA_PERCENT,
-                        current = currentAlpha,
+                        current = currentAlphaVal,
                         enabled = true,
                         stepDelta = 5,
                     ) { nextAlpha ->
-                        KeyboardSettingsController.setKeyFillAlphaPercent(this, nextAlpha)
-                        refreshPreview()
+                        editCustomStudio { base -> base.copy(keyFillAlphaPercent = nextAlpha) }
                     },
                 )
-                styleHost.addView(alphaCard)
                 editorHost.addView(styleHost)
             }
         }
@@ -974,42 +1220,38 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val root = vertical(0, 0)
 
         root.addView(sectionHeader("Portrait view"))
-        val portraitCard = oneUiCard()
         val currentPortrait = KeyboardSettingsController.getPortraitMode(this)
-        val portraitModes = PortraitKeyboardMode.entries
-        portraitModes.forEachIndexed { idx, mode ->
-            portraitCard.addView(
-                KeyboardSettingsPickers.selectableRow(
-                    context = this,
-                    title = KeyboardSettingsPolicy.portraitModeLabel(mode),
-                    selected = mode == currentPortrait,
-                ) {
-                    KeyboardSettingsController.setPortraitMode(this, mode)
-                    renderPage(Page.MODE)
-                },
-            )
-            if (idx < portraitModes.lastIndex) portraitCard.addView(hairlineDivider())
+        val portraitHandles = linkedMapOf<PortraitKeyboardMode, KeyboardSettingsPickers.SelectableRowHandle>()
+        val portraitRows = PortraitKeyboardMode.entries.map { mode ->
+            val handle = KeyboardSettingsPickers.selectableRowWithHandle(
+                context = this,
+                title = KeyboardSettingsPolicy.portraitModeLabel(mode),
+                selected = mode == currentPortrait,
+            ) {
+                KeyboardSettingsController.setPortraitMode(this, mode)
+                portraitHandles.forEach { (m, h) -> h.setSelectedState(m == mode) }
+            }
+            portraitHandles[mode] = handle
+            handle.row
         }
-        root.addView(portraitCard)
+        addFlatRows(root, portraitRows)
 
         root.addView(sectionHeader("Landscape view"))
-        val landscapeCard = oneUiCard()
         val currentLandscape = KeyboardSettingsController.getLandscapeMode(this)
-        val landscapeModes = LandscapeKeyboardMode.entries
-        landscapeModes.forEachIndexed { idx, mode ->
-            landscapeCard.addView(
-                KeyboardSettingsPickers.selectableRow(
-                    context = this,
-                    title = KeyboardSettingsPolicy.landscapeModeLabel(mode),
-                    selected = mode == currentLandscape,
-                ) {
-                    KeyboardSettingsController.setLandscapeMode(this, mode)
-                    renderPage(Page.MODE)
-                },
-            )
-            if (idx < landscapeModes.lastIndex) landscapeCard.addView(hairlineDivider())
+        val landscapeHandles = linkedMapOf<LandscapeKeyboardMode, KeyboardSettingsPickers.SelectableRowHandle>()
+        val landscapeRows = LandscapeKeyboardMode.entries.map { mode ->
+            val handle = KeyboardSettingsPickers.selectableRowWithHandle(
+                context = this,
+                title = KeyboardSettingsPolicy.landscapeModeLabel(mode),
+                selected = mode == currentLandscape,
+            ) {
+                KeyboardSettingsController.setLandscapeMode(this, mode)
+                landscapeHandles.forEach { (m, h) -> h.setSelectedState(m == mode) }
+            }
+            landscapeHandles[mode] = handle
+            handle.row
         }
-        root.addView(landscapeCard)
+        addFlatRows(root, landscapeRows)
         return root
     }
 
@@ -1017,66 +1259,149 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val root = vertical(0, 0)
         val hcEnabled = KeyboardSettingsController.isHighContrastEnabled(this)
 
-        val sizeCard = oneUiCard()
-        val heightPct = (KeyboardSettingsController.getKeyboardHeightScale(this) * 100f).roundToInt()
-        sizeCard.addView(
-            KeyboardSettingsPickers.buildSliderControl(
-                context = this,
-                label = "Keyboard height",
-                valueText = "$heightPct%",
-                min = 80,
-                max = 130,
-                current = heightPct,
-                enabled = true,
-                stepDelta = 5,
-            ) { pct ->
-                KeyboardSettingsController.setKeyboardHeightScale(this, pct / 100f)
-            },
+        root.addView(
+            explainer(
+                "Tap Show keyboard to drag the handles on the keyboard edges and adjust its height and width. Adjust floating and key transparency below.",
+            ),
         )
-        sizeCard.addView(hairlineDivider())
 
-        val alphaPct = KeyboardSettingsController.getKeyFillAlphaPercent(this)
-        sizeCard.addView(
-            KeyboardSettingsPickers.buildSliderControl(
-                context = this,
-                label = "Key transparency",
-                valueText = if (hcEnabled) "100%" else "$alphaPct%",
-                min = CustomThemeColors.MIN_ALPHA_PERCENT,
-                max = CustomThemeColors.MAX_ALPHA_PERCENT,
-                current = if (hcEnabled) CustomThemeColors.MAX_ALPHA_PERCENT else alphaPct,
-                enabled = !hcEnabled,
-                disabledNote = if (hcEnabled) "Key transparency is locked to 100% while High contrast keyboard is on." else null,
-                stepDelta = 5,
-            ) { pct ->
-                KeyboardSettingsController.setKeyFillAlphaPercent(this, pct)
-            },
+        // Compact invisible-height target input so tapping "Show keyboard" opens the live IME resize overlay cleanly.
+        val resizeTargetInput = EditText(this).apply {
+            tag = TAG_SIZE_RESIZE_INPUT
+            setBackgroundColor(Color.TRANSPARENT)
+            setTextColor(Color.TRANSPARENT)
+            isCursorVisible = false
+            layoutParams = LinearLayout.LayoutParams(1, 1)
+        }
+        root.addView(resizeTargetInput)
+
+        // Subtle matte dark-grey "Show keyboard" pill (not a loud solid blue button)
+        val showKeyboardRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(4), dp(24), dp(14))
+        }
+        val showKeyboardBtn = KeyboardSettingsPickers.buildPillButton(
+            context = this,
+            label = "Show keyboard",
+            primary = false,
+        ) {
+            RhemaLatinIME.requestResizeMode(true)
+            resizeTargetInput.requestFocus()
+            runCatching {
+                val imm = getSystemService(InputMethodManager::class.java)
+                imm?.showSoftInput(resizeTargetInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }.apply {
+            tag = TAG_SHOW_RESIZE_KEYBOARD_BTN
+        }
+        showKeyboardRow.addView(showKeyboardBtn)
+        root.addView(showKeyboardRow)
+        root.addView(hairlineDivider(24, 24))
+
+        // Transparency section (pure flat hairline layout)
+        root.addView(sectionHeader("Transparency"))
+
+        val previewSpec = if (hcEnabled) {
+            OneUiKeyboardPalettes.highContrastSpec(KeyboardSettingsController.getHighContrastPalette(this))
+        } else {
+            val custom = KeyboardSettingsController.getCustomThemeColors(this)
+            OneUiKeyboardPalettes.oneUiSpec(
+                mode = KeyboardSettingsController.getThemeMode(this),
+                isSystemNight = isSystemNight(),
+                customColors = custom,
+                keyCapStyle = custom.keyCapStyle,
+                keyFillAlphaPercent = KeyboardSettingsController.getKeyFillAlphaPercent(this),
+            )
+        }
+
+        val initialFloatingAlpha = if (hcEnabled) {
+            KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT
+        } else {
+            KeyboardSettingsController.getFloatingAlphaPercent(this)
+        }
+
+        val floatingPreviewHandle = KeyboardSettingsPickers.buildFloatingTransparencyPreview(
+            context = this,
+            initialAlphaPercent = initialFloatingAlpha,
+            spec = previewSpec,
         )
-        root.addView(sizeCard)
+        root.addView(floatingPreviewHandle.container)
 
+        val floatingSliderHandle = KeyboardSettingsPickers.buildSliderControlWithHandle(
+            context = this,
+            label = "Floating keyboard transparency",
+            valueText = "$initialFloatingAlpha%",
+            min = KeyboardSettingsController.MIN_FLOATING_ALPHA_PERCENT,
+            max = KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT,
+            current = initialFloatingAlpha,
+            enabled = !hcEnabled,
+            description = "See app content clearly behind the floating keyboard.",
+            disabledNote = if (hcEnabled) "Floating transparency is locked to 100% while High contrast keyboard is on." else null,
+            stepDelta = 5,
+        ) { pct ->
+            KeyboardSettingsController.setFloatingAlphaPercent(this, pct)
+            floatingPreviewHandle.updateAlpha(pct)
+        }
+        root.addView(floatingSliderHandle.container)
+        root.addView(hairlineDivider(24, 24))
+
+        val initialKeyAlpha = if (hcEnabled) {
+            CustomThemeColors.MAX_ALPHA_PERCENT
+        } else {
+            KeyboardSettingsController.getKeyFillAlphaPercent(this)
+        }
+        val keyAlphaSliderHandle = KeyboardSettingsPickers.buildSliderControlWithHandle(
+            context = this,
+            label = "Docked key frosted translucency",
+            valueText = "$initialKeyAlpha%",
+            min = CustomThemeColors.MIN_ALPHA_PERCENT,
+            max = CustomThemeColors.MAX_ALPHA_PERCENT,
+            current = initialKeyAlpha,
+            enabled = !hcEnabled,
+            description = "Docked keys keep frosted glass rims and full-contrast labels.",
+            disabledNote = if (hcEnabled) "Key translucency is locked to 100% while High contrast keyboard is on." else null,
+            stepDelta = 5,
+        ) { pct ->
+            KeyboardSettingsController.setKeyFillAlphaPercent(this, pct)
+        }
+        root.addView(keyAlphaSliderHandle.container)
+        root.addView(hairlineDivider(24, 24))
+
+        // Inline non-closing Reset: updates sliders & preview IN-PLACE (NEVER calls renderPage()!).
         val resetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            setPadding(dp(24), 0, dp(24), dp(12))
+            setPadding(dp(24), dp(14), dp(24), dp(16))
         }
         resetRow.addView(
             KeyboardSettingsPickers.buildPillButton(this, "Reset") {
                 KeyboardSettingsController.setKeyboardHeightScale(this, 1.0f)
+                KeyboardSettingsController.setSidePaddingScale(this, 0f)
                 if (!KeyboardSettingsController.isHighContrastEnabled(this)) {
-                    KeyboardSettingsController.setKeyFillAlphaPercent(this, CustomThemeColors.MAX_ALPHA_PERCENT)
+                    KeyboardSettingsController.setFloatingAlphaPercent(
+                        this,
+                        KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT,
+                    )
+                    KeyboardSettingsController.setKeyFillAlphaPercent(
+                        this,
+                        CustomThemeColors.MAX_ALPHA_PERCENT,
+                    )
+                    floatingSliderHandle.setValueSilently(KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT)
+                    floatingPreviewHandle.updateAlpha(KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT)
+                    keyAlphaSliderHandle.setValueSilently(CustomThemeColors.MAX_ALPHA_PERCENT)
                 }
-                renderPage(Page.SIZE_AND_TRANSPARENCY)
+                toast("Size and transparency reset to default")
+            }.apply {
+                tag = TAG_SIZE_RESET_BTN
             },
         )
         root.addView(resetRow)
-
-        root.addView(sectionHeader("Test keyboard"))
-        root.addView(KeyboardSettingsPickers.buildLiveKeyboardPreviewCard(this))
         return root
     }
 
     private fun buildLayoutContent(): LinearLayout {
         val root = vertical(0, 0)
-        val card = oneUiCard()
 
         val (numberRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -1086,8 +1411,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setNumberRowEnabled(this, enabled)
         }
-        card.addView(numberRow)
-        card.addView(hairlineDivider())
 
         val (bordersRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -1097,8 +1420,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setKeyBordersEnabled(this, enabled)
         }
-        card.addView(bordersRow)
-        card.addView(hairlineDivider())
 
         val (hintsRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -1108,9 +1429,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setKeyHintsEnabled(this, enabled)
         }
-        card.addView(hintsRow)
 
-        root.addView(card)
+        addFlatRows(root, listOf(numberRow, bordersRow, hintsRow))
         return root
     }
 
@@ -1118,48 +1438,49 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val root = vertical(0, 0)
         val fontPct = (KeyboardSettingsController.getFontSizeScale(this) * 100f).roundToInt()
 
-        val card = oneUiCard()
         val sampleText = TextView(this).apply {
             text = "Aa Bb Cc 123"
             textSize = 18f * (fontPct / 100f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(attrColor(android.R.attr.textColorPrimary))
-            setPadding(dp(24), dp(20), dp(24), dp(8))
+            setPadding(dp(24), dp(24), dp(24), dp(12))
         }
-        card.addView(sampleText)
-        card.addView(
-            KeyboardSettingsPickers.buildSliderControl(
-                context = this,
-                label = "Font size",
-                valueText = "$fontPct%",
-                min = 80,
-                max = 130,
-                current = fontPct,
-                enabled = true,
-                stepDelta = 5,
-            ) { pct ->
-                sampleText.textSize = 18f * (pct / 100f)
-                KeyboardSettingsController.setFontSizeScale(this, pct / 100f)
-            },
-        )
-        root.addView(card)
+        root.addView(sampleText)
+        root.addView(hairlineDivider(24, 24))
 
+        val fontSliderHandle = KeyboardSettingsPickers.buildSliderControlWithHandle(
+            context = this,
+            label = "Font size",
+            valueText = "$fontPct%",
+            min = 80,
+            max = 130,
+            current = fontPct,
+            enabled = true,
+            stepDelta = 5,
+        ) { pct ->
+            sampleText.textSize = 18f * (pct / 100f)
+            KeyboardSettingsController.setFontSizeScale(this, pct / 100f)
+        }
+        root.addView(fontSliderHandle.container)
+        root.addView(hairlineDivider(24, 24))
+
+        // Inline non-closing Reset: updates slider & sampleText IN-PLACE so open IME never dismisses.
         val resetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            setPadding(dp(24), 0, dp(24), dp(12))
+            setPadding(dp(24), dp(14), dp(24), dp(16))
         }
         resetRow.addView(
             KeyboardSettingsPickers.buildPillButton(this, "Reset") {
                 KeyboardSettingsController.setFontSizeScale(this, 1.0f)
-                renderPage(Page.FONT_SIZE)
+                sampleText.textSize = 18f
+                fontSliderHandle.setValueSilently(100)
+            }.apply {
+                tag = TAG_FONT_SIZE_RESET_BTN
             },
         )
         root.addView(resetRow)
-
-        root.addView(sectionHeader("Test keyboard"))
-        root.addView(KeyboardSettingsPickers.buildLiveKeyboardPreviewCard(this))
         return root
     }
 
@@ -1170,89 +1491,92 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         )
 
         val cursorEnabled = KeyboardSettingsController.isSpacebarCursorControlEnabled(this)
-        val card = oneUiCard()
-        card.addView(
-            KeyboardSettingsPickers.selectableRow(
-                context = this,
-                title = "Cursor control",
-                subtitle = "Swipe across the space bar to move the cursor",
-                selected = cursorEnabled,
-            ) {
-                KeyboardSettingsController.setSpacebarCursorControlEnabled(this, true)
-                renderPage(Page.SWIPE_CONTROLS)
-            },
-        )
-        card.addView(hairlineDivider())
-        card.addView(
-            KeyboardSettingsPickers.selectableRow(
-                context = this,
-                title = "None",
-                subtitle = "Disable swipe gestures",
-                selected = !cursorEnabled,
-            ) {
-                KeyboardSettingsController.setSpacebarCursorControlEnabled(this, false)
-                renderPage(Page.SWIPE_CONTROLS)
-            },
-        )
-        root.addView(card)
+        lateinit var cursorHandle: KeyboardSettingsPickers.SelectableRowHandle
+        lateinit var noneHandle: KeyboardSettingsPickers.SelectableRowHandle
+
+        cursorHandle = KeyboardSettingsPickers.selectableRowWithHandle(
+            context = this,
+            title = "Cursor control",
+            subtitle = "Swipe across the space bar to move the cursor",
+            selected = cursorEnabled,
+        ) {
+            KeyboardSettingsController.setSpacebarCursorControlEnabled(this, true)
+            cursorHandle.setSelectedState(true)
+            noneHandle.setSelectedState(false)
+        }
+        noneHandle = KeyboardSettingsPickers.selectableRowWithHandle(
+            context = this,
+            title = "None",
+            subtitle = "Disable swipe gestures",
+            selected = !cursorEnabled,
+        ) {
+            KeyboardSettingsController.setSpacebarCursorControlEnabled(this, false)
+            cursorHandle.setSelectedState(false)
+            noneHandle.setSelectedState(true)
+        }
+
+        addFlatRows(root, listOf(cursorHandle.row, noneHandle.row))
         return root
     }
 
     private fun buildResetContent(): LinearLayout {
         val root = vertical(0, 0)
-        val card = oneUiCard()
 
-        card.addView(
-            settingsRow(
-                title = "Reset keyboard settings",
-                subtitle = "Restore One UI 9 theme, toolbar, layout, and typing defaults",
-            ) {
-                val dialog = AlertDialog.Builder(this)
-                    .setTitle("Reset keyboard settings?")
-                    .setMessage("All keyboard themes, toolbar icons, size, and typing options will return to their defaults.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Reset") { _, _ ->
-                        KeyboardSettingsController.resetKeyboardSettings(this)
-                        toast("Keyboard settings reset to defaults")
-                        navigateBack()
-                    }
-                    .show()
-                showManagedDialog(dialog)
-            },
-        )
-        card.addView(hairlineDivider())
+        val resetSettingsRow = settingsRow(
+            title = "Reset keyboard settings",
+            subtitle = "Restore Rhema Cadence theme, toolbar, layout, and typing defaults",
+        ) {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Reset keyboard settings?")
+                .setMessage("All keyboard themes, toolbar icons, size, and typing options will return to their defaults.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset") { _, _ ->
+                    KeyboardSettingsController.resetKeyboardSettings(this)
+                    toast("Keyboard settings reset to defaults")
+                    navigateBack()
+                }
+                .show()
+            showManagedDialog(dialog)
+        }
 
-        card.addView(
-            settingsRow(
-                title = "Erase personalised predictions",
-                subtitle = "Delete learned words and typing history from this device",
-            ) {
-                val dialog = AlertDialog.Builder(this)
-                    .setTitle("Erase personalised predictions?")
-                    .setMessage("All learned words and typing history used for predictions will be permanently erased.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Erase") { _, _ ->
-                        KeyboardSettingsController.erasePersonalizedPredictions(this)
-                        toast("Personalised predictions erased")
-                    }
-                    .show()
-                showManagedDialog(dialog)
-            },
-        )
+        val eraseRow = settingsRow(
+            title = "Erase personalised predictions",
+            subtitle = "Delete learned words and typing history from this device",
+        ) {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Erase personalised predictions?")
+                .setMessage("All learned words and typing history used for predictions will be permanently erased.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Erase") { _, _ ->
+                    KeyboardSettingsController.erasePersonalizedPredictions(this)
+                    toast("Personalised predictions erased")
+                }
+                .show()
+            showManagedDialog(dialog)
+        }
 
-        root.addView(card)
+        addFlatRows(root, listOf(resetSettingsRow, eraseRow))
         return root
     }
 
     companion object {
         private const val STATE_PAGE = "keyboard_settings_page"
         private const val STATE_THEME_TAB = "keyboard_settings_theme_tab"
+        private const val STATE_ROOT_SCROLL_Y = "keyboard_settings_root_scroll_y"
 
         const val TAG_ENGINE_STATUS_FOOTER = "keyboard_engine_status_footer"
         const val TAG_THEME_ROW = "keyboard_theme_row"
         const val TAG_HIGH_CONTRAST_SWITCH = "keyboard_hc_switch"
         const val TAG_PREDICTIVE_TEXT_SWITCH = "keyboard_predictive_switch"
         const val TAG_AUTO_REPLACE_SWITCH = "keyboard_auto_replace_switch"
+        const val TAG_BACKSPACE_REVERTS_SWITCH = "keyboard_backspace_reverts_switch"
+        const val TAG_SHOW_RESIZE_KEYBOARD_BTN = "keyboard_show_resize_btn"
+        const val TAG_SIZE_RESIZE_INPUT = "keyboard_size_resize_input"
+        const val TAG_SIZE_RESET_BTN = "keyboard_size_reset_btn"
+        const val TAG_FONT_SIZE_RESET_BTN = "keyboard_font_size_reset_btn"
+        const val TAG_STICKY_TEST_BAR = "keyboard_sticky_test_bar"
+        const val TAG_STICKY_TEST_INPUT = "keyboard_sticky_test_input"
+        const val TAG_AUTO_BALANCE_CONTRAST = "keyboard_auto_balance_contrast"
 
         fun mainRowSubtitle(context: Context): String = runCatching {
             val lang = KeyboardSettingsPolicy.languageLabel(
@@ -1270,7 +1594,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             }
             "$lang \u00b7 $styleSummary"
         }.getOrElse {
-            "One UI 9 themes, layout, toolbar, and smart typing"
+            "Themes, layout, toolbar, and smart typing"
         }
     }
 }

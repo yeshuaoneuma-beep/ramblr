@@ -139,6 +139,7 @@
             android:name=".KeyboardSettingsActivity"
             android:exported="true"
             android:label="Keyboard settings"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="screenLayout|smallestScreenSize|screenSize|orientation|keyboardHidden"
             tools:ignore="ExportedActivity" />
 
