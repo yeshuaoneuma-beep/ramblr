@@ -7,6 +7,7 @@
 package helium314.keyboard.keyboard.internal;
 
 import android.content.Context;
+import android.graphics.ColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.text.TextPaint;
@@ -38,6 +39,9 @@ public class KeyPreviewView extends TextView {
 
     private final Rect mBackgroundPadding = new Rect();
     private static final HashSet<String> sNoScaleXTextSet = new HashSet<>();
+    private int mCachedIconColor = 0;
+    private boolean mHasCachedIconColor = false;
+    private ColorFilter mCachedIconColorFilter = null;
 
     public KeyPreviewView(final Context context, final AttributeSet attrs) {
         this(context, attrs, 0);
@@ -58,8 +62,13 @@ public class KeyPreviewView extends TextView {
             Drawable icon = key.getPreviewIcon(iconsSet);
             if (icon != null) {
                 icon = icon.mutate();
-                icon.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
-                        previewColor, BlendModeCompat.SRC_IN));
+                if (!mHasCachedIconColor || mCachedIconColor != previewColor) {
+                    mCachedIconColor = previewColor;
+                    mHasCachedIconColor = true;
+                    mCachedIconColorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                            previewColor, BlendModeCompat.SRC_IN);
+                }
+                icon.setColorFilter(mCachedIconColorFilter);
             }
             setCompoundDrawables(icon, null, null, null);
             setText(null);

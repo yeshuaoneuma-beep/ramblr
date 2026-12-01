@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
 package com.yeshua.rhemacadence.keyboard
 
+import android.os.Handler
+import android.os.Looper
 import android.view.inputmethod.EditorInfo
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet
@@ -14,6 +16,8 @@ import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.getDisplayContext
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Rhema Cadence full software keyboard IME backed by HeliBoard's [LatinIME].
@@ -32,11 +36,19 @@ class RhemaLatinIME : LatinIME() {
         if (activeInstance?.get() === this) {
             activeInstance = null
         }
+        clearSizePreviewLift(notifyListener = true)
         mHandler.removeCallbacks(liveReloadRunnable)
         super.onDestroy()
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        // Ironclad auto-reset: switching to any other app/package immediately cancels preview lift.
+        if (previewLiftActive.get()) {
+            val hostPkg = previewLiftHostPackage.get()
+            if (hostPkg.isNullOrBlank() || attribute?.packageName != hostPkg) {
+                clearSizePreviewLift(notifyListener = true)
+            }
+        }
         super.onStartInput(attribute, restarting)
         RhemaKeyboardBridgeRegistry.get().onEditorChanged(
             packageName = attribute?.packageName,
@@ -50,6 +62,11 @@ class RhemaLatinIME : LatinIME() {
         if (consumePendingResizeMode()) {
             mHandler.post { mKeyboardSwitcher.showResizeOverlay() }
         }
+        if (isPreviewLiftActiveForPackage(editorInfo?.packageName)) {
+            mHandler.post { mKeyboardSwitcher.applySizePreviewLiftState() }
+        } else if (previewLiftActive.get()) {
+            clearSizePreviewLift(notifyListener = true)
+        }
     }
 
     override fun onWindowShown() {
@@ -57,10 +74,14 @@ class RhemaLatinIME : LatinIME() {
         if (isInputViewShown && consumePendingResizeMode()) {
             mKeyboardSwitcher.showResizeOverlay()
         }
+        if (isInputViewShown && isPreviewLiftActiveForCurrentHost()) {
+            mKeyboardSwitcher.applySizePreviewLiftState()
+        }
     }
 
     override fun onWindowHidden() {
         pendingResizeMode.set(false)
+        clearSizePreviewLift(notifyListener = true)
         mKeyboardSwitcher.dismissResizeOverlay()
         super.onWindowHidden()
         RhemaKeyboardBridgeRegistry.get().onKeyboardHidden()
@@ -180,6 +201,79 @@ class RhemaLatinIME : LatinIME() {
         private var activeInstance: WeakReference<RhemaLatinIME>? = null
 
         private val pendingResizeMode = AtomicBoolean(false)
+
+        // Ephemeral in-memory Lift-to-Test state (NEVER persisted to SharedPreferences).
+        private val previewLiftActive = AtomicBoolean(false)
+        private val previewLiftTargetTopPx = AtomicInteger(0)
+        private val previewLiftHostPackage = AtomicReference<String?>(null)
+
+        @Volatile
+        private var sizePreviewLiftListenerRef: WeakReference<((Boolean) -> Unit)>? = null
+
+        @JvmStatic
+        fun setSizePreviewLiftListener(listener: ((Boolean) -> Unit)?) {
+            sizePreviewLiftListenerRef = if (listener != null) WeakReference(listener) else null
+        }
+
+        @JvmStatic
+        fun requestSizePreviewLift(active: Boolean, targetTopPx: Int, hostPackage: String?) {
+            if (active) {
+                previewLiftTargetTopPx.set(targetTopPx.coerceAtLeast(0))
+                previewLiftHostPackage.set(hostPackage)
+                previewLiftActive.set(true)
+                val ime = activeInstance?.get()
+                if (ime != null && ime.isInputViewShown) {
+                    ime.mHandler.post { ime.mKeyboardSwitcher.applySizePreviewLiftState() }
+                }
+            } else {
+                clearSizePreviewLift(notifyListener = false)
+            }
+        }
+
+        @JvmStatic
+        fun clearSizePreviewLift(notifyListener: Boolean = true) {
+            val wasActive = previewLiftActive.getAndSet(false)
+            previewLiftTargetTopPx.set(0)
+            previewLiftHostPackage.set(null)
+            val ime = activeInstance?.get()
+            if (ime != null) {
+                ime.mHandler.post { ime.mKeyboardSwitcher.applySizePreviewLiftState() }
+            }
+            if (wasActive && notifyListener) {
+                val listener = sizePreviewLiftListenerRef?.get()
+                if (listener != null) {
+                    val mainLooper = Looper.getMainLooper()
+                    if (Looper.myLooper() == mainLooper) {
+                        listener.invoke(false)
+                    } else {
+                        Handler(mainLooper).post { listener.invoke(false) }
+                    }
+                }
+            }
+        }
+
+        @JvmStatic
+        fun isSizePreviewLiftActive(): Boolean = previewLiftActive.get()
+
+        @JvmStatic
+        fun getPreviewLiftTargetTopPx(): Int = previewLiftTargetTopPx.get()
+
+        @JvmStatic
+        fun getPreviewLiftHostPackage(): String? = previewLiftHostPackage.get()
+
+        @JvmStatic
+        fun isPreviewLiftActiveForPackage(packageName: String?): Boolean {
+            if (!previewLiftActive.get()) return false
+            val host = previewLiftHostPackage.get()
+            return !host.isNullOrBlank() && host == packageName
+        }
+
+        @JvmStatic
+        fun isPreviewLiftActiveForCurrentHost(): Boolean {
+            if (!previewLiftActive.get()) return false
+            val pkg = activeInstance?.get()?.currentInputEditorInfo?.packageName
+            return isPreviewLiftActiveForPackage(pkg)
+        }
 
         @JvmStatic
         fun requestLiveReload() {

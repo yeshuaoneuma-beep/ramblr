@@ -116,10 +116,23 @@ object OneUiComponents {
         context: Context,
         attrs: AttributeSet? = null,
         defStyleAttr: Int = 0,
+        @ColorRes activeColorRes: Int = R.color.oneui_accent_cobalt,
     ) : View(context, attrs, defStyleAttr), Checkable {
 
-        private val accentColor = resColor(context, R.color.oneui_accent_cobalt)
+        @ColorRes
+        var activeColorResId: Int = activeColorRes
+            private set
+
+        var accentColor: Int = resColor(context, activeColorRes)
+            private set
+
         private val neutralRingColor = indicatorNeutralRing(context)
+
+        fun setActiveColorRes(@ColorRes colorRes: Int) {
+            activeColorResId = colorRes
+            accentColor = resColor(context, colorRes)
+            invalidate()
+        }
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
@@ -205,12 +218,13 @@ object OneUiComponents {
         }
     }
 
-    /** Builds a concentric Cobalt ring-with-core toggle implementing [Checkable] (never mutates tag). */
+    /** Builds a concentric ring-with-core toggle implementing [Checkable] (never mutates tag). */
     fun cobaltRingToggle(
         context: Context,
         checked: Boolean,
         clickable: Boolean = false,
-    ): CobaltRingToggleView = CobaltRingToggleView(context).apply {
+        @ColorRes activeColorRes: Int = R.color.oneui_accent_cobalt,
+    ): CobaltRingToggleView = CobaltRingToggleView(context, activeColorRes = activeColorRes).apply {
         isChecked = checked
         isClickable = clickable
         isFocusable = clickable

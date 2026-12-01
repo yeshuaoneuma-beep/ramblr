@@ -5,9 +5,15 @@ package helium314.keyboard.latin
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.text.TextUtils
@@ -21,10 +27,10 @@ import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
-import helium314.keyboard.keyboard.KeyboardTypeface
 import helium314.keyboard.compat.ClipboardManagerCompat
 import helium314.keyboard.event.Event
 import helium314.keyboard.event.HapticEvent
+import helium314.keyboard.keyboard.KeyboardTypeface
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import helium314.keyboard.latin.common.ColorType
@@ -43,7 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class ClipboardHistoryManager(
-        private val latinIME: LatinIME
+    private val latinIME: LatinIME,
 ) : ClipboardManager.OnPrimaryClipChangedListener {
 
     private lateinit var clipboardManager: ClipboardManager
@@ -51,29 +57,205 @@ class ClipboardHistoryManager(
     private var clipboardDao: ClipboardDao? = null
     private var tempPrimaryClip = false
     private var lastPrimaryClipTimestampMs: Long = 0L
+    private var lastClipboardImageTimestampMs: Long = 0L
+
+    // Ephemeral in-memory screenshot candidate (NEVER written to ClipboardDao).
+    private var ephemeralScreenshotUri: Uri? = null
+    private var ephemeralScreenshotMimeType: String = "image/png"
+    private var ephemeralScreenshotTimestampMs: Long = 0L
+
+    private val observerHandler = Handler(Looper.getMainLooper())
+    private var screenshotObserver: ContentObserver? = null
+    private var isScreenshotObserverRegistered = false
+
+    private val pushLiveSuggestionRunnable = Runnable {
+        pushLiveClipboardSuggestionNow()
+    }
+    private val imageRecheckRunnable = Runnable {
+        pushLiveClipboardSuggestionNow()
+    }
+    private val screenshotQueryRunnable = Runnable {
+        checkLatestMediaStoreScreenshot()
+    }
 
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager.addPrimaryClipChangedListener(this)
         clipboardDao = ClipboardDao.getInstance(latinIME)
-        if (latinIME.mSettings.current.mClipboardHistoryEnabled)
+        if (latinIME.mSettings.current.mClipboardHistoryEnabled) {
             fetchPrimaryClip()
+        }
+        registerScreenshotObserver()
     }
 
     fun onDestroy() {
-        clipboardManager.removePrimaryClipChangedListener(this)
+        observerHandler.removeCallbacksAndMessages(null)
+        if (::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.removePrimaryClipChangedListener(this) }
+        }
+        unregisterScreenshotObserver()
+        clearEphemeralScreenshot()
     }
 
+    private fun registerScreenshotObserver() {
+        if (isScreenshotObserverRegistered) return
+        val observer = object : ContentObserver(observerHandler) {
+            override fun onChange(selfChange: Boolean) {
+                onScreenshotMediaChanged()
+            }
+
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                onScreenshotMediaChanged()
+            }
+        }
+        runCatching {
+            latinIME.contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer,
+            )
+            screenshotObserver = observer
+            isScreenshotObserverRegistered = true
+        }.onFailure { e ->
+            Log.w(TAG, "Unable to register screenshot observer", e)
+            screenshotObserver = null
+            isScreenshotObserverRegistered = false
+        }
+    }
+
+    private fun unregisterScreenshotObserver() {
+        val observer = screenshotObserver
+        screenshotObserver = null
+        isScreenshotObserverRegistered = false
+        if (observer != null) {
+            runCatching { latinIME.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
+    internal fun isScreenshotObserverActive(): Boolean = isScreenshotObserverRegistered
+
+    private fun onScreenshotMediaChanged() {
+        observerHandler.removeCallbacks(screenshotQueryRunnable)
+        observerHandler.postDelayed(screenshotQueryRunnable, SCREENSHOT_DEBOUNCE_MS)
+    }
+
+    private fun checkLatestMediaStoreScreenshot() {
+        val currentSettings = latinIME.mSettings.current ?: return
+        if (!currentSettings.mSuggestClipboardContent) return
+        if (!latinIME.isInputViewShown) return
+        val now = System.currentTimeMillis()
+        if (lastClipboardImageTimestampMs > 0L && (now - lastClipboardImageTimestampMs) <= CLIPBOARD_IMAGE_PRIORITY_MS) {
+            return
+        }
+        val candidate = queryLatestScreenshotCandidate(now) ?: return
+        setEphemeralScreenshotCandidate(candidate.first, candidate.second, now)
+    }
+
+    private fun queryLatestScreenshotCandidate(nowMs: Long): Pair<Uri, String>? = runCatching {
+        val resolver = latinIME.contentResolver
+        val cutoffSeconds = (nowMs - EPHEMERAL_SCREENSHOT_TTL_MS) / 1000L
+        val projection = buildList {
+            add(MediaStore.Images.Media._ID)
+            add(MediaStore.Images.Media.DISPLAY_NAME)
+            add(MediaStore.Images.Media.MIME_TYPE)
+            add(MediaStore.Images.Media.DATE_ADDED)
+            add(MediaStore.Images.Media.DATE_MODIFIED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Images.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Images.Media.DATA)
+            }
+        }.toTypedArray()
+
+        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ? OR ${MediaStore.Images.Media.DATE_MODIFIED} >= ?"
+        val selectionArgs = arrayOf(cutoffSeconds.toString(), cutoffSeconds.toString())
+        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+
+        resolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            sortOrder,
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+            val nameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+            val pathIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+            }
+            var inspected = 0
+            while (cursor.moveToNext() && inspected < 8) {
+                inspected++
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                val path = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                if (name.contains("screenshot", ignoreCase = true) ||
+                    path.contains("screenshot", ignoreCase = true)
+                ) {
+                    if (idIdx >= 0) {
+                        val id = cursor.getLong(idIdx)
+                        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                        val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null)
+                            ?.takeIf { it.startsWith("image/") } ?: "image/png"
+                        return@runCatching uri to mime
+                    }
+                }
+            }
+            null
+        }
+    }.getOrNull()
+
+    internal fun setEphemeralScreenshotCandidate(uri: Uri, mimeType: String = "image/png", timestampMs: Long = System.currentTimeMillis()) {
+        ephemeralScreenshotUri = uri
+        ephemeralScreenshotMimeType = mimeType
+        ephemeralScreenshotTimestampMs = timestampMs
+        dontShowCurrentSuggestion = false
+        observerHandler.removeCallbacks(pushLiveSuggestionRunnable)
+        observerHandler.post(pushLiveSuggestionRunnable)
+    }
+
+    internal fun clearEphemeralScreenshot() {
+        ephemeralScreenshotUri = null
+        ephemeralScreenshotTimestampMs = 0L
+    }
+
+    internal fun hasEphemeralScreenshot(): Boolean = ephemeralScreenshotUri != null
+
     override fun onPrimaryClipChanged() {
-        val currentSettings = latinIME.mSettings.current
+        val currentSettings = latinIME.mSettings.current ?: return
         // Persist primary clip only when history saving is enabled; always allow ephemeral suggestion pill reset.
         if (currentSettings.mClipboardHistoryEnabled) {
             fetchPrimaryClip()
         }
         if (currentSettings.mSuggestClipboardContent) {
+            val now = System.currentTimeMillis()
             dontShowCurrentSuggestion = false
-            lastPrimaryClipTimestampMs = System.currentTimeMillis()
+            lastPrimaryClipTimestampMs = now
+            val clipData = runCatching { clipboardManager.primaryClip }.getOrNull()
+            val isImageClip = clipData?.description?.hasMimeType("image/*") == true
+            if (isImageClip) {
+                lastClipboardImageTimestampMs = now
+                clearEphemeralScreenshot()
+            }
+            observerHandler.removeCallbacks(pushLiveSuggestionRunnable)
+            observerHandler.post(pushLiveSuggestionRunnable)
+            if (isImageClip) {
+                observerHandler.removeCallbacks(imageRecheckRunnable)
+                observerHandler.postDelayed(imageRecheckRunnable, IMAGE_FLUSH_RECHECK_MS)
+            }
         }
+    }
+
+    private fun pushLiveClipboardSuggestionNow() {
+        val currentSettings = latinIME.mSettings.current ?: return
+        if (!currentSettings.mSuggestClipboardContent) return
+        if (!latinIME.isInputViewShown || !latinIME.hasSuggestionStripView()) return
+        if (latinIME.mInputLogic.composingLength > 0) return
+        latinIME.onLiveClipboardSuggestionAvailable()
     }
 
     // todo for later
@@ -121,17 +303,12 @@ class ClipboardHistoryManager(
         if (primaryClip == null)
             return
         // we need to wait a little before switching back to the original primary clip
-        // a. it can happen that we switch back before the pasting has started, in that case we only past the primary clip
-        // b. if we switch while the clip is pasted, it might crash the app (tested with joplin and logseq)
-        // todo: replacing the current primary clip is far from ideal, try finding a different way
         GlobalScope.launch {
             delay(500)
             try {
                 clipboardManager.setPrimaryClip(primaryClip)
             } catch (e: Exception) {
                 Log.i(TAG, "could not go back to old primary clip", e)
-                // happens wen the clip was a file
-                // try to find it in out clipboard entries
                 val clip = clipboardDao?.getAll()?.firstOrNull { it.timeStamp == ClipboardManagerCompat.getClipTimestamp(primaryClip) }
                 if (clip?.filename != null)
                     clipboardManager.setPrimaryClip(ClipData(
@@ -188,55 +365,86 @@ class ClipboardHistoryManager(
     }
 
     fun getClipboardSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
-        // maybe no need to create a new view
-        // but a cache has to consider a few possible changes, so better don't implement without need
         clipboardSuggestionView = null
 
-        // get the content, or return null
         if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
         if (dontShowCurrentSuggestion) return null
         if (parent == null) return null
-        val clipData = clipboardManager.primaryClip ?: return null
-        if (clipData.itemCount == 0) return null
-        val clipItem = clipData.getItemAt(0) ?: return null
-        val hasText = clipData.description?.hasMimeType("text/*") == true
-        val hasImage = clipData.description?.hasMimeType("image/*") == true && clipItem.uri != null
-        if (!hasText && !hasImage) return null
-        val timeStamp = resolveEffectiveClipTimestamp(clipData)
-        if (System.currentTimeMillis() - timeStamp > RECENT_TIME_MILLIS) return null
-        val content = clipItem.coerceToText(latinIME)
 
-        // create the view
+        val inputType = editorInfo?.inputType ?: InputType.TYPE_NULL
+        val now = System.currentTimeMillis()
+
+        // Evaluate active primary clip first, then fall back to ephemeral MediaStore screenshot if fresh.
+        val clipData = if (::clipboardManager.isInitialized) clipboardManager.primaryClip else null
+        val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
+        val clipTimestamp = if (clipData != null) resolveEffectiveClipTimestamp(clipData) else 0L
+        val isClipRecent = clipData != null && clipItem != null && (now - clipTimestamp) <= RECENT_TIME_MILLIS
+
+        val clipHasImage = isClipRecent && clipData.description?.hasMimeType("image/*") == true && clipItem.uri != null
+        val clipHasText = isClipRecent && clipData.description?.hasMimeType("text/*") == true
+
+        val screenshotUri = ephemeralScreenshotUri
+        val hasFreshEphemeralScreenshot = screenshotUri != null &&
+            (now - ephemeralScreenshotTimestampMs) <= EPHEMERAL_SCREENSHOT_TTL_MS &&
+            (!clipHasImage || ephemeralScreenshotTimestampMs > clipTimestamp)
+
+        val useEphemeralScreenshot = hasFreshEphemeralScreenshot &&
+            (!isClipRecent || (!clipHasText && !clipHasImage) || ephemeralScreenshotTimestampMs >= clipTimestamp)
+
+        val useImage = useEphemeralScreenshot || clipHasImage
+        val useText = !useImage && clipHasText
+
+        if (!useImage && !useText) return null
+
+        val imageUri: Uri? = if (useEphemeralScreenshot) screenshotUri else clipItem?.uri
+        val imageDescription: ClipDescription? = if (useEphemeralScreenshot) {
+            ClipDescription("screenshot", arrayOf(ephemeralScreenshotMimeType))
+        } else {
+            clipData?.description
+        }
+
+        val textContent: CharSequence? = if (useText) {
+            clipItem.coerceToText(latinIME)
+        } else {
+            null
+        }
+        if (useText) {
+            if (TextUtils.isEmpty(textContent)) return null
+            if (InputTypeUtils.isNumberInputType(inputType) && !textContent!!.isValidNumber()) return null
+        } else if (useImage) {
+            if (InputTypeUtils.isNumberInputType(inputType)) return null
+            if (imageUri == null) return null
+        }
+
         val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
         val textView = binding.clipboardSuggestionText
-        val clipIcon = KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.PASTE.name.lowercase())
+        val clipIcon = KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.PASTE.name.lowercase())?.mutate()
         val iconSize = (18f * latinIME.resources.displayMetrics.density).toInt().coerceAtLeast(16)
         clipIcon?.setBounds(0, 0, iconSize, iconSize)
         textView.setCompoundDrawablesRelative(clipIcon, null, null, null)
-        val inputType = editorInfo?.inputType ?: InputType.TYPE_NULL
-        if (hasText) {
-            if (TextUtils.isEmpty(content)) return null
-            if (InputTypeUtils.isNumberInputType(inputType) && !content.isValidNumber()) return null
-            val shortenedContent = content.take(200) // for display only
+
+        if (useText && textContent != null) {
+            val trimmed = textContent.toString().trim()
+            if (trimmed.isEmpty()) return null
+            val shortenedContent = trimmed.take(200) // for display only
             KeyboardTypeface.applyToTextView(textView)
-            textView.text = (if (isClipSensitive(inputType)) "*".repeat(shortenedContent.length) else shortenedContent)
+            textView.text = if (isClipSensitive(inputType)) "*".repeat(shortenedContent.length) else shortenedContent
         }
+
         val onClickListener = View.OnClickListener {
             dontShowCurrentSuggestion = true
             AudioAndHapticFeedbackManager.getInstance()
                 .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-            if (hasText) {
-                latinIME.onTextInput(content.toString())
-            } else {
-                val uri = clipItem.uri
-                val description = clipData.description
+            if (useText && textContent != null) {
+                latinIME.onTextInput(textContent.toString())
+            } else if (useImage && imageUri != null) {
                 val ic = latinIME.currentInputConnection
-                val committed = if (uri != null && description != null && ic != null && editorInfo != null) {
+                val committed = if (imageDescription != null && ic != null && editorInfo != null) {
                     runCatching {
                         InputConnectionCompat.commitContent(
                             ic,
                             editorInfo,
-                            InputContentInfoCompat(uri, description, null),
+                            InputContentInfoCompat(imageUri, imageDescription, null),
                             InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
                             null,
                         )
@@ -244,7 +452,10 @@ class ClipboardHistoryManager(
                 } else {
                     false
                 }
-                if (!committed) {
+                if (useEphemeralScreenshot) {
+                    clearEphemeralScreenshot()
+                }
+                if (!committed && !useEphemeralScreenshot) {
                     latinIME.onEvent(
                         Event.createSoftwareKeypressEvent(
                             KeyCode.CLIPBOARD_PASTE,
@@ -261,19 +472,23 @@ class ClipboardHistoryManager(
         }
         textView.setOnClickListener(onClickListener)
 
-        if (hasImage) {
-            if (InputTypeUtils.isNumberInputType(inputType)) return null
-            val uri = clipItem.uri ?: return null
+        if (useImage && imageUri != null) {
             val thumbSizePx = (48f * latinIME.resources.displayMetrics.density).toInt().coerceAtLeast(48)
-            val thumbnail = decodeRoundedThumbnail(uri, thumbSizePx) ?: return null
+            val thumbnail = decodeRoundedThumbnail(imageUri, thumbSizePx)
             val imageView = binding.clipboardSuggestionImage
-            imageView.isVisible = true
-            imageView.setImageDrawable(thumbnail)
-            textView.setCompoundDrawablesRelative(null, null, null, null)
-            textView.setPadding(0, textView.paddingTop, textView.paddingEnd, textView.paddingBottom)
+            if (thumbnail != null) {
+                imageView.isVisible = true
+                imageView.setImageDrawable(thumbnail)
+                textView.setCompoundDrawablesRelative(null, null, null, null)
+                textView.setPadding(0, textView.paddingTop, textView.paddingEnd, textView.paddingBottom)
+                imageView.setOnClickListener(onClickListener)
+            } else {
+                // Graceful fallback: keep clipboard icon + "Paste" even when thumbnail decoding fails.
+                imageView.isGone = true
+                textView.setCompoundDrawablesRelative(clipIcon, null, null, null)
+            }
             KeyboardTypeface.applyToTextView(textView)
             textView.text = latinIME.getString(R.string.kb_paste_label)
-            imageView.setOnClickListener(onClickListener)
         }
 
         val closeButton = binding.clipboardSuggestionClose
@@ -291,9 +506,13 @@ class ClipboardHistoryManager(
 
     internal fun resolveEffectiveClipTimestamp(clipData: ClipData): Long {
         val osTs = ClipboardManagerCompat.getClipTimestampOrZero(clipData)
+        val now = System.currentTimeMillis()
+        if (lastPrimaryClipTimestampMs > 0L && (now - lastPrimaryClipTimestampMs) < RECENT_TIME_MILLIS) {
+            return maxOf(osTs, lastPrimaryClipTimestampMs)
+        }
         if (osTs > 0L) return osTs
         if (lastPrimaryClipTimestampMs > 0L) return lastPrimaryClipTimestampMs
-        return System.currentTimeMillis()
+        return now
     }
 
     private fun decodeRoundedThumbnail(uri: Uri, targetPx: Int): RoundedBitmapDrawable? = try {
@@ -321,11 +540,13 @@ class ClipboardHistoryManager(
 
     fun dismissCurrentClipboardSuggestion() {
         dontShowCurrentSuggestion = true
+        clearEphemeralScreenshot()
         clipboardSuggestionView?.isGone = true
     }
 
     private fun removeClipboardSuggestion() {
         dontShowCurrentSuggestion = true
+        clearEphemeralScreenshot()
         val csv = clipboardSuggestionView ?: return
         if (csv.parent != null && !csv.isGone) {
             latinIME.removeExternalSuggestions()
@@ -340,6 +561,14 @@ class ClipboardHistoryManager(
         private var dontShowCurrentSuggestion: Boolean = false
 
         const val RECENT_TIME_MILLIS = 3 * 60 * 1000L // 3 minutes (for clipboard suggestions)
+        const val EPHEMERAL_SCREENSHOT_TTL_MS = 30_000L
+        private const val CLIPBOARD_IMAGE_PRIORITY_MS = 5_000L
+        private const val SCREENSHOT_DEBOUNCE_MS = 250L
+        private const val IMAGE_FLUSH_RECHECK_MS = 350L
+
+        internal fun resetSuggestionDismissedForTest() {
+            dontShowCurrentSuggestion = false
+        }
 
         private fun maySaveFromUri(uri: Uri?, context: Context): Boolean {
             val maxSize = context.prefs().getInt(Settings.PREF_CLIPBOARD_FILES_SIZE_LIMIT, Defaults.PREF_CLIPBOARD_FILES_SIZE_LIMIT)

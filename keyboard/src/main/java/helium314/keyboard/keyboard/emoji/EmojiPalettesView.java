@@ -8,7 +8,10 @@ package helium314.keyboard.keyboard.emoji;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.Resources;
@@ -213,6 +216,10 @@ public final class EmojiPalettesView extends LinearLayout
     private KeyboardActionListener mKeyboardActionListener = KeyboardActionListener.EMPTY_LISTENER;
     private final EmojiCategory mEmojiCategory;
     private ViewPager2 mPager;
+    private final WeakHashMap<View, AnimatorSet> mTabAnimators = new WeakHashMap<>();
+    private int mLastBuiltWidth = -1;
+    private int mLastBuiltHeight = -1;
+    private boolean mLastBuiltCompact = false;
     private final Handler mDeleteRepeatHandler = new Handler(Looper.getMainLooper());
     private boolean mDeleteRepeating = false;
     private final Runnable mDeleteRepeatRunnable = new Runnable() {
@@ -243,6 +250,12 @@ public final class EmojiPalettesView extends LinearLayout
         final TypedArray emojiPalettesViewAttr = context.obtainStyledAttributes(attrs,
                 R.styleable.EmojiPalettesView, defStyle, R.style.EmojiPalettesView);
         mEmojiCategory = new EmojiCategory(context, layoutSet, emojiPalettesViewAttr);
+        final SettingsValues initialSv = Settings.getValues();
+        if (initialSv != null) {
+            mLastBuiltWidth = ResourceUtils.getKeyboardWidth(context, initialSv);
+            mLastBuiltHeight = ResourceUtils.getSecondaryKeyboardHeight(res, initialSv);
+            mLastBuiltCompact = initialSv.isCompactWidthMode();
+        }
         emojiPalettesViewAttr.recycle();
         setFitsSystemWindows(true);
     }
@@ -264,8 +277,9 @@ public final class EmojiPalettesView extends LinearLayout
 
     private void addTab(LinearLayout host, EmojiCategory.Category category) {
         if (host == null) return;
+        final boolean compact = isCompactWidthMode();
         final ImageView iconView = new ImageView(getContext());
-        final int pad = (int) (7f * getResources().getDisplayMetrics().density + 0.5f);
+        final int pad = (int) ((compact ? 5f : 7f) * getResources().getDisplayMetrics().density + 0.5f);
         iconView.setPadding(pad, pad, pad, pad);
         iconView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iconView.setImageResource(mEmojiCategory.getCategoryTabIcon(category));
@@ -285,6 +299,19 @@ public final class EmojiPalettesView extends LinearLayout
         }
     }
 
+    private boolean isCompactWidthMode() {
+        final SettingsValues sv = Settings.getValues();
+        return sv != null && sv.isCompactWidthMode();
+    }
+
+    private void cancelTabWiggle(@NonNull View tabView) {
+        final AnimatorSet existing = mTabAnimators.remove(tabView);
+        if (existing != null) {
+            existing.cancel();
+        }
+        tabView.animate().cancel();
+    }
+
     private void applyCategoryTabStyle(@NonNull ImageView tabView, boolean selected, boolean animateBounce) {
         final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
         final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
@@ -298,22 +325,24 @@ public final class EmojiPalettesView extends LinearLayout
         tabView.setImageTintList(null);
         tabView.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
         tabView.setBackgroundColor(Color.TRANSPARENT);
+        cancelTabWiggle(tabView);
         if (selected && animateBounce && !isAnimationsDisabled()) {
-            tabView.animate().cancel();
+            tabView.setRotation(0f);
             tabView.setScaleX(1.0f);
             tabView.setScaleY(1.0f);
-            tabView.animate()
-                    .scaleX(1.14f)
-                    .scaleY(1.14f)
-                    .setDuration(70L)
-                    .withEndAction(() -> tabView.animate()
-                            .scaleX(1.0f)
-                            .scaleY(1.0f)
-                            .setDuration(70L)
-                            .start())
-                    .start();
-        } else if (!selected) {
-            tabView.animate().cancel();
+            final ObjectAnimator wiggle = ObjectAnimator.ofFloat(
+                    tabView, View.ROTATION, 0f, -16f, 14f, -8f, 4f, 0f);
+            final ObjectAnimator scaleX = ObjectAnimator.ofFloat(
+                    tabView, View.SCALE_X, 1.0f, 1.18f, 0.96f, 1.0f);
+            final ObjectAnimator scaleY = ObjectAnimator.ofFloat(
+                    tabView, View.SCALE_Y, 1.0f, 1.18f, 0.96f, 1.0f);
+            final AnimatorSet set = new AnimatorSet();
+            set.playTogether(wiggle, scaleX, scaleY);
+            set.setDuration(300L);
+            mTabAnimators.put(tabView, set);
+            set.start();
+        } else {
+            tabView.setRotation(0f);
             tabView.setScaleX(1.0f);
             tabView.setScaleY(1.0f);
         }
@@ -323,14 +352,15 @@ public final class EmojiPalettesView extends LinearLayout
         if (mTabStrip == null) return;
         final Context ctx = getContext();
         final float density = ctx.getResources().getDisplayMetrics().density;
+        final boolean compact = isCompactWidthMode();
         final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
         final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
                 && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
         final int iconColor = colors.get(ColorType.TOOL_BAR_KEY);
         final int accentColor = colors.get(ColorType.EMOJI_CATEGORY_SELECTED);
-        final int btnSize = Math.round(36f * density);
-        final int btnPad = Math.round(7f * density);
-        final int gap = Math.round(2f * density);
+        final int btnSize = Math.round((compact ? 32f : 36f) * density);
+        final int btnPad = Math.round((compact ? 6f : 7f) * density);
+        final int gap = Math.round((compact ? 1f : 2f) * density);
 
         mTabStrip.removeAllViews();
         mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
@@ -417,14 +447,25 @@ public final class EmojiPalettesView extends LinearLayout
         if (mCategoryBar == null) return;
         final Context ctx = getContext();
         final float density = ctx.getResources().getDisplayMetrics().density;
+        final boolean compact = isCompactWidthMode();
+        final ViewGroup.LayoutParams barLp = mCategoryBar.getLayoutParams();
+        if (barLp != null) {
+            final int targetBarH = Math.round((compact ? 34f : 38f) * density);
+            if (barLp.height != targetBarH) {
+                barLp.height = targetBarH;
+                mCategoryBar.setLayoutParams(barLp);
+            }
+        }
         mCategoryBar.removeAllViews();
         mColors.setBackground(mCategoryBar, ColorType.STRIP_BACKGROUND);
 
         final ImageButton searchBtn = new ImageButton(ctx, null, 0);
         searchBtn.setId(R.id.kb_emoji_search_btn);
-        searchBtn.setLayoutParams(new LinearLayout.LayoutParams(Math.round(38f * density), ViewGroup.LayoutParams.MATCH_PARENT));
+        searchBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                Math.round((compact ? 30f : 38f) * density),
+                ViewGroup.LayoutParams.MATCH_PARENT));
         searchBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        final int pad = Math.round(7f * density);
+        final int pad = Math.round((compact ? 5f : 7f) * density);
         searchBtn.setPadding(pad, pad, pad, pad);
         searchBtn.setBackgroundColor(Color.TRANSPARENT);
         searchBtn.setContentDescription(ctx.getString(R.string.kb_emoji_search_desc));
@@ -493,6 +534,19 @@ public final class EmojiPalettesView extends LinearLayout
         if (mEmojiDeleteBtn == null) return;
         final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
         final float density = getResources().getDisplayMetrics().density;
+        final boolean compact = isCompactWidthMode();
+        final ViewGroup.LayoutParams delLp = mEmojiDeleteBtn.getLayoutParams();
+        if (delLp != null) {
+            final int targetW = Math.round((compact ? 38f : 44f) * density);
+            final int targetH = Math.round((compact ? 34f : 38f) * density);
+            if (delLp.width != targetW || delLp.height != targetH) {
+                delLp.width = targetW;
+                delLp.height = targetH;
+                mEmojiDeleteBtn.setLayoutParams(delLp);
+            }
+        }
+        final int delPad = Math.round((compact ? 7f : 9f) * density);
+        mEmojiDeleteBtn.setPadding(delPad, delPad, delPad, delPad);
         final GradientDrawable pillBg = new GradientDrawable();
         pillBg.setShape(GradientDrawable.RECTANGLE);
         pillBg.setCornerRadius(10f * density);
@@ -623,7 +677,27 @@ public final class EmojiPalettesView extends LinearLayout
                final EditorInfo editorInfo, final KeyboardActionListener keyboardActionListener) {
         mKeyboardActionListener = keyboardActionListener;
         initialize();
-        mColors = Settings.getValues().mColors;
+        final SettingsValues sv = Settings.getValues();
+        mColors = sv.mColors;
+        final int activeWidth = ResourceUtils.getKeyboardWidth(getContext(), sv);
+        final int activeHeight = ResourceUtils.getSecondaryKeyboardHeight(getResources(), sv);
+        final boolean compact = sv.isCompactWidthMode();
+        final EmojiLayoutParams layoutParams = new EmojiLayoutParams(getResources());
+
+        if (activeWidth != mLastBuiltWidth || activeHeight != mLastBuiltHeight || compact != mLastBuiltCompact) {
+            mLastBuiltWidth = activeWidth;
+            mLastBuiltHeight = activeHeight;
+            mLastBuiltCompact = compact;
+            final KeyboardLayoutSet.Builder builder = new KeyboardLayoutSet.Builder(getContext(), editorInfo, sv);
+            builder.setSubtype(RichInputMethodSubtype.Companion.getEmojiSubtype());
+            builder.setKeyboardGeometry(activeWidth, layoutParams.getEmojiKeyboardHeight());
+            mEmojiCategory.updateLayoutSet(builder.build());
+            populateCategoryBar();
+            if (mPager != null && mPager.getAdapter() != null) {
+                mPager.getAdapter().notifyDataSetChanged();
+            }
+        }
+
         populatePinnedUpperToolbar();
         styleSearchButton();
         styleDeleteButton();
@@ -644,7 +718,7 @@ public final class EmojiPalettesView extends LinearLayout
                     mColors.get(ColorType.STRIP_BACKGROUND));
         }
 
-        new EmojiLayoutParams(getResources()).setEmojiListProperties(mPager); // necessary when floating
+        layoutParams.setEmojiListProperties(mPager);
         mEmojiCategory.reloadRecents(); // in case recents changed from outside emoji keyboards
         setupSidePadding();
         initDictionaryFacilitator();

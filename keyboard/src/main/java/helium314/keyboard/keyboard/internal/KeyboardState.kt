@@ -480,8 +480,13 @@ class KeyboardState(private val switchActions: SwitchActions) {
             KeyCode.TOGGLE_ONE_HANDED_MODE -> switchActions.setOneHandedModeEnabled(!Settings.getValues().mOneHandedModeEnabled)
             KeyCode.SWITCH_ONE_HANDED_MODE -> switchActions.switchOneHandedMode()
             KeyCode.TOGGLE_FLOATING_WINDOW -> {
-                switchActions.setFloatingKeyboardEnabled(!Settings.getValues().mIsFloatingKeyboard)
-                KeyboardSwitcher.getInstance().reloadKeyboard()
+                val sv = Settings.getValues()
+                if (sv.mIsFullFloatKeyboard) {
+                    KeyboardSwitcher.getInstance().activateCompactFloatingMode()
+                } else {
+                    switchActions.setFloatingKeyboardEnabled(!sv.mIsFloatingKeyboard)
+                    KeyboardSwitcher.getInstance().reloadKeyboard()
+                }
             }
         }
     }

@@ -82,6 +82,7 @@ class KeyboardIconsSet private constructor() {
         const val NAME_BIN = "bin"
         const val NAME_KEYBOARD_SIZE = "keyboard_size"
         const val NAME_TOOLS_GRID = "tools_grid"
+        const val NAME_FULL_FLOAT = "full_float"
 
         // names used in the past, and we can't just delete them because they might still be in use in some layouts
         // (also some of them are in use for internal layouts, but there we could just remove them...)
@@ -125,6 +126,7 @@ class KeyboardIconsSet private constructor() {
             NAME_BIN to                         R.drawable.ic_bin,
             NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
             NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
+            NAME_FULL_FLOAT to                  R.drawable.kb_ic_full_float,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {
@@ -192,6 +194,7 @@ class KeyboardIconsSet private constructor() {
             NAME_BIN to                         R.drawable.ic_bin,
             NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
             NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
+            NAME_FULL_FLOAT to                  R.drawable.kb_ic_full_float,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {
@@ -259,6 +262,7 @@ class KeyboardIconsSet private constructor() {
             NAME_BIN to                         R.drawable.ic_bin_rounded,
             NAME_KEYBOARD_SIZE to               R.drawable.kb_ic_keyboard_size,
             NAME_TOOLS_GRID to                  R.drawable.kb_ic_tools_grid,
+            NAME_FULL_FLOAT to                  R.drawable.kb_ic_full_float,
         ).apply {
             ToolbarKey.entries.forEach {
                 put(it.name.lowercase(Locale.US), when (it) {

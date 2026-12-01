@@ -15,7 +15,7 @@ import helium314.keyboard.latin.utils.defaultToolbarPref
  * preserving K2.1 suggestions/autocorrect policies and subsequent user edits.
  */
 object KeyboardPrefsMigration {
-    const val CURRENT_MIGRATION_VERSION = 4
+    const val CURRENT_MIGRATION_VERSION = 5
 
     fun migrateIfNeeded(context: Context) {
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
@@ -27,8 +27,13 @@ object KeyboardPrefsMigration {
             2 -> {
                 migrateV2ToV3(context)
                 migrateV3ToV4(context)
+                migrateV4ToV5(context)
             }
-            3 -> migrateV3ToV4(context)
+            3 -> {
+                migrateV3ToV4(context)
+                migrateV4ToV5(context)
+            }
+            4 -> migrateV4ToV5(context)
             else -> applyK2Defaults(context)
         }
     }
@@ -50,13 +55,28 @@ object KeyboardPrefsMigration {
         }
         prefs.edit {
             legacyFloatingSizeKeys.forEach { remove(it) }
+            putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 4)
+        }
+    }
+
+    private fun migrateV4ToV5(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val staleOneHandedScaleKeys = prefs.all.keys.filter {
+            it.startsWith(Settings.PREF_ONE_HANDED_SCALE_PREFIX)
+        }
+        prefs.edit {
+            staleOneHandedScaleKeys.forEach { remove(it) }
             putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION)
         }
     }
 
     fun applyK2Defaults(context: Context) {
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val staleOneHandedScaleKeys = prefs.all.keys.filter {
+            it.startsWith(Settings.PREF_ONE_HANDED_SCALE_PREFIX)
+        }
         prefs.edit {
+            staleOneHandedScaleKeys.forEach { remove(it) }
             putString(Settings.PREF_THEME_STYLE, KeyboardTheme.STYLE_ROUNDED)
             putString(Settings.PREF_ICON_STYLE, KeyboardTheme.STYLE_ROUNDED)
             putBoolean(Settings.PREF_THEME_KEY_BORDERS, true)

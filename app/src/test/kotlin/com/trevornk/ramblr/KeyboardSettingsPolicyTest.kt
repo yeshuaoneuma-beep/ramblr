@@ -60,6 +60,8 @@ class KeyboardSettingsPolicyTest {
         }
         DeviceProtectedUtils.getSharedPreferences(app).edit().clear().commit()
         RhemaLatinIME.clearPendingResizeMode()
+        RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
+        RhemaLatinIME.setSizePreviewLiftListener(null)
         RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(app))
     }
 
@@ -69,6 +71,8 @@ class KeyboardSettingsPolicyTest {
         WhisperAccessibilityService.setMainActivityForeground(false)
         DeviceProtectedUtils.getSharedPreferences(app).edit().clear().commit()
         RhemaLatinIME.clearPendingResizeMode()
+        RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
+        RhemaLatinIME.setSizePreviewLiftListener(null)
         RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(app))
     }
 
@@ -256,33 +260,57 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `size and transparency wires live resize mode and inline reset never rebuilds page`() {
-        KeyboardSettingsController.setKeyboardHeightScale(app, 1.2f)
-        KeyboardSettingsController.setSidePaddingScale(app, 0.8f)
-        KeyboardSettingsController.setFloatingAlphaPercent(app, 60)
-        KeyboardSettingsController.setKeyFillAlphaPercent(app, 55)
-
-        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+    fun `size and transparency renders minimal lift-to-test screen with green Activate toggle, TEST strip, and zero settings SeekBars`() {
+        val controller = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
+        val activity = controller.get()
         activity.window.decorView.findClickableRow("Size and transparency").performClick()
         assertEquals(KeyboardSettingsActivity.Page.SIZE_AND_TRANSPARENCY, activity.currentPage)
 
         val rendersBeforeActions = activity.renderCount
         val decor = activity.window.decorView
 
+        // Minimal screen: zero SeekBars on settings page (Transparency slider now lives on keyboard overlay)
+        val seekBars = decor.allViews().filterIsInstance<SeekBar>().toList()
+        assertTrue("Size and transparency settings page must have zero SeekBars", seekBars.isEmpty())
+
+        // TEST strip and Show keyboard bottom pill are mounted
+        val testStrip = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_TEST_STRIP)
+        assertNotNull(testStrip)
+        assertTrue(testStrip.allViews().filterIsInstance<TextView>().any { it.text.toString() == "TEST" })
+
         val showKeyboardBtn = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SHOW_RESIZE_KEYBOARD_BTN)
         assertNotNull(showKeyboardBtn)
         showKeyboardBtn.performClick()
         assertTrue("Show keyboard must queue live resize overlay mode", RhemaLatinIME.isPendingResizeMode())
+        RhemaLatinIME.clearPendingResizeMode()
 
-        val resetBtn = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_RESET_BTN)
-        assertNotNull(resetBtn)
-        resetBtn.performClick()
+        // Green concentric Activate ring toggle updates in-place without rebuilding page
+        val activateToggle = decor.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SIZE_ACTIVATE_TOGGLE,
+        )
+        assertNotNull(activateToggle)
+        assertEquals(R.color.oneui_locked_green, activateToggle.activeColorResId)
+        assertFalse(activateToggle.isChecked)
 
-        assertEquals("Inline Reset must NOT call renderPage()", rendersBeforeActions, activity.renderCount)
-        assertEquals(1.0f, KeyboardSettingsController.getKeyboardHeightScale(app), 0.001f)
-        assertEquals(0f, KeyboardSettingsController.getSidePaddingScale(app), 0.001f)
-        assertEquals(100, KeyboardSettingsController.getFloatingAlphaPercent(app))
-        assertEquals(100, KeyboardSettingsController.getKeyFillAlphaPercent(app))
+        (activateToggle.parent as View).performClick()
+        assertEquals("Activate toggle must update in-place without calling renderPage()", rendersBeforeActions, activity.renderCount)
+        assertTrue(activateToggle.isChecked)
+        assertTrue(RhemaLatinIME.isSizePreviewLiftActive())
+        assertEquals(app.packageName, RhemaLatinIME.getPreviewLiftHostPackage())
+        assertTrue(RhemaLatinIME.isPendingResizeMode())
+
+        // External IME reset (e.g. Done tapped or window hidden) syncs Activate back OFF
+        RhemaLatinIME.clearSizePreviewLift(notifyListener = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(RhemaLatinIME.isSizePreviewLiftActive())
+        assertFalse(activateToggle.isChecked)
+
+        // Turning Activate ON then navigating Back clears preview lift cleanly
+        (activateToggle.parent as View).performClick()
+        assertTrue(RhemaLatinIME.isSizePreviewLiftActive())
+        activity.navigateBack()
+        assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
+        assertFalse("Navigating back must clear ephemeral preview lift", RhemaLatinIME.isSizePreviewLiftActive())
     }
 
     @Test
@@ -543,25 +571,25 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `size reset clears dockedBottomOffsetDp and floating geometry`() {
-        KeyboardSettingsController.setDockedBottomOffsetDp(app, 42)
-        assertEquals(42, KeyboardSettingsController.getDockedBottomOffsetDp(app))
-
-        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+    fun `size preview lift clears on activity pause and only matches host package`() {
+        val controller = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
+        val activity = controller.get()
         activity.window.decorView.findClickableRow("Size and transparency").performClick()
-        assertEquals(KeyboardSettingsActivity.Page.SIZE_AND_TRANSPARENCY, activity.currentPage)
 
-        val resetBtn = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_RESET_BTN)
-        assertNotNull(resetBtn)
-        resetBtn.performClick()
+        val activateToggle = activity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SIZE_ACTIVATE_TOGGLE,
+        )
+        (activateToggle.parent as View).performClick()
+        assertTrue(RhemaLatinIME.isPreviewLiftActiveForPackage(app.packageName))
+        assertFalse(RhemaLatinIME.isPreviewLiftActiveForPackage("com.whatsapp"))
 
-        assertEquals(0, KeyboardSettingsController.getDockedBottomOffsetDp(app))
-        assertEquals(1.0f, KeyboardSettingsController.getKeyboardHeightScale(app), 0.001f)
-        assertEquals(0f, KeyboardSettingsController.getSidePaddingScale(app), 0.001f)
+        controller.pause()
+        assertFalse("Activity pause must immediately clear preview lift", RhemaLatinIME.isSizePreviewLiftActive())
+        assertFalse(activateToggle.isChecked)
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, and versionCode 65 are wired`() {
+    fun `entry points, adjustResize manifest config, back navigation, and versionCode 66 are wired`() {
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         main.window.decorView.findClickableRow("Keyboard settings").performClick()
         val startedFromMain = shadowOf(main).nextStartedActivity
@@ -592,6 +620,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(65L, pkgInfo.longVersionCode)
+        assertEquals(66L, pkgInfo.longVersionCode)
     }
 }

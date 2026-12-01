@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -69,6 +70,9 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private var pendingRootScrollRestore: Boolean = false
     private var activeDialog: AlertDialog? = null
     private var activeSheet: BottomSheetDialog? = null
+    private var sizeActivateToggle: OneUiComponents.CobaltRingToggleView? = null
+    private var sizeTestStripView: View? = null
+    private var sizeResizeInput: EditText? = null
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -108,6 +112,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
     override fun onPause() {
         captureRootScrollY()
+        clearSizePreviewLiftFromHost()
         super.onPause()
     }
 
@@ -120,11 +125,20 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     }
 
     override fun onDestroy() {
+        clearSizePreviewLiftFromHost()
+        RhemaLatinIME.setSizePreviewLiftListener(null)
         activeDialog?.dismiss()
         activeDialog = null
         activeSheet?.dismiss()
         activeSheet = null
         super.onDestroy()
+    }
+
+    private fun clearSizePreviewLiftFromHost() {
+        if (RhemaLatinIME.isSizePreviewLiftActive()) {
+            RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
+        }
+        sizeActivateToggle?.isChecked = false
     }
 
     private fun captureRootScrollY() {
@@ -148,6 +162,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     internal fun navigateBack() {
         if (currentPage != Page.ROOT) {
             if (currentPage == Page.SIZE_AND_TRANSPARENCY) {
+                clearSizePreviewLiftFromHost()
+                RhemaLatinIME.setSizePreviewLiftListener(null)
                 RhemaLatinIME.requestResizeMode(false)
             }
             currentPage = Page.ROOT
@@ -185,6 +201,23 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         renderCount++
         hasRenderedCurrentPage = true
 
+        if (page == Page.SIZE_AND_TRANSPARENCY) {
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED,
+            )
+        } else {
+            clearSizePreviewLiftFromHost()
+            RhemaLatinIME.setSizePreviewLiftListener(null)
+            sizeActivateToggle = null
+            sizeTestStripView = null
+            sizeResizeInput = null
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
+            )
+        }
+
         val content: View = when (page) {
             Page.ROOT -> buildRootContent()
             Page.TEXT_SHORTCUTS -> buildTextShortcutsContent()
@@ -203,6 +236,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val stickyBottomBar: View? = when (page) {
             Page.HIGH_CONTRAST, Page.THEME, Page.FONT_SIZE ->
                 KeyboardSettingsPickers.buildStickyTestKeyboardBar(this)
+            Page.SIZE_AND_TRANSPARENCY -> buildSizeBottomShowKeyboardBar()
             else -> null
         }
 
@@ -428,10 +462,10 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         }
 
         val heightPct = (KeyboardSettingsController.getKeyboardHeightScale(this) * 100f).roundToInt()
-        val floatingAlphaPct = KeyboardSettingsController.getFloatingAlphaPercent(this)
+        val glassAlphaPct = KeyboardSettingsController.getFloatingAlphaPercent(this)
         val sizeRow = settingsRow(
             title = "Size and transparency",
-            subtitle = "Height $heightPct% \u00b7 Floating opacity $floatingAlphaPct%",
+            subtitle = "Height $heightPct% \u00b7 Opacity $glassAlphaPct%",
             icon = R.drawable.ic_kb_settings_size,
         ) {
             navigateTo(Page.SIZE_AND_TRANSPARENCY)
@@ -1257,15 +1291,58 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
     private fun buildSizeAndTransparencyContent(): LinearLayout {
         val root = vertical(0, 0)
-        val hcEnabled = KeyboardSettingsController.isHighContrastEnabled(this)
 
         root.addView(
             explainer(
-                "Tap Show keyboard to drag the handles on the keyboard edges and adjust its height and width. Adjust floating and key transparency below.",
+                "Drag the handles on the keyboard to adjust size and transparency. Tap Activate to lift the keyboard over the TEST bar below.",
             ),
         )
 
-        // Compact invisible-height target input so tapping "Show keyboard" opens the live IME resize overlay cleanly.
+        val (activateRow, activateToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Activate",
+            subtitle = "Lift keyboard over the TEST bar to preview frosted transparency",
+            checked = RhemaLatinIME.isSizePreviewLiftActive(),
+            switchTag = TAG_SIZE_ACTIVATE_TOGGLE,
+            activeColorRes = R.color.oneui_locked_green,
+        ) { enabled ->
+            if (enabled) {
+                val strip = sizeTestStripView
+                val loc = IntArray(2)
+                strip?.getLocationOnScreen(loc)
+                val targetTopY = loc[1].coerceAtLeast(0)
+                RhemaLatinIME.requestSizePreviewLift(true, targetTopY, packageName)
+                RhemaLatinIME.requestResizeMode(true)
+                openSizeResizeKeyboard()
+            } else {
+                RhemaLatinIME.requestSizePreviewLift(false, 0, null)
+            }
+        }
+        sizeActivateToggle = activateToggle
+        RhemaLatinIME.setSizePreviewLiftListener { active ->
+            if (!active) {
+                sizeActivateToggle?.isChecked = false
+            }
+        }
+        root.addView(activateRow)
+        root.addView(hairlineDivider(24, 24))
+
+        val testStrip = KeyboardSettingsPickers.buildSizeTestStrip(this)
+        sizeTestStripView = testStrip
+        root.addView(testStrip)
+
+        return root
+    }
+
+    private fun buildSizeBottomShowKeyboardBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(OneUiComponents.resColor(this@KeyboardSettingsActivity, R.color.oneui_canvas))
+            setPadding(dp(24), dp(10), dp(24), dp(14))
+        }
+
+        // Hidden 1x1 focusable EditText so tapping "Show keyboard" or "Activate" reliably opens the live IME.
         val resizeTargetInput = EditText(this).apply {
             tag = TAG_SIZE_RESIZE_INPUT
             setBackgroundColor(Color.TRANSPARENT)
@@ -1273,133 +1350,30 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             isCursorVisible = false
             layoutParams = LinearLayout.LayoutParams(1, 1)
         }
-        root.addView(resizeTargetInput)
+        sizeResizeInput = resizeTargetInput
+        bar.addView(resizeTargetInput)
 
-        // Subtle matte dark-grey "Show keyboard" pill (not a loud solid blue button)
-        val showKeyboardRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(4), dp(24), dp(14))
-        }
         val showKeyboardBtn = KeyboardSettingsPickers.buildPillButton(
             context = this,
             label = "Show keyboard",
             primary = false,
         ) {
             RhemaLatinIME.requestResizeMode(true)
-            resizeTargetInput.requestFocus()
-            runCatching {
-                val imm = getSystemService(InputMethodManager::class.java)
-                imm?.showSoftInput(resizeTargetInput, InputMethodManager.SHOW_IMPLICIT)
-            }
+            openSizeResizeKeyboard()
         }.apply {
             tag = TAG_SHOW_RESIZE_KEYBOARD_BTN
         }
-        showKeyboardRow.addView(showKeyboardBtn)
-        root.addView(showKeyboardRow)
-        root.addView(hairlineDivider(24, 24))
+        bar.addView(showKeyboardBtn)
+        return bar
+    }
 
-        // Transparency section (pure flat hairline layout)
-        root.addView(sectionHeader("Transparency"))
-
-        val previewSpec = if (hcEnabled) {
-            OneUiKeyboardPalettes.highContrastSpec(KeyboardSettingsController.getHighContrastPalette(this))
-        } else {
-            val custom = KeyboardSettingsController.getCustomThemeColors(this)
-            OneUiKeyboardPalettes.oneUiSpec(
-                mode = KeyboardSettingsController.getThemeMode(this),
-                isSystemNight = isSystemNight(),
-                customColors = custom,
-                keyCapStyle = custom.keyCapStyle,
-                keyFillAlphaPercent = KeyboardSettingsController.getKeyFillAlphaPercent(this),
-            )
+    private fun openSizeResizeKeyboard() {
+        val input = sizeResizeInput ?: return
+        input.requestFocus()
+        runCatching {
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
         }
-
-        val initialFloatingAlpha = if (hcEnabled) {
-            KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT
-        } else {
-            KeyboardSettingsController.getFloatingAlphaPercent(this)
-        }
-
-        val floatingPreviewHandle = KeyboardSettingsPickers.buildFloatingTransparencyPreview(
-            context = this,
-            initialAlphaPercent = initialFloatingAlpha,
-            spec = previewSpec,
-        )
-        root.addView(floatingPreviewHandle.container)
-
-        val floatingSliderHandle = KeyboardSettingsPickers.buildSliderControlWithHandle(
-            context = this,
-            label = "Floating keyboard transparency",
-            valueText = "$initialFloatingAlpha%",
-            min = KeyboardSettingsController.MIN_FLOATING_ALPHA_PERCENT,
-            max = KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT,
-            current = initialFloatingAlpha,
-            enabled = !hcEnabled,
-            description = "See app content clearly behind the floating keyboard.",
-            disabledNote = if (hcEnabled) "Floating transparency is locked to 100% while High contrast keyboard is on." else null,
-            stepDelta = 5,
-        ) { pct ->
-            KeyboardSettingsController.setFloatingAlphaPercent(this, pct)
-            floatingPreviewHandle.updateAlpha(pct)
-        }
-        root.addView(floatingSliderHandle.container)
-        root.addView(hairlineDivider(24, 24))
-
-        val initialKeyAlpha = if (hcEnabled) {
-            CustomThemeColors.MAX_ALPHA_PERCENT
-        } else {
-            KeyboardSettingsController.getKeyFillAlphaPercent(this)
-        }
-        val keyAlphaSliderHandle = KeyboardSettingsPickers.buildSliderControlWithHandle(
-            context = this,
-            label = "Docked key frosted translucency",
-            valueText = "$initialKeyAlpha%",
-            min = CustomThemeColors.MIN_ALPHA_PERCENT,
-            max = CustomThemeColors.MAX_ALPHA_PERCENT,
-            current = initialKeyAlpha,
-            enabled = !hcEnabled,
-            description = "Docked keys keep frosted glass rims and full-contrast labels.",
-            disabledNote = if (hcEnabled) "Key translucency is locked to 100% while High contrast keyboard is on." else null,
-            stepDelta = 5,
-        ) { pct ->
-            KeyboardSettingsController.setKeyFillAlphaPercent(this, pct)
-        }
-        root.addView(keyAlphaSliderHandle.container)
-        root.addView(hairlineDivider(24, 24))
-
-        // Inline non-closing Reset: updates sliders & preview IN-PLACE (NEVER calls renderPage()!).
-        val resetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(dp(24), dp(14), dp(24), dp(16))
-        }
-        resetRow.addView(
-            KeyboardSettingsPickers.buildPillButton(this, "Reset", primary = false) {
-                KeyboardSettingsController.setKeyboardHeightScale(this, 1.0f)
-                KeyboardSettingsController.setSidePaddingScale(this, 0f)
-                KeyboardSettingsController.setDockedBottomOffsetDp(this, 0)
-                KeyboardSettingsController.resetFloatingGeometry(this)
-                if (!KeyboardSettingsController.isHighContrastEnabled(this)) {
-                    KeyboardSettingsController.setFloatingAlphaPercent(
-                        this,
-                        KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT,
-                    )
-                    KeyboardSettingsController.setKeyFillAlphaPercent(
-                        this,
-                        CustomThemeColors.MAX_ALPHA_PERCENT,
-                    )
-                    floatingSliderHandle.setValueSilently(KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT)
-                    floatingPreviewHandle.updateAlpha(KeyboardSettingsController.MAX_FLOATING_ALPHA_PERCENT)
-                    keyAlphaSliderHandle.setValueSilently(CustomThemeColors.MAX_ALPHA_PERCENT)
-                }
-                toast("Size and transparency reset to default")
-            }.apply {
-                tag = TAG_SIZE_RESET_BTN
-            },
-        )
-        root.addView(resetRow)
-        return root
     }
 
     private fun buildLayoutContent(): LinearLayout {
@@ -1574,6 +1548,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_BACKSPACE_REVERTS_SWITCH = "keyboard_backspace_reverts_switch"
         const val TAG_SHOW_RESIZE_KEYBOARD_BTN = "keyboard_show_resize_btn"
         const val TAG_SIZE_RESIZE_INPUT = "keyboard_size_resize_input"
+        const val TAG_SIZE_ACTIVATE_TOGGLE = "keyboard_size_activate_toggle"
+        const val TAG_SIZE_TEST_STRIP = "keyboard_size_test_strip"
         const val TAG_SIZE_RESET_BTN = "keyboard_size_reset_btn"
         const val TAG_FONT_SIZE_RESET_BTN = "keyboard_font_size_reset_btn"
         const val TAG_STICKY_TEST_BAR = "keyboard_sticky_test_bar"

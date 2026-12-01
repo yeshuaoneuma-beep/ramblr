@@ -99,6 +99,8 @@ interface Colors {
     fun useExactPaletteTextColors(): Boolean = false
 
     fun useNormalKeyStyleForPunctuation(): Boolean = false
+
+    fun isGlassTransparencyActive(): Boolean = false
 }
 
 @RequiresApi(Build.VERSION_CODES.S)

@@ -95,23 +95,27 @@ class EmojiParser(private val params: KeyboardParams, private val context: Conte
 }
 
 fun getEmojiKeyDimensions(params: KeyboardParams, context: Context): Pair<Float, Float> {
-    // determine key width for default settings (no number row, no one-handed mode, 100% height and bottom padding scale)
-    // this is a bit long, but ensures that emoji size stays the same, independent of these settings
-    // we also ignore side padding for key width, and prefer fewer keys per row over narrower keys
-    val defaultKeyWidth = ResourceUtils.getDefaultKeyboardWidth(context) * params.mDefaultKeyWidth
-    var keyWidth = defaultKeyWidth * sqrt(Settings.getValues().mKeyboardHeightScale)
-    val defaultKeyboardHeight = ResourceUtils.getDefaultKeyboardHeight(context.resources, false)
-    val defaultBottomPadding = context.resources.getFraction(
-        R.fraction.config_keyboard_bottom_padding_holo, defaultKeyboardHeight, defaultKeyboardHeight
-    )
-    val emojiKeyboardHeight = defaultKeyboardHeight * 0.75f + params.mVerticalGap - defaultBottomPadding -
-        context.resources.getDimensionPixelSize(R.dimen.config_emoji_category_page_id_height)
-    var keyHeight =
-        emojiKeyboardHeight * params.mDefaultRowHeight * Settings.getValues().mKeyboardHeightScale // still apply height scale to key
+    val sv = Settings.getValues()
+    val density = context.resources.displayMetrics.density
+    val activeWidth = if (sv != null) {
+        ResourceUtils.getKeyboardWidth(context, sv).toFloat()
+    } else {
+        ResourceUtils.getDefaultKeyboardWidth(context).toFloat()
+    }
+    var keyWidth = (activeWidth / 8f).coerceAtLeast(32f * density)
 
-    if (Settings.getValues().mEmojiKeyFit) {
-        keyWidth *= Settings.getValues().mFontSizeMultiplierEmoji
-        keyHeight *= Settings.getValues().mFontSizeMultiplierEmoji
+    val activeSecondaryHeight = if (sv != null) {
+        ResourceUtils.getSecondaryKeyboardHeight(context.resources, sv).toFloat()
+    } else {
+        ResourceUtils.getDefaultKeyboardHeight(context.resources, false).toFloat()
+    }
+    val categoryBarHeight = (if (sv?.isCompactWidthMode() == true) 34f else 38f) * density
+    val availableGridHeight = (activeSecondaryHeight - categoryBarHeight).coerceAtLeast(120f * density)
+    var keyHeight = (availableGridHeight / 4.2f).coerceAtLeast(36f * density)
+
+    if (sv != null && sv.mEmojiKeyFit) {
+        keyWidth *= sv.mFontSizeMultiplierEmoji
+        keyHeight *= sv.mFontSizeMultiplierEmoji
     }
     return keyWidth to keyHeight
 }

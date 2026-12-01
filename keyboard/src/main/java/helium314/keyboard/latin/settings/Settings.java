@@ -115,9 +115,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_KEY_GAP_SCALE_PREFIX = "key_gap_scale";
     public static final String PREF_FLOATING_HEIGHT_PREFIX = "floating_height";
     public static final String PREF_FLOATING_WIDTH_PREFIX = "floating_width";
+    public static final String PREF_FULL_FLOAT_WIDTH_PREFIX = "full_float_width";
     public static final String PREF_FLOATING_ENABLED_PREFIX = "floating_enabled";
+    public static final String PREF_FULL_FLOAT_ENABLED_PREFIX = "full_float_enabled";
     public static final String PREF_FLOATING_POS_X_PREFIX = "floating_pos_x";
     public static final String PREF_FLOATING_POS_Y_PREFIX = "floating_pos_y";
+    public static final String PREF_FULL_FLOAT_POS_X_PREFIX = "full_float_pos_x";
+    public static final String PREF_FULL_FLOAT_POS_Y_PREFIX = "full_float_pos_y";
     public static final String PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX = "kb_docked_bottom_offset_dp";
     public static final String PREF_FONT_SCALE = "font_scale";
     public static final String PREF_HINT_FONT_SCALE = "hint_font_scale";
@@ -234,7 +238,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
                  PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION -> false;
-            default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX) && !key.startsWith("floating_pos");
+            default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX)
+                    && !key.startsWith("floating_pos")
+                    && !key.startsWith("full_float_pos");
         };
     }
 
@@ -273,6 +279,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return key.startsWith(PREF_KEYBOARD_HEIGHT_SCALE_PREFIX)
                 || key.startsWith(PREF_SIDE_PADDING_SCALE_PREFIX)
                 || key.startsWith(PREF_FLOATING_WIDTH_PREFIX)
+                || key.startsWith(PREF_FULL_FLOAT_WIDTH_PREFIX)
                 || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX)
                 || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX)
                 || PREF_FLOATING_ALPHA_PERCENT.equals(key);

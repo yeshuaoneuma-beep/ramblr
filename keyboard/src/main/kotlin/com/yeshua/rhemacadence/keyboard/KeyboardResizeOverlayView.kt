@@ -193,48 +193,18 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             )
         }
 
-        // Docked-mode center 4-way cobalt circular move puck
-        movePuckButton = FrameLayout(context).apply {
-            id = R.id.kb_resize_move_puck
-            elevation = dp(4f)
-            isClickable = true
-            isFocusable = true
-            contentDescription = context.getString(R.string.kb_resize_move_puck_desc)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(COLOR_COBALT)
-                setStroke(dpPx(1.5f).coerceAtLeast(1), 0x44FFFFFF)
-            }
-            layoutParams = LinearLayout.LayoutParams(dpPx(48f), dpPx(48f)).apply {
-                bottomMargin = dpPx(16f)
-            }
-            val puckIcon = ImageView(context).apply {
-                layoutParams = LayoutParams(dpPx(24f), dpPx(24f), Gravity.CENTER)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                val d = ContextCompat.getDrawable(context, R.drawable.kb_ic_move_4way)?.mutate()
-                d?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
-                    Color.WHITE,
-                    BlendModeCompat.SRC_IN,
-                )
-                setImageDrawable(d)
-            }
-            addView(puckIcon)
-        }
-        attachMovePuckDragListener()
-        centerColumn.addView(movePuckButton)
-
-        // Floating-mode centered dark matte "Transparency" card
+        // Compact inline "Transparency" card (25%..100%) shown in BOTH Docked and Floating/Full Float modes.
         transparencyCard = LinearLayout(context).apply {
             id = R.id.kb_resize_transparency_card
             orientation = LinearLayout.VERTICAL
-            setPadding(dpPx(14f), dpPx(9f), dpPx(14f), dpPx(9f))
+            setPadding(dpPx(14f), dpPx(8f), dpPx(14f), dpPx(8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16f)
                 setColor(COLOR_CARD_DARK)
                 setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
             }
-            visibility = GONE
+            visibility = VISIBLE
             layoutParams = LinearLayout.LayoutParams(dpPx(224f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dpPx(10f)
             }
@@ -272,7 +242,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dpPx(4f)
+                topMargin = dpPx(3f)
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -308,7 +278,8 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         transparencyCard.addView(transparencyHcNote)
         centerColumn.addView(transparencyCard)
 
-        // Wide matte dark charcoal Reset & Done pills (ZERO blue fill on either button)
+        // Single horizontal action row: [Reset] [40dp Cobalt 4-Way Move Puck] [Done] in Docked mode;
+        // [Reset] [Done] in Floating / Full Float modes (prevents any collision on short 80% keyboards).
         buttonRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -328,6 +299,36 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             }
         }
 
+        // Docked-mode 40dp Cobalt circular 4-way move puck centered inline between Reset and Done.
+        movePuckButton = FrameLayout(context).apply {
+            id = R.id.kb_resize_move_puck
+            elevation = dp(4f)
+            isClickable = true
+            isFocusable = true
+            contentDescription = context.getString(R.string.kb_resize_move_puck_desc)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_COBALT)
+                setStroke(dpPx(1.5f).coerceAtLeast(1), 0x44FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(dpPx(40f), dpPx(40f)).apply {
+                marginStart = dpPx(10f)
+                marginEnd = dpPx(10f)
+            }
+            val puckIcon = ImageView(context).apply {
+                layoutParams = LayoutParams(dpPx(20f), dpPx(20f), Gravity.CENTER)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val d = ContextCompat.getDrawable(context, R.drawable.kb_ic_move_4way)?.mutate()
+                d?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                    Color.WHITE,
+                    BlendModeCompat.SRC_IN,
+                )
+                setImageDrawable(d)
+            }
+            addView(puckIcon)
+        }
+        attachMovePuckDragListener()
+
         doneButton = createPillButton(
             id = R.id.kb_resize_done_btn,
             label = context.getString(R.string.kb_resize_done),
@@ -338,11 +339,8 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             }
         }
 
-        val spacer = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dpPx(12f), 1)
-        }
         buttonRow.addView(resetButton)
-        buttonRow.addView(spacer)
+        buttonRow.addView(movePuckButton)
         buttonRow.addView(doneButton)
         centerColumn.addView(buttonRow)
         addView(centerColumn)
@@ -458,45 +456,58 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         lastAppliedFloatingHeight = readFloatingHeight(context)
 
         floatingHeaderRow.isVisible = floatingModeActive
-        transparencyCard.isVisible = floatingModeActive
+        transparencyCard.isVisible = true
         movePuckButton.isVisible = !floatingModeActive
 
+        // Sync unified frosted-glass transparency slider in BOTH Docked and Floating/Full Float modes.
+        val alphaPercent = if (isHighContrast) MAX_ALPHA_PERCENT else readFloatingAlphaPercent(context)
+        suppressSeekBarCallbacks = true
+        transparencySeekBar.isEnabled = !isHighContrast
+        transparencySeekBar.progress = (alphaPercent - MIN_ALPHA_PERCENT).coerceIn(0, MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT)
+        transparencyValueText.text = "$alphaPercent%"
+        transparencyHcNote.isVisible = isHighContrast
+        suppressSeekBarCallbacks = false
+
+        val resetLp = resetButton.layoutParams as? LinearLayout.LayoutParams
+        val doneLp = doneButton.layoutParams as? LinearLayout.LayoutParams
         if (floatingModeActive) {
             resetButton.minWidth = dpPx(96f)
             resetButton.minHeight = dpPx(36f)
             doneButton.minWidth = dpPx(96f)
             doneButton.minHeight = dpPx(36f)
-
-            val alphaPercent = if (isHighContrast) MAX_ALPHA_PERCENT else readFloatingAlphaPercent(context)
-            suppressSeekBarCallbacks = true
-            transparencySeekBar.isEnabled = !isHighContrast
-            transparencySeekBar.progress = (alphaPercent - MIN_ALPHA_PERCENT).coerceIn(0, MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT)
-            transparencyValueText.text = "$alphaPercent%"
-            transparencyHcNote.isVisible = isHighContrast
-            suppressSeekBarCallbacks = false
+            resetLp?.marginEnd = dpPx(6f)
+            doneLp?.marginStart = dpPx(6f)
         } else {
-            resetButton.minWidth = dpPx(112f)
-            resetButton.minHeight = dpPx(42f)
-            doneButton.minWidth = dpPx(112f)
-            doneButton.minHeight = dpPx(42f)
+            resetButton.minWidth = dpPx(96f)
+            resetButton.minHeight = dpPx(38f)
+            doneButton.minWidth = dpPx(96f)
+            doneButton.minHeight = dpPx(38f)
+            resetLp?.marginEnd = 0
+            doneLp?.marginStart = 0
         }
+        resetButton.layoutParams = resetLp
+        doneButton.layoutParams = doneLp
         invalidate()
     }
 
     fun resetGeometryInPlace() {
         val landscape = isLandscape()
         val isFloating = floatingModeActive || Settings.getValues()?.mIsFloatingKeyboard == true
+        val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        resetFloatingGeometry(context)
+        if (!isHighContrast) {
+            val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+            prefs.edit { putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT) }
+        }
+        suppressSeekBarCallbacks = true
+        transparencySeekBar.progress = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
+        transparencyValueText.text = "$MAX_ALPHA_PERCENT%"
+        suppressSeekBarCallbacks = false
+        onFloatingAlphaChanged?.invoke(MAX_ALPHA_PERCENT)
+
         if (isFloating) {
-            resetFloatingGeometry(context)
             lastAppliedFloatingWidth = readFloatingWidth(context)
             lastAppliedFloatingHeight = readFloatingHeight(context)
-            val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
-            val alphaPct = if (isHighContrast) MAX_ALPHA_PERCENT else MAX_ALPHA_PERCENT
-            suppressSeekBarCallbacks = true
-            transparencySeekBar.progress = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
-            transparencyValueText.text = "$alphaPct%"
-            suppressSeekBarCallbacks = false
-            onFloatingAlphaChanged?.invoke(alphaPct)
             notifyGeometryChanged()
         } else {
             writeGeometryInPlace(
@@ -604,8 +615,17 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         val dm = resources.displayMetrics
         val screenWidth = dm.widthPixels
         val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
-        val minW = (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
-        val maxW = (screenWidth * 0.88f).toInt().coerceAtLeast(minW)
+        val isFullFloat = Settings.getValues()?.mIsFullFloatKeyboard == true
+        val minW = if (isFullFloat) {
+            (portraitWidth * 0.88f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+        } else {
+            (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+        }
+        val maxW = if (isFullFloat) {
+            (screenWidth * 0.98f).toInt().coerceAtLeast(minW)
+        } else {
+            (screenWidth * 0.88f).toInt().coerceAtLeast(minW)
+        }
         val minH = (dm.density * 165f).toInt().coerceAtLeast(165)
         val maxH = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minH)
 
@@ -784,7 +804,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         const val DEFAULT_SIDE_PADDING_SCALE = 0.0f
         const val MIN_DOCKED_OFFSET_DP = 0
         const val MAX_DOCKED_OFFSET_DP = 80
-        const val MIN_ALPHA_PERCENT = 35
+        const val MIN_ALPHA_PERCENT = 25
         const val MAX_ALPHA_PERCENT = 100
 
         private const val COLOR_SCRIM = 0x7A000000.toInt()

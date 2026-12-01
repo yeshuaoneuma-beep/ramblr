@@ -186,7 +186,9 @@ class K24CPolishAndBugKillTest {
         assertNotNull(seekbar)
         assertEquals(View.VISIBLE, puck.visibility)
         assertEquals(View.GONE, floatingHeader.visibility)
-        assertEquals(View.GONE, transparencyCard.visibility)
+        // K2.4D: Unified inline frosted-glass Transparency card is visible in BOTH Docked and Floating modes.
+        assertEquals(View.VISIBLE, transparencyCard.visibility)
+        assertEquals(75, seekbar.max) // 25..100 glass opacity bounds
 
         val doneBgState = doneBtn.background as? StateListDrawable
         assertNotNull(doneBgState)
@@ -220,16 +222,17 @@ class K24CPolishAndBugKillTest {
         val dotsStandard = panel.findViewById<LinearLayout>(R.id.kb_overflow_page_dots)
         assertNotNull(dotsStandard)
         assertEquals(4, panel.resolveColumnCount())
-        assertEquals(2, panel.getPageCount()) // 9 tools -> 2 pages in 4x2
+        assertEquals(2, panel.getPageCount()) // 10 tools -> 2 pages in 4x2
         assertEquals(2, dotsStandard.childCount)
+        assertEquals(View.VISIBLE, dotsStandard.visibility)
 
-        // Switch to One-Handed -> 3x3 = 9 tools per page -> 1 page (dots GONE)
+        // K2.4D: Unified 4x2 paging persists in One-Handed mode with visible page dots.
         Settings.getInstance().writeOneHandedModeEnabled(true)
         Settings.getInstance().loadSettings(context, Locale.US, InputAttributes(null, false, context.packageName))
         panel.refreshTools()
-        assertEquals(3, panel.resolveColumnCount())
-        assertEquals(1, panel.getPageCount())
-        assertEquals(View.GONE, dotsStandard.visibility)
+        assertEquals(4, panel.resolveColumnCount())
+        assertEquals(2, panel.getPageCount())
+        assertEquals(View.VISIBLE, dotsStandard.visibility)
     }
 
     @Test

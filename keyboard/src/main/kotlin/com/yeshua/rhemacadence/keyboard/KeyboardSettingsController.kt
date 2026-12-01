@@ -67,7 +67,7 @@ object KeyboardSettingsController {
 
     private const val MIN_SCALE = 0.80f
     private const val MAX_SCALE = 1.30f
-    const val MIN_FLOATING_ALPHA_PERCENT = 35
+    const val MIN_FLOATING_ALPHA_PERCENT = 25
     const val MAX_FLOATING_ALPHA_PERCENT = 100
     const val MIN_SIDE_PADDING_SCALE = 0.0f
     const val MAX_SIDE_PADDING_SCALE = 1.5f
@@ -458,12 +458,18 @@ object KeyboardSettingsController {
         } else {
             Settings.PREF_FLOATING_ENABLED_PREFIX + portraitWidthPx(context)
         }
+        val portraitFullFloatKey = if (!isLandscape(context)) {
+            Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels
+        } else {
+            Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + portraitWidthPx(context)
+        }
 
         if (!isLandscape(context)) {
             setFloatingKeyboardEnabled(context, mode == PortraitKeyboardMode.FLOATING)
         }
         sharedPrefs.edit {
             putBoolean(portraitFloatingKey, mode == PortraitKeyboardMode.FLOATING)
+            putBoolean(portraitFullFloatKey, false)
             putBoolean(portraitSplitKey, false)
             putBoolean(oneHandedNoSplitKey, mode == PortraitKeyboardMode.ONE_HANDED)
             putBoolean(oneHandedSplitKey, false)
@@ -499,6 +505,11 @@ object KeyboardSettingsController {
         } else {
             Settings.PREF_FLOATING_ENABLED_PREFIX + landscapeWidthPx(context)
         }
+        val landscapeFullFloatKey = if (isLandscape(context)) {
+            Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels
+        } else {
+            Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + landscapeWidthPx(context)
+        }
         val oneHandedNoSplitKey = createPrefKeyForBooleanSettings(
             Settings.PREF_ONE_HANDED_MODE_PREFIX,
             findIndexOfDefaultSetting(true, false, folded),
@@ -515,6 +526,7 @@ object KeyboardSettingsController {
         }
         sharedPrefs.edit {
             putBoolean(landscapeFloatingKey, mode == LandscapeKeyboardMode.FLOATING)
+            putBoolean(landscapeFullFloatKey, false)
             putBoolean(landscapeSplitKey, mode == LandscapeKeyboardMode.SPLIT)
             putBoolean(oneHandedNoSplitKey, false)
             putBoolean(oneHandedSplitKey, false)

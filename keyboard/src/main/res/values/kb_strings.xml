@@ -9,6 +9,7 @@
     <string name="kb_overflow_tool_one_handed">One-handed</string>
     <string name="kb_overflow_tool_split">Split</string>
     <string name="kb_overflow_tool_floating">Floating</string>
+    <string name="kb_overflow_tool_full_float">Full float</string>
     <string name="kb_overflow_tool_keyboard_size">Keyboard size</string>
     <string name="kb_overflow_tool_dpad">Text editing</string>
     <string name="kb_overflow_tool_numpad">Number pad</string>

@@ -145,19 +145,71 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var isToolsPanelOpen = false
     private var predictionsCollapsedByUser = false
     private var pendingRelayoutForWidth = false
+    private var lastLaidOutStripWidth = -1
     private var highlightedSlotIndex = -1
+    private var cachedToolbarVoiceView: View? = null
+    private var cachedPinnedVoiceView: View? = null
     private lateinit var listener: Listener
     var toolbarDragHandler: ToolbarDragHandler? = null
     private var suggestedWords: SuggestedWords = SuggestedWords.getEmptyInstance()
     private var startIndexOfMoreSuggestions = 0
     private var isExternalSuggestionVisible = false
 
-    private fun newRightToolbarKeyLayoutParams() = LinearLayout.LayoutParams(
-        38.dpToPx(resources),
-        34.dpToPx(resources),
+    private fun isCompactWidthMode(): Boolean =
+        Settings.getValues()?.isCompactWidthMode() == true
+
+    private fun newRightToolbarKeyLayoutParams(compact: Boolean = isCompactWidthMode()) = LinearLayout.LayoutParams(
+        (if (compact) 32 else 38).dpToPx(resources),
+        (if (compact) 30 else 34).dpToPx(resources),
     ).apply {
         gravity = Gravity.CENTER_VERTICAL
-        marginStart = 2.dpToPx(resources)
+        marginStart = (if (compact) 1 else 2).dpToPx(resources)
+    }
+
+    fun applyProportionalSizing() {
+        val compact = isCompactWidthMode()
+        (toolsPillButton.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val targetW = (if (compact) 34 else 38).dpToPx(resources)
+            val targetH = (if (compact) 26 else 30).dpToPx(resources)
+            val targetEnd = (if (compact) 4 else 6).dpToPx(resources)
+            if (lp.width != targetW || lp.height != targetH || lp.marginEnd != targetEnd) {
+                lp.width = targetW
+                lp.height = targetH
+                lp.marginEnd = targetEnd
+                toolsPillButton.layoutParams = lp
+            }
+        }
+        val toolsPad = (if (compact) 4 else 5).dpToPx(resources)
+        toolsPillButton.setPadding(toolsPad, toolsPad, toolsPad, toolsPad)
+
+        (collapseSuggestionsButton.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val targetW = (if (compact) 32 else 36).dpToPx(resources)
+            val targetH = (if (compact) 30 else 34).dpToPx(resources)
+            if (lp.width != targetW || lp.height != targetH) {
+                lp.width = targetW
+                lp.height = targetH
+                collapseSuggestionsButton.layoutParams = lp
+            }
+        }
+        val collapsePad = (if (compact) 4 else 5).dpToPx(resources)
+        collapseSuggestionsButton.setPadding(collapsePad, collapsePad, collapsePad, collapsePad)
+
+        val keyPad = 6.dpToPx(resources)
+        val keyW = (if (compact) 32 else 38).dpToPx(resources)
+        val keyH = (if (compact) 30 else 34).dpToPx(resources)
+        val keyMarginStart = (if (compact) 1 else 2).dpToPx(resources)
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            (child.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.width != keyW || lp.height != keyH || lp.marginStart != keyMarginStart) {
+                    lp.width = keyW
+                    lp.height = keyH
+                    lp.marginStart = keyMarginStart
+                    child.layoutParams = lp
+                }
+            }
+            child.setPadding(keyPad, keyPad, keyPad, keyPad)
+        }
     }
 
     init {
@@ -192,6 +244,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
         // Right zone: Clean uniform-stroke action keys, strictly excluding MORE_TOOLS to prevent duplicates.
         populateRightToolbarKeys(colors)
+        cachedPinnedVoiceView = null
         for (pinnedKey in getPinnedToolbarKeys(context.prefs()).filterNot { it == ToolbarKey.MORE_TOOLS }) {
             val button = createToolbarKey(context, pinnedKey)
             button.layoutParams = newRightToolbarKeyLayoutParams()
@@ -200,22 +253,44 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             button.setPadding(pad, pad, pad, pad)
             setupKey(button, colors)
             pinnedKeys.addView(button)
+            if (pinnedKey == ToolbarKey.VOICE) {
+                cachedPinnedVoiceView = button
+            }
         }
 
+        applyProportionalSizing()
         updateKeys()
     }
 
     private fun populateRightToolbarKeys(colors: Colors) {
         toolbar.removeAllViews()
+        cachedToolbarVoiceView = null
+        val compact = isCompactWidthMode()
         for (key in getEnabledToolbarKeys(context.prefs()).filterNot { it == ToolbarKey.MORE_TOOLS }) {
             val button = createToolbarKey(context, key)
-            button.layoutParams = newRightToolbarKeyLayoutParams()
+            button.layoutParams = newRightToolbarKeyLayoutParams(compact)
             button.scaleType = ImageView.ScaleType.CENTER_INSIDE
             val pad = 6.dpToPx(resources)
             button.setPadding(pad, pad, pad, pad)
             setupKey(button, colors)
             attachToolbarKeyDragSupport(button, key)
             toolbar.addView(button)
+            if (key == ToolbarKey.VOICE) {
+                cachedToolbarVoiceView = button
+            }
+        }
+    }
+
+    fun refreshThemeColors() {
+        val colors = Settings.getValues()?.mColors ?: return
+        colors.setBackground(this, ColorType.STRIP_BACKGROUND)
+        applyToolsPillVisual(open = isToolsPanelOpen, colors = colors)
+        applyToolbarKeyVisual(collapseSuggestionsButton, colors)
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            if (child is ImageButton) {
+                applyToolbarKeyVisual(child, colors)
+            }
         }
     }
 
@@ -223,6 +298,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val colors = Settings.getValues()?.mColors ?: return
         highlightedSlotIndex = -1
         populateRightToolbarKeys(colors)
+        applyProportionalSizing()
         updateVoiceKey()
         updateStripZonesVisibility()
     }
@@ -333,8 +409,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             newLayoutDirection = if (isRtlLanguage) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
             direction = if (isRtlLanguage) -1 else 1
         }
-        layoutDirection = newLayoutDirection
-        suggestionsStrip.layoutDirection = newLayoutDirection
+        if (layoutDirection != newLayoutDirection) {
+            layoutDirection = newLayoutDirection
+        }
+        if (suggestionsStrip.layoutDirection != newLayoutDirection) {
+            suggestionsStrip.layoutDirection = newLayoutDirection
+        }
     }
 
     private fun updateStripZonesVisibility(
@@ -403,6 +483,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val measuredWidth = suggestionsStrip.width
         val fallbackWidth = computeFallbackCenterWidth()
         val effectiveWidth = if (measuredWidth > 0) measuredWidth else fallbackWidth
+        lastLaidOutStripWidth = effectiveWidth
         startIndexOfMoreSuggestions = layoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
             context,
             suggestedWords,
@@ -418,7 +499,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                     !predictionsCollapsedByUser &&
                     !isExternalSuggestionVisible &&
                     !isToolsPanelOpen &&
-                    suggestionsStrip.width > 0
+                    suggestionsStrip.width > 0 &&
+                    suggestionsStrip.width != lastLaidOutStripWidth
                 ) {
                     layoutSuggestionsInCenterSlot()
                 }
@@ -659,6 +741,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                 removePinnedKey(context.prefs(), tag)
                 Settings.getValues().mColors.setBackground(toolbar.findViewWithTag(tag), ColorType.STRIP_BACKGROUND)
                 pinnedKeys.removeView(pinnedKeyView)
+                if (tag == ToolbarKey.VOICE) {
+                    cachedPinnedVoiceView = null
+                }
             }
         }
     }
@@ -776,8 +861,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     fun updateVoiceKey() {
         val show = Settings.getValues().mShowsVoiceInputKey
-        toolbar.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = show
-        pinnedKeys.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = show
+        cachedToolbarVoiceView?.let { if (it.isVisible != show) it.isVisible = show }
+        cachedPinnedVoiceView?.let { if (it.isVisible != show) it.isVisible = show }
     }
 
     private fun updateKeys() {
@@ -797,6 +882,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         copy.isActivated = original.isActivated
         setupKey(copy, Settings.getValues().mColors)
         pinnedKeys.addView(copy)
+        if (pinnedKey == ToolbarKey.VOICE) {
+            cachedPinnedVoiceView = copy
+        }
     }
 
     private fun setupKey(view: ImageButton, colors: Colors) {

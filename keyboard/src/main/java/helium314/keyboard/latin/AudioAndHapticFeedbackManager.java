@@ -84,12 +84,12 @@ public final class AudioAndHapticFeedbackManager {
         try {
             final int effectId = switch (hapticEvent) {
                 case KEY_LONG_PRESS -> VibrationEffect.EFFECT_HEAVY_CLICK;
-                case GESTURE_MOVE -> VibrationEffect.EFFECT_TICK;
-                default -> VibrationEffect.EFFECT_CLICK;
+                case KEY_PRESS, KEY_REPEAT, GESTURE_MOVE -> VibrationEffect.EFFECT_TICK;
+                default -> VibrationEffect.EFFECT_TICK;
             };
             mVibrator.vibrate(VibrationEffect.createPredefined(effectId));
         } catch (final Throwable ignored) {
-            vibrate(15L);
+            vibrate(8L);
         }
     }
 

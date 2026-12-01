@@ -35,14 +35,33 @@ fun getTransitionAnimationScale(context: Context) =
     Global.getFloat(context.contentResolver, Global.TRANSITION_ANIMATION_SCALE, 1f)
 
 fun isFloatingKeyboardEnabled(context: Context) =
-    context.prefs().getBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels, false)
+    context.prefs().getBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels, false) ||
+        isFullFloatKeyboardEnabled(context)
 
-fun setFloatingKeyboardEnabled(context: Context, enabled: Boolean) =
-    context.prefs().edit { putBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels, enabled) }
+fun setFloatingKeyboardEnabled(context: Context, enabled: Boolean) {
+    val w = context.resources.displayMetrics.widthPixels
+    context.prefs().edit {
+        putBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + w, enabled)
+        if (!enabled) {
+            putBoolean(Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + w, false)
+        }
+    }
+}
+
+fun isFullFloatKeyboardEnabled(context: Context): Boolean =
+    context.prefs().getBoolean(Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + context.resources.displayMetrics.widthPixels, false)
+
+fun setFullFloatKeyboardEnabled(context: Context, enabled: Boolean) {
+    val w = context.resources.displayMetrics.widthPixels
+    context.prefs().edit {
+        putBoolean(Settings.PREF_FULL_FLOAT_ENABLED_PREFIX + w, enabled)
+        putBoolean(Settings.PREF_FLOATING_ENABLED_PREFIX + w, enabled)
+    }
+}
 
 fun readFloatingAlphaPercent(context: Context): Int =
     context.prefs().getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
-        .coerceIn(35, 100)
+        .coerceIn(25, 100)
 
 fun readFloatingHeight(context: Context): Int {
     val dm = context.resources.displayMetrics
@@ -60,6 +79,15 @@ fun readFloatingWidth(context: Context): Int {
     val dm = context.resources.displayMetrics
     val screenWidth = dm.widthPixels
     val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
+    val isFullFloat = isFullFloatKeyboardEnabled(context)
+    if (isFullFloat) {
+        val key = Settings.PREF_FULL_FLOAT_WIDTH_PREFIX + screenWidth
+        val minWidth = (portraitWidth * 0.88f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+        val maxWidth = (screenWidth * 0.98f).toInt().coerceAtLeast(minWidth)
+        val defaultWidth = (portraitWidth * 0.97f).toInt().coerceIn(minWidth, maxWidth)
+        val saved = context.prefs().getInt(key, defaultWidth)
+        return saved.coerceIn(minWidth, maxWidth)
+    }
     val key = Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth
     // K2.4C: Sleek Samsung ~73% portrait width proportions.
     val defaultWidth = (portraitWidth * 0.73f).toInt()
@@ -73,12 +101,22 @@ fun setFloatingSize(context: Context, width: Int, height: Int) {
     val dm = context.resources.displayMetrics
     val screenWidth = dm.widthPixels
     val portraitWidth = minOf(dm.widthPixels, dm.heightPixels)
-    val minWidth = (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
-    val maxWidth = (screenWidth * 0.88f).toInt().coerceAtLeast(minWidth)
+    val isFullFloat = isFullFloatKeyboardEnabled(context)
+    val minWidth = if (isFullFloat) {
+        (portraitWidth * 0.88f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+    } else {
+        (portraitWidth * 0.62f).toInt().coerceAtLeast((dm.density * 230f).toInt())
+    }
+    val maxWidth = if (isFullFloat) {
+        (screenWidth * 0.98f).toInt().coerceAtLeast(minWidth)
+    } else {
+        (screenWidth * 0.88f).toInt().coerceAtLeast(minWidth)
+    }
+    val widthKey = (if (isFullFloat) Settings.PREF_FULL_FLOAT_WIDTH_PREFIX else Settings.PREF_FLOATING_WIDTH_PREFIX) + screenWidth
     val minHeight = (dm.density * 165f).toInt().coerceAtLeast(165)
     val maxHeight = (dm.heightPixels * 0.60f).toInt().coerceAtLeast(minHeight)
     context.prefs().edit {
-        putInt(Settings.PREF_FLOATING_WIDTH_PREFIX + screenWidth, width.coerceIn(minWidth, maxWidth))
+        putInt(widthKey, width.coerceIn(minWidth, maxWidth))
         putInt(Settings.PREF_FLOATING_HEIGHT_PREFIX + screenWidth, height.coerceIn(minHeight, maxHeight))
     }
 }
@@ -87,7 +125,10 @@ fun resetFloatingGeometry(context: Context) {
     val prefs = context.prefs()
     val keysToRemove = prefs.all.keys.filter {
         it.startsWith(Settings.PREF_FLOATING_WIDTH_PREFIX) ||
-            it.startsWith(Settings.PREF_FLOATING_HEIGHT_PREFIX)
+            it.startsWith(Settings.PREF_FULL_FLOAT_WIDTH_PREFIX) ||
+            it.startsWith(Settings.PREF_FLOATING_HEIGHT_PREFIX) ||
+            it.startsWith(Settings.PREF_FULL_FLOAT_POS_X_PREFIX) ||
+            it.startsWith(Settings.PREF_FULL_FLOAT_POS_Y_PREFIX)
     }
     val hcEnabled = prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)
     prefs.edit {

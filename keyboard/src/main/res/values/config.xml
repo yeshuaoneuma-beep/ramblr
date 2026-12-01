@@ -69,7 +69,7 @@
     <dimen name="config_gesture_floating_preview_round_radius">2dp</dimen>
 
     <!-- Emoji keyboard (K2.4A: 9 compact, well-spaced columns with generous breathing room) -->
-    <fraction name="config_emoji_keyboard_key_width">11.11%p</fraction>
+    <fraction name="config_emoji_keyboard_key_width">12.5%p</fraction>
     <fraction name="config_emoji_keyboard_row_height">26%p</fraction>
     <fraction name="config_emoji_keyboard_key_letter_size">64%p</fraction>
     <fraction name="config_emoji_keyboard_key_label_size">64%p</fraction>

@@ -146,6 +146,7 @@ public class SettingsValues {
     public final boolean mEmojiKeyFit;
     public final PunctuationSuggestions mPunctuationSuggestions;
     public final boolean mIsFloatingKeyboard;
+    public final boolean mIsFullFloatKeyboard;
     public final int mFloatingWidth;
     public final int mFloatingHeight;
     public final int mFloatingAlphaPercent;
@@ -246,7 +247,8 @@ public class SettingsValues {
         boolean isLandscape = mDisplayOrientation == Configuration.ORIENTATION_LANDSCAPE;
         float displayWidthDp = TypedValueCompat.pxToDp(res.getDisplayMetrics().widthPixels, res.getDisplayMetrics());
         boolean isFolded = FoldableUtils.INSTANCE.isFolded();
-        mIsFloatingKeyboard = !mIsLocked && SettingsKt.isFloatingKeyboardEnabled(context);
+        mIsFullFloatKeyboard = !mIsLocked && SettingsKt.isFullFloatKeyboardEnabled(context);
+        mIsFloatingKeyboard = !mIsLocked && (mIsFullFloatKeyboard || SettingsKt.isFloatingKeyboardEnabled(context));
         mFloatingWidth = SettingsKt.readFloatingWidth(context);
         mFloatingHeight = mIsFloatingKeyboard && mHasHardwareKeyboard && prefs.getBoolean(Settings.PREF_SHOW_ONLY_TOOLBAR_WITH_HARDWARE_KEYBOARD, Defaults.PREF_SHOW_ONLY_TOOLBAR_WITH_HARDWARE_KEYBOARD)
                           ? 0 : SettingsKt.readFloatingHeight(context);
@@ -304,10 +306,11 @@ public class SettingsValues {
         mOneHandedModeGravity = Settings.readOneHandedModeGravity(prefs, isLandscape, mIsSplitKeyboardEnabled, isFolded);
         if (mOneHandedModeEnabled) {
             final float baseScale = res.getFraction(R.fraction.config_one_handed_mode_width, 1, 1);
-            float extraScale = Settings.readOneHandedModeScale(prefs, isLandscape, mIsSplitKeyboardEnabled, isFolded);
-            mOneHandedModeScale = 1 - (1 - baseScale) * extraScale;
-        } else
+            // K2.4D: Lock One-Handed mode to exact Samsung 75/25 split (ignore stale extraScale prefs).
+            mOneHandedModeScale = (Math.abs(baseScale - 0.75f) < 0.001f) ? baseScale : 0.75f;
+        } else {
             mOneHandedModeScale = 1f;
+        }
         mSecondaryLocales = SubtypeUtilsKt.getSecondaryLocales(selectedSubtype.getExtraValue());
         mShowMorePopupKeys = SubtypeUtilsKt.getMoreKeys(selectedSubtype, prefs,
             selectedSubtype.isAsciiCapable() ? Defaults.PREF_MORE_POPUP_KEYS : LocaleKeyboardInfos.POPUP_KEYS_NORMAL);
@@ -346,6 +349,10 @@ public class SettingsValues {
         mFontSizeMultiplierEmoji = prefs.getFloat(Settings.PREF_EMOJI_FONT_SCALE, Defaults.PREF_EMOJI_FONT_SCALE);
         mEmojiKeyFit = prefs.getBoolean(Settings.PREF_EMOJI_KEY_FIT, Defaults.PREF_EMOJI_KEY_FIT);
         mPunctuationSuggestions = Settings.readPunctuationSuggestions(context);
+    }
+
+    public boolean isCompactWidthMode() {
+        return mOneHandedModeEnabled || (mIsFloatingKeyboard && !mIsFullFloatKeyboard);
     }
 
     public boolean needsToLookupSuggestions() {

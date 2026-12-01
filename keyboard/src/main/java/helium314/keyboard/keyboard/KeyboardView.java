@@ -26,6 +26,7 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
 
 import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
 import helium314.keyboard.keyboard.internal.KeyDrawParams;
@@ -57,18 +58,18 @@ public class KeyboardView extends View {
     private final float mKeyShiftedLetterHintPadding;
     private final float mKeyTextShadowRadius;
     private final float mVerticalCorrection;
-    private final Drawable mKeyBackground;
-    private final Drawable mFunctionalKeyBackground;
-    private final Drawable mActionKeyBackground;
-    private final Drawable mSpacebarBackground;
+    private Drawable mKeyBackground;
+    private Drawable mFunctionalKeyBackground;
+    private Drawable mActionKeyBackground;
+    private Drawable mSpacebarBackground;
     @Nullable
-    private final Drawable mActiveShiftKeyBackground;
+    private Drawable mActiveShiftKeyBackground;
     @Nullable
-    private final Drawable mNumberRowKeyBackground;
+    private Drawable mNumberRowKeyBackground;
     private final float mSpacebarIconWidthRatio;
     private final Rect mKeyBackgroundPadding = new Rect();
     private static final float KET_TEXT_SHADOW_RADIUS_DISABLED = -1.0f;
-    private final Colors mColors;
+    private Colors mColors;
     private float mKeyScaleForText;
     protected float mFontSizeMultiplier;
     protected float mHintFontSizeMultiplier;
@@ -159,6 +160,39 @@ public class KeyboardView extends View {
     @Nullable
     public KeyVisualAttributes getKeyVisualAttribute() {
         return mKeyVisualAttributes;
+    }
+
+    /**
+     * Re-applies active [Colors] (e.g. frosted-glass transparency slider changes) in place
+     * without tearing down the InputView or dismissing overlays.
+     */
+    public void refreshColorsInPlace(@NonNull final Colors colors) {
+        mColors = colors;
+        final Context context = getContext();
+        final TypedArray keyboardViewAttr = context.obtainStyledAttributes(
+                null, R.styleable.KeyboardView, R.attr.keyboardViewStyle, R.style.KeyboardView);
+        try {
+            if (this instanceof MoreSuggestionsView) {
+                mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.MORE_SUGGESTIONS_WORD_BACKGROUND);
+            } else if (this instanceof PopupKeysKeyboardView) {
+                mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.POPUP_KEYS_BACKGROUND);
+            } else {
+                mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.KEY_BACKGROUND);
+            }
+            mKeyBackground.getPadding(mKeyBackgroundPadding);
+            mFunctionalKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.FUNCTIONAL_KEY_BACKGROUND);
+            mSpacebarBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.SPACE_BAR_BACKGROUND);
+            if (this instanceof PopupKeysKeyboardView) {
+                mActionKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.ACTION_KEY_POPUP_KEYS_BACKGROUND);
+            } else {
+                mActionKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.ACTION_KEY_BACKGROUND);
+            }
+            mActiveShiftKeyBackground = mColors.selectActiveShiftBackground(context);
+            mNumberRowKeyBackground = mColors.selectNumberRowKeyBackground(context);
+        } finally {
+            keyboardViewAttr.recycle();
+        }
+        invalidateAllKeys();
     }
 
     private static void blendAlpha(@NonNull final Paint paint, final int alpha) {
@@ -433,7 +467,7 @@ public class KeyboardView extends View {
             paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
             float textSize = key.selectTextSize(params) * mFontSizeMultiplier;
             if (this instanceof EmojiPageKeyboardView) {
-                final float maxEmojiSize = Math.min(keyWidth, keyHeight) * 0.76f;
+                final float maxEmojiSize = Math.min(keyWidth, keyHeight) * 0.68f;
                 if (maxEmojiSize > 0f && textSize > maxEmojiSize) {
                     textSize = maxEmojiSize;
                 }
@@ -492,8 +526,13 @@ public class KeyboardView extends View {
                     paint.setColor(mColors.get(ColorType.KEY_TEXT));
                 else
                     paint.setColor(key.selectTextColor(params));
-                // Set a drop shadow for the text if the shadow radius is positive value.
-                if (mKeyTextShadowRadius > 0.0f) {
+                // Set a drop shadow for the text when frosted-glass transparency is active or shadow radius > 0.
+                if (mColors.isGlassTransparencyActive() && !StringUtilsKt.isEmoji(label)) {
+                    final float density = getResources().getDisplayMetrics().density;
+                    final boolean isLightText = ColorUtils.calculateLuminance(paint.getColor()) >= 0.45;
+                    final int shadowColor = isLightText ? 0xAA000000 : 0xAAFFFFFF;
+                    paint.setShadowLayer(2.5f * density, 0.0f, 1.0f * density, shadowColor);
+                } else if (mKeyTextShadowRadius > 0.0f) {
                     paint.setShadowLayer(mKeyTextShadowRadius, 0.0f, 0.0f, params.mTextShadowColor);
                 } else {
                     paint.clearShadowLayer();

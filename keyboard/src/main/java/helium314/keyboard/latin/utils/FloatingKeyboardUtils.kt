@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
+import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.AudioAndHapticFeedbackManager
@@ -25,11 +26,13 @@ import helium314.keyboard.latin.R
 import helium314.keyboard.latin.define.DebugFlags
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
+import helium314.keyboard.latin.settings.setFullFloatKeyboardEnabled
 
 /**
- * Samsung One UI-style floating keyboard card controller with rounded card framing,
- * true container translucency (35%..100%), cobalt drag border feedback, single centered
- * bottom drag pill, resize-mode alpha isolation, and drag-to-bottom snap-to-dock back into Standard mode.
+ * Samsung One UI-style floating & Full Float keyboard card controller with rounded card framing,
+ * true frosted-glass surface routing (ZERO View.alpha washout — all views stay 1.0f alpha),
+ * cobalt drag border feedback, single centered bottom drag pill, preview-lift support, and
+ * drag-to-bottom snap-to-dock back into Standard mode.
  */
 object FloatingKeyboardUtils {
     private val TAG = this::class.java.simpleName
@@ -51,14 +54,22 @@ object FloatingKeyboardUtils {
                 ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
             windowFrame.bottom -= navBarBottom
         }
-        extraHeight = getSuggestionStripHeight(view.resources) + getFloatingHandleHeight(view.resources)
+        val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
+        val isResizeShowing = switcher?.isShowingResizeOverlay() == true
+        val stripHeight = if (isResizeShowing) 0 else getSuggestionStripHeight(view.resources)
+        extraHeight = stripHeight + getFloatingHandleHeight(view.resources)
         val availableWidth = (windowFrame.right - windowFrame.left).coerceAtLeast(sv.mFloatingWidth)
         val availableHeight = (windowFrame.bottom - windowFrame.top).coerceAtLeast(extraHeight.toInt() + sv.mFloatingHeight)
-        val (x, y) = readPosition(
-            view.context,
-            availableWidth - sv.mFloatingWidth,
-            availableHeight - extraHeight.toInt() - sv.mFloatingHeight,
-        )
+        val maxX = (availableWidth - sv.mFloatingWidth).coerceAtLeast(0)
+        val maxY = (availableHeight - extraHeight.toInt() - sv.mFloatingHeight).coerceAtLeast(0)
+        val (savedX, savedY) = readPosition(view.context, maxX, maxY)
+        val liftActive = RhemaLatinIME.isPreviewLiftActiveForCurrentHost()
+        val x = if (liftActive && sv.mIsFullFloatKeyboard) maxX / 2 else savedX
+        val y = if (liftActive) {
+            RhemaLatinIME.getPreviewLiftTargetTopPx().coerceIn(0, maxY)
+        } else {
+            savedY
+        }
         if (DebugFlags.DEBUG_ENABLED) {
             Log.d(TAG, "place floating view at $x, $y, width ${sv.mFloatingWidth}, height ${sv.mFloatingHeight}")
         }
@@ -67,10 +78,9 @@ object FloatingKeyboardUtils {
         view.requestLayout()
 
         val frame = view.findViewById<View>(R.id.main_keyboard_frame)
-        val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
-        val isHighContrast = (sv.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
-        if (switcher?.isShowingResizeOverlay() == true) {
-            applyFloatingResizeAlphaIsolation(frame, sv.mFloatingAlphaPercent, isHighContrast)
+        enforceFullViewAlpha(frame)
+        if (isResizeShowing) {
+            applyFloatingResizeAppearance(frame)
         } else {
             applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
         }
@@ -86,10 +96,10 @@ object FloatingKeyboardUtils {
     fun disableFloating(view: View?) {
         val lp = view?.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val frame = view.findViewById<View>(R.id.main_keyboard_frame)
-        clearFloatingResizeAlphaIsolation(frame)
+        enforceFullViewAlpha(frame)
         clearFloatingCardAppearance(frame)
         view.findViewById<View>(R.id.float_handle_container)?.isGone = true
-        if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT) return // not floating
+        if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT && lp.topMargin == 0 && lp.leftMargin == 0) return
         if (DebugFlags.DEBUG_ENABLED) {
             Log.d(TAG, "disable floating view")
         }
@@ -101,6 +111,21 @@ object FloatingKeyboardUtils {
         view.requestLayout()
     }
 
+    /**
+     * K2.4D: Strictly guarantees View.alpha == 1.0f on all keyboard containers/views so text and
+     * icons never wash out. Translucent frosted glass is routed purely via drawable/color alpha.
+     */
+    @JvmStatic
+    fun enforceFullViewAlpha(frame: View?) {
+        if (frame == null) return
+        frame.alpha = 1.0f
+        frame.findViewById<View>(R.id.keyboard_view)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.kb_strip_row)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.strip_container)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.float_handle_container)?.alpha = 1.0f
+        frame.findViewById<View>(R.id.kb_resize_overlay_view)?.alpha = 1.0f
+    }
+
     @JvmStatic
     fun getFloatingHandleHeight(resources: Resources): Float =
         resources.getDimension(R.dimen.config_floating_handle_height)
@@ -109,22 +134,35 @@ object FloatingKeyboardUtils {
     fun readPosition(context: Context, maxX: Int, maxY: Int): Pair<Int, Int> {
         val clampedMaxX = maxX.coerceAtLeast(0)
         val clampedMaxY = maxY.coerceAtLeast(0)
-        val width = context.resources.displayMetrics.widthPixels
+        val dm = context.resources.displayMetrics
+        val width = dm.widthPixels
+        val isFullFloat = Settings.getValues()?.mIsFullFloatKeyboard == true
+        val posXPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_X_PREFIX else Settings.PREF_FLOATING_POS_X_PREFIX
+        val posYPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_Y_PREFIX else Settings.PREF_FLOATING_POS_Y_PREFIX
         val defaultX = clampedMaxX / 2
-        val defaultY = (clampedMaxY * 0.72f).toInt()
-        val x = context.prefs().getInt(Settings.PREF_FLOATING_POS_X_PREFIX + width, defaultX)
-        val y = context.prefs().getInt(Settings.PREF_FLOATING_POS_Y_PREFIX + width, defaultY)
+        val defaultY = if (isFullFloat) {
+            // Hover ~64dp above the bottom so chat composer / Send button stays unobstructed underneath.
+            val hoverPx = (64f * dm.density).toInt()
+            (clampedMaxY - hoverPx).coerceIn(0, clampedMaxY)
+        } else {
+            (clampedMaxY * 0.72f).toInt()
+        }
+        val x = context.prefs().getInt(posXPrefix + width, defaultX)
+        val y = context.prefs().getInt(posYPrefix + width, defaultY)
         if (x > clampedMaxX || y > clampedMaxY) {
-            savePosition(context, x.coerceIn(0, clampedMaxX), y.coerceIn(0, clampedMaxY))
+            savePosition(context, x.coerceIn(0, clampedMaxX), y.coerceIn(0, clampedMaxY), isFullFloat)
         }
         return x.coerceIn(0, clampedMaxX) to y.coerceIn(0, clampedMaxY)
     }
 
-    private fun savePosition(context: Context, x: Int, y: Int) {
+    private fun savePosition(context: Context, x: Int, y: Int, isFullFloat: Boolean) {
+        if (RhemaLatinIME.isPreviewLiftActiveForCurrentHost()) return
         val width = context.resources.displayMetrics.widthPixels
+        val posXPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_X_PREFIX else Settings.PREF_FLOATING_POS_X_PREFIX
+        val posYPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_Y_PREFIX else Settings.PREF_FLOATING_POS_Y_PREFIX
         context.prefs().edit {
-            putInt(Settings.PREF_FLOATING_POS_X_PREFIX + width, x)
-            putInt(Settings.PREF_FLOATING_POS_Y_PREFIX + width, y)
+            putInt(posXPrefix + width, x)
+            putInt(posYPrefix + width, y)
         }
     }
 
@@ -141,8 +179,8 @@ object FloatingKeyboardUtils {
         val cornerPx = 16f * density
         val isHighContrast = (sv.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
 
-        // True container translucency (35%..100%) on standard themes; always 100% in High Contrast.
-        frame.alpha = if (isHighContrast) 1.0f else (sv.mFloatingAlphaPercent / 100f).coerceIn(0.35f, 1.0f)
+        // K2.4D: NEVER use View.alpha to fake transparency; keep every view crisp 1.0f alpha.
+        enforceFullViewAlpha(frame)
         frame.elevation = 8f * density
         frame.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
@@ -168,19 +206,13 @@ object FloatingKeyboardUtils {
         }
     }
 
-    /**
-     * During Floating Resize mode, isolates live transparency strictly to underlying key/canvas views
-     * while keeping `kb_resize_overlay_view` (Transparency card, slider, handles, Reset/Done) at 1.0f alpha.
-     */
     @JvmStatic
-    fun applyFloatingResizeAlphaIsolation(frame: View?, alphaPercent: Int, isHighContrast: Boolean) {
+    fun applyFloatingResizeAppearance(frame: View?) {
         if (frame == null) return
         val res = frame.resources
         val density = res.displayMetrics.density
         val cornerPx = 16f * density
-        val keyAlpha = if (isHighContrast) 1.0f else (alphaPercent / 100f).coerceIn(0.35f, 1.0f)
-
-        frame.alpha = 1.0f
+        enforceFullViewAlpha(frame)
         frame.elevation = 8f * density
         frame.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
@@ -191,23 +223,19 @@ object FloatingKeyboardUtils {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             frame.foreground = null
         }
+    }
 
-        frame.background?.mutate()?.alpha = (keyAlpha * 255f).toInt().coerceIn(0, 255)
-        frame.findViewById<View>(R.id.keyboard_view)?.alpha = keyAlpha
-        frame.findViewById<View>(R.id.kb_strip_row)?.alpha = keyAlpha
-        frame.findViewById<View>(R.id.strip_container)?.alpha = keyAlpha
-        frame.findViewById<View>(R.id.float_handle_container)?.alpha = keyAlpha
-        frame.findViewById<View>(R.id.kb_resize_overlay_view)?.alpha = 1.0f
+    @JvmStatic
+    fun applyFloatingResizeAlphaIsolation(frame: View?, alphaPercent: Int, isHighContrast: Boolean) {
+        // K2.4D: Transparency is now true frosted-glass drawable alpha via OneUiKeyboardColors.
+        // Keep all views at 1.0f alpha and apply clean rounded card outline.
+        applyFloatingResizeAppearance(frame)
     }
 
     @JvmStatic
     fun clearFloatingResizeAlphaIsolation(frame: View?) {
         if (frame == null) return
-        frame.background?.mutate()?.alpha = 255
-        frame.findViewById<View>(R.id.keyboard_view)?.alpha = 1.0f
-        frame.findViewById<View>(R.id.kb_strip_row)?.alpha = 1.0f
-        frame.findViewById<View>(R.id.strip_container)?.alpha = 1.0f
-        frame.findViewById<View>(R.id.float_handle_container)?.alpha = 1.0f
+        enforceFullViewAlpha(frame)
         if (Settings.getValues()?.mIsFloatingKeyboard == true) {
             applyFloatingCardAppearance(frame, isDragging = false, inDockZone = false)
         }
@@ -279,7 +307,7 @@ object FloatingKeyboardUtils {
                     val nextY = (lp.topMargin + dy).coerceIn(0f, maxY)
                     lp.leftMargin = nextX.toInt()
                     lp.topMargin = nextY.toInt()
-                    savePosition(context, lp.leftMargin, lp.topMargin)
+                    savePosition(context, lp.leftMargin, lp.topMargin, sv.mIsFullFloatKeyboard)
                     rootView.layoutParams = lp
 
                     val nowInDockZone = maxY > dockZoneThresholdPx && nextY >= (maxY - dockZoneThresholdPx)
@@ -300,8 +328,9 @@ object FloatingKeyboardUtils {
 
                 MotionEvent.ACTION_UP -> {
                     if (inDockZone) {
-                        // Snap cleanly back to docked Standard mode.
+                        // Snap cleanly back to docked Standard mode (clears both Floating and Full Float).
                         KeyboardSwitcher.getInstance().dismissResizeOverlay()
+                        setFullFloatKeyboardEnabled(context, false)
                         setFloatingKeyboardEnabled(context, false)
                         disableFloating(rootView)
                         Settings.getInstance().loadSettings(

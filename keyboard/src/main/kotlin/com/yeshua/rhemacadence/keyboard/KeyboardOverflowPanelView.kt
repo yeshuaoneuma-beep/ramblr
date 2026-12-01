@@ -3,7 +3,6 @@ package com.yeshua.rhemacadence.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,8 +16,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
@@ -29,6 +28,8 @@ import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardElement
 import helium314.keyboard.keyboard.KeyboardSwitcher
@@ -46,7 +47,6 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * Shared portrait/tablet gate for Split keyboard mode:
@@ -70,7 +70,7 @@ data class OverflowToolItem(
 )
 
 /**
- * Registry of K2.4 trimmed default keyboard overflow tools (9 tools)
+ * Registry of K2.4D default keyboard overflow tools (10 tools: 9 existing + Full float)
  * plus an extension seam for Phase K3/K4 tools.
  */
 object KeyboardOverflowToolsRegistry {
@@ -115,7 +115,19 @@ object KeyboardOverflowToolsRegistry {
             labelFallback = "Floating",
             iconName = ToolbarKey.FLOATING.name.lowercase(Locale.US),
             keyCode = KeyCode.TOGGLE_FLOATING_WINDOW,
-            isActiveProvider = { Settings.getValues()?.mIsFloatingKeyboard == true },
+            isActiveProvider = {
+                val sv = Settings.getValues()
+                sv?.mIsFloatingKeyboard == true && !sv.mIsFullFloatKeyboard
+            },
+        ),
+        OverflowToolItem(
+            id = "full_float",
+            labelRes = R.string.kb_overflow_tool_full_float,
+            labelFallback = "Full float",
+            iconName = KeyboardIconsSet.NAME_FULL_FLOAT,
+            keyCode = KeyCode.UNSPECIFIED,
+            isActiveProvider = { Settings.getValues()?.mIsFullFloatKeyboard == true },
+            onInvoke = { KeyboardSwitcher.getInstance().toggleFullFloatMode() },
         ),
         OverflowToolItem(
             id = "keyboard_size",
@@ -170,10 +182,10 @@ object KeyboardOverflowToolsRegistry {
 
 /**
  * Responsive One UI overflow tools drawer hosted inside `KeyboardWrapperView`:
- * - 4 cols x 2 rows (8 tools/page) in standard portrait & landscape with smooth horizontal paging + dots
- * - 3 cols x 3 rows (9 tools/page) in narrow One-Handed / Floating mode
- * - Calm dark matte circular icon badges (never loud solid blue fill on active tiles)
- * - 350ms long-press drag-to-swap onto the right-side toolbar
+ * - Unified 4 cols x 2 rows (8 tools/page) across ALL modes (Docked, One-Handed, Compact Floating, Full Float)
+ * - Native ViewPager2 horizontal paging with smooth fling velocity, snapping, and visible page indicator dots
+ * - Proportional badge/icon/label sizing in compact width modes (One-Handed & Compact Floating)
+ * - 350ms long-press drag-to-swap onto the right-side toolbar, immediately yielding to ViewPager2 on horizontal swipe
  */
 @SuppressLint("ClickableViewAccessibility")
 class KeyboardOverflowPanelView @JvmOverloads constructor(
@@ -190,17 +202,61 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     var onDismissRequested: (() -> Unit)? = null
     var toolbarDragHandler: DrawerDragHandler? = null
 
-    private val pagerScrollView: HorizontalScrollView
-    private val pagesRow: LinearLayout
+    private val viewPager: ViewPager2
     private val pageDotsRow: LinearLayout
     private val dragHandler = Handler(Looper.getMainLooper())
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var currentPageIndex = 0
     private var totalPages = 1
-    private var lastLayoutWidth = 0
     private var activeDotColor = 0xFF2563EB.toInt()
     private var inactiveDotColor = 0x669CA3AF
+
+    private data class RenderConfig(
+        val iconsSet: KeyboardIconsSet,
+        @ColorInt val textColor: Int,
+        @ColorInt val iconColor: Int,
+        @ColorInt val badgeColor: Int,
+        @ColorInt val activeRingColor: Int,
+        val isHighContrast: Boolean,
+        val compact: Boolean,
+    )
+
+    private var pagesData: List<List<OverflowToolItem>> = emptyList()
+    private var renderConfig: RenderConfig? = null
+
+    private inner class PageViewHolder(val pageGrid: LinearLayout) : RecyclerView.ViewHolder(pageGrid)
+
+    private inner class PagesAdapter : RecyclerView.Adapter<PageViewHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageViewHolder {
+            val grid = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            return PageViewHolder(grid)
+        }
+
+        override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
+            val pageTools = pagesData.getOrNull(position) ?: return
+            val cfg = renderConfig ?: return
+            bindPageGrid(holder.pageGrid, pageTools, cfg)
+        }
+
+        override fun getItemCount(): Int = pagesData.size
+    }
+
+    private val pagesAdapter = PagesAdapter()
+
+    private val pageChangeCallback = object : ViewPager2.OnPageChangeCallback() {
+        override fun onPageSelected(position: Int) {
+            currentPageIndex = position.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+            updatePageDotsColor()
+        }
+    }
 
     init {
         isClickable = true
@@ -214,33 +270,17 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
-        pagesRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LayoutParams(
-                LayoutParams.WRAP_CONTENT,
-                LayoutParams.MATCH_PARENT,
-            )
-        }
-
-        pagerScrollView = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = true
-            overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
+        viewPager = ViewPager2(context).apply {
+            id = R.id.kb_overflow_pager
+            orientation = ViewPager2.ORIENTATION_HORIZONTAL
+            offscreenPageLimit = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f,
             )
-            addView(pagesRow)
-            setOnTouchListener { _, event ->
-                if (totalPages <= 1) return@setOnTouchListener false
-                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    val pageWidth = width.takeIf { it > 0 } ?: return@setOnTouchListener false
-                    val targetPage = (scrollX.toFloat() / pageWidth).roundToInt().coerceIn(0, totalPages - 1)
-                    post { snapToPage(targetPage, smooth = true) }
-                }
-                false
-            }
+            adapter = pagesAdapter
+            registerOnPageChangeCallback(pageChangeCallback)
         }
 
         pageDotsRow = LinearLayout(context).apply {
@@ -255,7 +295,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
-        container.addView(pagerScrollView)
+        container.addView(viewPager)
         container.addView(pageDotsRow)
         addView(container)
     }
@@ -265,34 +305,20 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         dragHandler.removeCallbacksAndMessages(null)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && w != lastLayoutWidth) {
-            lastLayoutWidth = w
-            resizePageContainers(w)
-            snapToPage(currentPageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0)), smooth = false)
-        }
-    }
-
-    private fun resizePageContainers(pageWidth: Int) {
-        for (i in 0 until pagesRow.childCount) {
-            val page = pagesRow.getChildAt(i)
-            val lp = page.layoutParams as? LinearLayout.LayoutParams ?: continue
-            if (lp.width != pageWidth) {
-                lp.width = pageWidth
-                page.layoutParams = lp
-            }
-        }
-    }
-
     fun getPageCount(): Int = totalPages
 
+    fun getCurrentPageIndex(): Int = currentPageIndex
+
+    fun resolveColumnCount(): Int = UNIFIED_COLUMN_COUNT
+
     fun refreshTools() {
-        val colors: Colors = Settings.getValues()?.mColors ?: KeyboardTheme.getColorsForCurrentTheme(context)
+        val sv = Settings.getValues()
+        val colors: Colors = sv?.mColors ?: KeyboardTheme.getColorsForCurrentTheme(context)
         val iconsSet = KeyboardIconsSet.instance
         iconsSet.loadIcons(context)
 
         val isHighContrast = (colors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val compact = sv?.isCompactWidthMode() == true
         val surfaceColor = colors.get(ColorType.MAIN_BACKGROUND)
         val textColor = resolveContrastSafeTextColor(
             preferred = colors.get(ColorType.SUGGESTED_WORD),
@@ -314,73 +340,62 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
         colors.setBackground(this, ColorType.MAIN_BACKGROUND)
 
-        val columnCount = resolveColumnCount()
-        val toolsPerPage = if (columnCount == NARROW_COLUMN_COUNT) NARROW_TOOLS_PER_PAGE else WIDE_TOOLS_PER_PAGE
-        val pageWidth = resolvePageWidth()
-        val pages = KeyboardOverflowToolsRegistry.getAllTools().chunked(toolsPerPage)
+        val pages = KeyboardOverflowToolsRegistry.getAllTools().chunked(TOOLS_PER_PAGE)
+        pagesData = pages
+        renderConfig = RenderConfig(
+            iconsSet = iconsSet,
+            textColor = textColor,
+            iconColor = iconColor,
+            badgeColor = badgeColor,
+            activeRingColor = activeAccentColor,
+            isHighContrast = isHighContrast,
+            compact = compact,
+        )
         totalPages = pages.size.coerceAtLeast(1)
         currentPageIndex = currentPageIndex.coerceIn(0, totalPages - 1)
 
-        pagesRow.removeAllViews()
-        pages.forEach { pageTools ->
-            val pageGrid = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(10), dp(10), dp(6))
-                layoutParams = LinearLayout.LayoutParams(pageWidth, LinearLayout.LayoutParams.MATCH_PARENT)
-            }
-            var index = 0
-            while (index < pageTools.size) {
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        bottomMargin = dp(6)
-                    }
-                }
-                for (col in 0 until columnCount) {
-                    if (index < pageTools.size) {
-                        val item = pageTools[index]
-                        row.addView(
-                            buildToolCell(
-                                item = item,
-                                iconsSet = iconsSet,
-                                textColor = textColor,
-                                iconColor = iconColor,
-                                badgeColor = badgeColor,
-                                activeRingColor = activeAccentColor,
-                                isHighContrast = isHighContrast,
-                            ),
-                        )
-                        index++
-                    } else {
-                        val spacer = Space(context).apply {
-                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        }
-                        row.addView(spacer)
-                    }
-                }
-                pageGrid.addView(row)
-            }
-            pagesRow.addView(pageGrid)
-        }
-
+        // Reset adapter state cleanly so updated sizing/active rings render immediately.
+        pagesAdapter.notifyDataSetChanged()
+        viewPager.setCurrentItem(currentPageIndex, false)
         rebuildPageDots()
-        post { snapToPage(currentPageIndex, smooth = false) }
     }
 
-    private fun resolvePageWidth(): Int {
-        if (width > 0) return width
-        if (lastLayoutWidth > 0) return lastLayoutWidth
-        val sv = Settings.getValues()
-        if (sv != null) {
-            return runCatching { ResourceUtils.getKeyboardWidth(context, sv) }
-                .getOrElse { resources.displayMetrics.widthPixels }
-                .coerceAtLeast(1)
+    private fun bindPageGrid(
+        pageGrid: LinearLayout,
+        pageTools: List<OverflowToolItem>,
+        cfg: RenderConfig,
+    ) {
+        pageGrid.removeAllViews()
+        val gridPad = dp(if (cfg.compact) 6 else 10)
+        val gridBottomPad = dp(if (cfg.compact) 4 else 6)
+        pageGrid.setPadding(gridPad, gridPad, gridPad, gridBottomPad)
+
+        val rowGap = dp(if (cfg.compact) 4 else 6)
+        var index = 0
+        while (index < pageTools.size) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = rowGap
+                }
+            }
+            for (col in 0 until UNIFIED_COLUMN_COUNT) {
+                if (index < pageTools.size) {
+                    val item = pageTools[index]
+                    row.addView(buildToolCell(item = item, cfg = cfg))
+                    index++
+                } else {
+                    val spacer = Space(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    row.addView(spacer)
+                }
+            }
+            pageGrid.addView(row)
         }
-        return resources.displayMetrics.widthPixels.coerceAtLeast(1)
     }
 
     private fun rebuildPageDots() {
@@ -413,37 +428,15 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
     }
 
-    private fun snapToPage(pageIndex: Int, smooth: Boolean) {
-        currentPageIndex = pageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-        updatePageDotsColor()
-        val pageWidth = pagerScrollView.width.takeIf { it > 0 } ?: resolvePageWidth()
-        val targetX = currentPageIndex * pageWidth
-        if (smooth) {
-            pagerScrollView.smoothScrollTo(targetX, 0)
-        } else {
-            pagerScrollView.scrollTo(targetX, 0)
-        }
-    }
-
-    fun resolveColumnCount(): Int {
-        val sv = Settings.getValues()
-        if (sv?.mIsFloatingKeyboard == true || sv?.mOneHandedModeEnabled == true) {
-            return NARROW_COLUMN_COUNT
-        }
-        return WIDE_COLUMN_COUNT
-    }
-
-    private fun buildToolCell(
-        item: OverflowToolItem,
-        iconsSet: KeyboardIconsSet,
-        @ColorInt textColor: Int,
-        @ColorInt iconColor: Int,
-        @ColorInt badgeColor: Int,
-        @ColorInt activeRingColor: Int,
-        isHighContrast: Boolean,
-    ): View {
+    private fun buildToolCell(item: OverflowToolItem, cfg: RenderConfig): View {
         val toolEnabled = item.isEnabledProvider?.invoke(context) ?: true
         val active = toolEnabled && (item.isActiveProvider?.invoke(context) == true)
+
+        val badgeSizeDp = if (cfg.compact) 35 else 42
+        val iconSizeDp = if (cfg.compact) 18 else 22
+        val labelSp = if (cfg.compact) 10.5f else 11.5f
+        val cellPadH = dp(if (cfg.compact) 2 else 4)
+        val cellPadV = dp(if (cfg.compact) 4 else 5)
 
         val cell = LinearLayout(context).apply {
             tag = item.id
@@ -453,24 +446,24 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             isClickable = toolEnabled
             isFocusable = toolEnabled
             alpha = if (toolEnabled) 1.0f else DISABLED_ALPHA
-            setPadding(dp(4), dp(5), dp(4), dp(5))
+            setPadding(cellPadH, cellPadV, cellPadH, cellPadV)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (toolEnabled) {
-                background = buildRoundedOverlay(Color.TRANSPARENT, pressedTint(badgeColor), 12f)
+                background = buildRoundedOverlay(Color.TRANSPARENT, pressedTint(cfg.badgeColor), 12f)
             }
         }
 
         // Calm dark matte circular icon badge for ALL tiles; active state uses crisp 1.5dp ring + accent tint.
         val iconFrame = FrameLayout(context).apply {
             tag = "tool_badge_${item.id}"
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
-                bottomMargin = dp(4)
+            layoutParams = LinearLayout.LayoutParams(dp(badgeSizeDp), dp(badgeSizeDp)).apply {
+                bottomMargin = dp(if (cfg.compact) 3 else 4)
             }
-            val strokePx = if (active) (1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1) else if (isHighContrast) 1 else 0
-            val strokeColor = if (active) activeRingColor else iconColor
+            val strokePx = if (active) (1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1) else if (cfg.isHighContrast) 1 else 0
+            val strokeColor = if (active) cfg.activeRingColor else cfg.iconColor
             background = buildCircleBadgeDrawable(
-                normal = badgeColor,
-                pressed = pressedTint(badgeColor),
+                normal = cfg.badgeColor,
+                pressed = pressedTint(cfg.badgeColor),
                 strokeWidthPx = strokePx,
                 strokeColor = strokeColor,
             )
@@ -478,10 +471,10 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
         val iconView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LayoutParams(dp(22), dp(22), Gravity.CENTER)
-            val drawable = iconsSet.getNewDrawable(item.iconName, context)
+            layoutParams = LayoutParams(dp(iconSizeDp), dp(iconSizeDp), Gravity.CENTER)
+            val drawable = cfg.iconsSet.getNewDrawable(item.iconName, context)
             drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
-                if (active) activeRingColor else iconColor,
+                if (active) cfg.activeRingColor else cfg.iconColor,
                 BlendModeCompat.SRC_IN,
             )
             setImageDrawable(drawable)
@@ -492,8 +485,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             .getOrElse { item.labelFallback }
         val labelView = TextView(context).apply {
             text = labelText
-            setTextColor(if (active && !isHighContrast) activeRingColor else textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(if (active && !cfg.isHighContrast) cfg.activeRingColor else cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
             setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
             gravity = Gravity.CENTER
             maxLines = 1
@@ -554,11 +547,13 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                     dragHandler.postDelayed(pending, DRAG_HOLD_TIMEOUT_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!dragStarted &&
-                        hypot((event.rawX - downRawX).toDouble(), (event.rawY - downRawY).toDouble()) > touchSlopPx
-                    ) {
-                        dragRunnable?.let { dragHandler.removeCallbacks(it) }
-                        dragRunnable = null
+                    if (!dragStarted) {
+                        val dx = abs(event.rawX - downRawX)
+                        val dy = abs(event.rawY - downRawY)
+                        if (dx > touchSlopPx * 0.6f || hypot(dx.toDouble(), dy.toDouble()) > touchSlopPx * 0.75f) {
+                            dragRunnable?.let { dragHandler.removeCallbacks(it) }
+                            dragRunnable = null
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -625,10 +620,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         (dpValue * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
-        private const val NARROW_COLUMN_COUNT = 3
-        private const val WIDE_COLUMN_COUNT = 4
-        private const val NARROW_TOOLS_PER_PAGE = 9
-        private const val WIDE_TOOLS_PER_PAGE = 8
+        private const val UNIFIED_COLUMN_COUNT = 4
+        private const val TOOLS_PER_PAGE = 8
         private const val DISABLED_ALPHA = 0.35f
         private const val DRAG_HOLD_TIMEOUT_MS = 350L
         const val MIN_CONTRAST_RATIO = 4.5

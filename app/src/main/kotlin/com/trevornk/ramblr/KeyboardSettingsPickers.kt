@@ -602,9 +602,15 @@ object KeyboardSettingsPickers {
         checked: Boolean,
         @DrawableRes icon: Int? = null,
         switchTag: String? = null,
+        @androidx.annotation.ColorRes activeColorRes: Int = R.color.oneui_accent_cobalt,
         onToggle: (Boolean) -> Unit,
     ): Pair<LinearLayout, OneUiComponents.CobaltRingToggleView> {
-        val toggle = OneUiComponents.cobaltRingToggle(context, checked = checked, clickable = false).apply {
+        val toggle = OneUiComponents.cobaltRingToggle(
+            context,
+            checked = checked,
+            clickable = false,
+            activeColorRes = activeColorRes,
+        ).apply {
             if (switchTag != null) tag = switchTag
         }
         val row = LinearLayout(context).apply {
@@ -2153,6 +2159,96 @@ object KeyboardSettingsPickers {
         formatValue = formatValue,
         onValueChanged = onValueChanged,
     ).container
+
+    /**
+     * Full-width high-contrast TEST calibration bar for verifying frosted-glass bleed-through
+     * and label legibility over dark, light, and vibrant saturated backgrounds.
+     */
+    fun buildSizeTestStrip(context: Context): LinearLayout {
+        val container = LinearLayout(context).apply {
+            tag = KeyboardSettingsActivity.TAG_SIZE_TEST_STRIP
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                topMargin = dp(context, 12)
+                bottomMargin = dp(context, 12)
+            }
+        }
+
+        // Top band: 8-step grayscale ramp (pure black to mid-light grey)
+        val grayscaleColors = intArrayOf(
+            0xFF000000.toInt(),
+            0xFF1A1C20.toInt(),
+            0xFF33373E.toInt(),
+            0xFF4D535D.toInt(),
+            0xFF666E7A.toInt(),
+            0xFF808996.toInt(),
+            0xFF9AA3B0.toInt(),
+            0xFFB4BDC9.toInt(),
+        )
+        val grayBand = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(context, 34))
+        }
+        grayscaleColors.forEach { color ->
+            grayBand.addView(View(context).apply {
+                setBackgroundColor(color)
+                layoutParams = LinearLayout.LayoutParams(0, LP_MATCH, 1f)
+            })
+        }
+        container.addView(grayBand)
+
+        // Middle band: 7 full-saturation vibrant color bars edge-to-edge across 100% width
+        val vibrantColors = intArrayOf(
+            0xFFFFFFFF.toInt(), // White
+            0xFFFFEA00.toInt(), // Yellow
+            0xFF00E5FF.toInt(), // Cyan
+            0xFF00E676.toInt(), // Green
+            0xFFFF00FF.toInt(), // Magenta
+            0xFFFF1744.toInt(), // Red
+            0xFF2979FF.toInt(), // Blue
+        )
+        val colorBand = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(context, 62))
+        }
+        vibrantColors.forEach { color ->
+            colorBand.addView(View(context).apply {
+                setBackgroundColor(color)
+                layoutParams = LinearLayout.LayoutParams(0, LP_MATCH, 1f)
+            })
+        }
+        container.addView(colorBand)
+
+        // Bottom band: bold TEST label + crisp high-contrast sample lines in bright white & secondary grey
+        val textBand = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0E1015.toInt())
+            setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 14))
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP)
+        }
+        textBand.addView(TextView(context).apply {
+            text = "TEST"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.14f
+            setTextColor(Color.WHITE)
+        })
+        textBand.addView(TextView(context).apply {
+            text = "The quick brown fox jumps over 1234567890"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(context, 4), 0, 0)
+        })
+        textBand.addView(TextView(context).apply {
+            text = "Preview key labels, frosted glass bleed-through, and edge contrast."
+            textSize = 13f
+            setTextColor(0xFFAEB6C4.toInt())
+            setPadding(0, dp(context, 2), 0, 0)
+        })
+        container.addView(textBand)
+
+        return container
+    }
 
     fun buildPillButton(
         context: Context,

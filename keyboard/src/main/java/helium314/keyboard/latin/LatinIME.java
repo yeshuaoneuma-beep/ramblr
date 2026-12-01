@@ -17,6 +17,8 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.media.AudioManager;
 import android.os.Build;
@@ -1028,6 +1030,9 @@ public class LatinIME extends InputMethodService implements
     @Override
     public void onWindowShown() {
         super.onWindowShown();
+        if (getWindow() != null && getWindow().getWindow() != null) {
+            getWindow().getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
         if (isInputViewShown()) {
             KtxKt.updateSoftInputWindowLayoutParameters(this, mInputView);
             if (mInputView != null && Settings.getValues().mIsFloatingKeyboard)
@@ -1232,9 +1237,11 @@ public class LatinIME extends InputMethodService implements
         final int stripHeight = mKeyboardSwitcher.isShowingStripContainer() ? mKeyboardSwitcher.getStripContainer().getHeight() : 0;
         final int bottomSpacerHeight = mKeyboardSwitcher.getDockedBottomSpacerHeight();
         final int emojiSearchHeight = mKeyboardSwitcher.getEmojiSearchPanelHeight();
+        final boolean liftActive = com.yeshua.rhemacadence.keyboard.RhemaLatinIME.isPreviewLiftActiveForCurrentHost();
+        final int screenHeight = getResources().getDisplayMetrics().heightPixels;
         int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - stripHeight - bottomSpacerHeight - emojiSearchHeight;
-        if (Settings.getValues().mIsFloatingKeyboard)
-            visibleTopY = getResources().getDisplayMetrics().heightPixels;
+        if (Settings.getValues().mIsFloatingKeyboard || liftActive)
+            visibleTopY = screenHeight;
 
         if (hasSuggestionStripView()) {
             mSuggestionStripView.setMoreSuggestionsHeight(visibleTopY);
@@ -1248,16 +1255,31 @@ public class LatinIME extends InputMethodService implements
             int touchBottom = inputHeight + EXTENDED_TOUCHABLE_REGION_HEIGHT; // Extend touchable region below the keyboard.
             if (mSettings.getCurrent().mIsFloatingKeyboard) {
                 final int maxFloatX = Math.max(0, getResources().getDisplayMetrics().widthPixels - mSettings.getCurrent().mFloatingWidth);
-                final int maxFloatY = Math.max(0, getResources().getDisplayMetrics().heightPixels - mSettings.getCurrent().mFloatingHeight);
+                final int maxFloatY = Math.max(0, screenHeight - mSettings.getCurrent().mFloatingHeight);
                 var xy = FloatingKeyboardUtils.readPosition(this, maxFloatX, maxFloatY);
                 touchLeft = xy.component1();
-                touchTop = xy.component2();
+                touchTop = liftActive
+                        ? Math.max(0, Math.min(com.yeshua.rhemacadence.keyboard.RhemaLatinIME.getPreviewLiftTargetTopPx(), maxFloatY))
+                        : xy.component2();
+                if (liftActive && mSettings.getCurrent().mIsFullFloatKeyboard) {
+                    touchLeft = maxFloatX / 2;
+                }
                 touchRight = touchLeft + mSettings.getCurrent().mFloatingWidth;
                 final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
                 final int cardHeight = (mainFrame != null && mainFrame.getHeight() > 0)
                         ? mainFrame.getHeight()
                         : (mSettings.getCurrent().mFloatingHeight + stripHeight + (int) FloatingKeyboardUtils.getFloatingHandleHeight(getResources()));
                 touchBottom = touchTop + cardHeight;
+            } else if (liftActive) {
+                final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
+                final int frameHeight = (mainFrame != null && mainFrame.getHeight() > 0)
+                        ? mainFrame.getHeight()
+                        : (visibleKeyboardView.getHeight() + stripHeight + bottomSpacerHeight);
+                final int maxLiftTop = Math.max(0, screenHeight - frameHeight);
+                touchLeft = 0;
+                touchTop = Math.max(0, Math.min(com.yeshua.rhemacadence.keyboard.RhemaLatinIME.getPreviewLiftTargetTopPx(), maxLiftTop));
+                touchRight = getResources().getDisplayMetrics().widthPixels;
+                touchBottom = touchTop + frameHeight;
             }
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchLeft, touchTop, touchRight, touchBottom);
@@ -1604,6 +1626,16 @@ public class LatinIME extends InputMethodService implements
         return false;
     }
 
+    public void onLiveClipboardSuggestionAvailable() {
+        if (!isInputViewShown() || !hasSuggestionStripView()) return;
+        if (mInputLogic.getComposingLength() > 0) return;
+        final SettingsValues currentSettings = mSettings.getCurrent();
+        if (currentSettings == null || !currentSettings.mSuggestClipboardContent) return;
+        if (tryShowClipboardSuggestion() && currentSettings.mAutoHideToolbar) {
+            mSuggestionStripView.setToolbarVisibility(false);
+        }
+    }
+
     // This will first try showing a clipboard suggestion. On success, the toolbar will be hidden
     // if the "Auto hide toolbar" is enabled. Otherwise, an empty suggestion strip (if prediction
     // is enabled) or punctuation suggestions (if it's disabled) will be set.
@@ -1644,12 +1676,22 @@ public class LatinIME extends InputMethodService implements
     }
 
     public void onOverflowToolSelected(@NonNull final OverflowToolItem item) {
-        mKeyboardSwitcher.dismissOverflowToolsPanel();
+        final int code = item.getKeyCode();
+        final boolean switchesLayoutOrMode = item.getOnInvoke() != null
+                || code == KeyCode.TOGGLE_FLOATING_WINDOW
+                || code == KeyCode.TOGGLE_ONE_HANDED_MODE
+                || code == KeyCode.SPLIT_LAYOUT
+                || code == KeyCode.DPAD
+                || code == KeyCode.SETTINGS;
+        if (switchesLayoutOrMode) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+        } else {
+            mKeyboardSwitcher.dismissOverflowToolsPanel();
+        }
         if (item.getOnInvoke() != null) {
             item.getOnInvoke().invoke(this);
             return;
         }
-        final int code = item.getKeyCode();
         if (code != KeyCode.UNSPECIFIED) {
             mKeyboardActionListener.onCodeInput(
                     code, Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE, false);

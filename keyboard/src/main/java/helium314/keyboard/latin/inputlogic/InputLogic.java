@@ -93,6 +93,7 @@ public final class InputLogic {
     // TODO : make all these fields private as soon as possible.
     // Current space state of the input method. This can be any of the above constants.
     private int mSpaceState;
+    private boolean mLastSpaceWasAutoInsertedAfterSuggestion = false;
     // Never null
     public SuggestedWords mSuggestedWords = SuggestedWords.getEmptyInstance();
     public Suggest mSuggest; // non-final for active gesture data gathering, revert when data gathering phase is done (end of 2026 latest)
@@ -172,6 +173,7 @@ public final class InputLogic {
         resetComposingState(true /* alsoResetLastComposedWord */);
         mDeleteCount = 0;
         mSpaceState = SpaceState.NONE;
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
         mRecapitalizeStatus.disable(); // Do not perform recapitalize until the cursor is moved once
         mCurrentlyPressedHardwareKeys.clear();
         mSuggestedWords = SuggestedWords.getEmptyInstance();
@@ -222,6 +224,7 @@ public final class InputLogic {
         resetComposingState(true);
         mInputLogicHandler.reset();
         mSpaceState = SpaceState.NONE;
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
     }
 
     /**
@@ -263,6 +266,7 @@ public final class InputLogic {
         mConnection.endBatchEdit();
         // Space state must be updated before calling updateShiftState
         mSpaceState = SpaceState.NONE;
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
         mEnteredText = text;
         mWordBeingCorrectedByCursor = null;
         inputTransaction.setDidAffectContents();
@@ -335,6 +339,13 @@ public final class InputLogic {
         }
 
         commitChosenWord(settingsValues, suggestion, LastComposedWord.COMMIT_TYPE_MANUAL_PICK, LastComposedWord.NOT_A_SEPARATOR);
+        boolean insertedTrailingSpace = false;
+        if (settingsValues.mAutospaceAfterSuggestion
+                && !suggestion.isEmpty()
+                && !Character.isWhitespace(Character.codePointBefore(suggestion, suggestion.length()))) {
+            insertAutomaticSpaceIfOptionsAndTextAllow(settingsValues);
+            insertedTrailingSpace = (mConnection.getCodePointBeforeCursor() == Constants.CODE_SPACE);
+        }
         mConnection.endBatchEdit();
         // Don't allow cancellation of manual pick
         mLastComposedWord.deactivate();
@@ -344,8 +355,13 @@ public final class InputLogic {
         }
 
         // Space state must be updated before calling updateShiftState
-        if (settingsValues.mAutospaceAfterSuggestion)
-            mSpaceState = SpaceState.PHANTOM;
+        if (insertedTrailingSpace) {
+            mSpaceState = SpaceState.WEAK;
+            mLastSpaceWasAutoInsertedAfterSuggestion = true;
+        } else {
+            mSpaceState = SpaceState.NONE;
+            mLastSpaceWasAutoInsertedAfterSuggestion = false;
+        }
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
         setInlineEmojiSearchAction(false);
 
@@ -397,6 +413,7 @@ public final class InputLogic {
         // We set this to NONE because after a cursor move, we don't want the space
         // state-related special processing to kick in.
         mSpaceState = SpaceState.NONE;
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
 
         final boolean selectionChangedOrSafeToReset =
                 oldSelStart != newSelStart || oldSelEnd != newSelEnd // selection changed
@@ -500,6 +517,7 @@ public final class InputLogic {
             }
             currentEvent = currentEvent.getNextEvent();
         }
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
         // Try to record the word being corrected when the user enters a word character or
         // the backspace key.
         if (!mConnection.hasSlowInputConnection() && !mWordComposer.isComposingWord()
@@ -1531,9 +1549,11 @@ public final class InputLogic {
             mConnection.removeTrailingSpace();
             return false;
         }
+        final boolean allowAutoSpaceSwapOrStrip = isFromSuggestionStrip
+                || (mLastSpaceWasAutoInsertedAfterSuggestion && codePoint != Constants.CODE_SPACE);
         if ((SpaceState.WEAK == inputTransaction.getSpaceState()
                 || SpaceState.SWAP_PUNCTUATION == inputTransaction.getSpaceState())
-                && isFromSuggestionStrip) {
+                && allowAutoSpaceSwapOrStrip) {
             if (inputTransaction.getSettingsValues().isUsuallyPrecededBySpace(codePoint)) {
                 return false;
             }
@@ -2161,6 +2181,7 @@ public final class InputLogic {
     // TODO: how is this different from startInput ?!
     private void resetEntireInputState(final int newSelStart, final int newSelEnd,
             final boolean clearSuggestionStrip) {
+        mLastSpaceWasAutoInsertedAfterSuggestion = false;
         final boolean shouldFinishComposition = mWordComposer.isComposingWord();
         resetComposingState(true /* alsoResetLastComposedWord */);
         if (clearSuggestionStrip) {

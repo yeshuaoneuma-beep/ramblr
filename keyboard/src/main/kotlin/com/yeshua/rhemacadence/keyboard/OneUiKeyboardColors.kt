@@ -39,6 +39,7 @@ class OneUiKeyboardColors(
     override val hasKeyBorders: Boolean,
     private val followSystemNightMode: Boolean = false,
     private var keyboardBackground: Drawable? = null,
+    val surfaceGlassAlphaPercent: Int = 100,
 ) : Colors {
 
     override val themeStyle: String = KeyboardTheme.STYLE_ROUNDED
@@ -50,6 +51,10 @@ class OneUiKeyboardColors(
         if (spec.isHighContrast) 100
         else spec.keyFillAlphaPercent.coerceIn(CustomThemeColors.MIN_ALPHA_PERCENT, CustomThemeColors.MAX_ALPHA_PERCENT)
 
+    val effectiveSurfaceGlassAlphaPercent: Int =
+        if (spec.isHighContrast) 100
+        else surfaceGlassAlphaPercent.coerceIn(25, 100)
+
     val effectiveKeyCapStyle: OneUiKeyCapStyle =
         if (spec.isHighContrast) OneUiKeyCapStyle.DEFAULT else spec.keyCapStyle
 
@@ -58,6 +63,12 @@ class OneUiKeyboardColors(
     val hasKeyFillGradient: Boolean = !spec.isHighContrast && spec.keyFillGradientEnd != null
 
     private val isDarkSurface: Boolean = ColorUtils.calculateLuminance(spec.canvasBackground) < 0.45
+
+    private val keyPreviewStrokeColor: Int = spec.keyBorder
+        ?: ColorUtils.setAlphaComponent(
+            spec.keyPreviewText,
+            if (ColorUtils.calculateLuminance(spec.keyPreviewBackground) < 0.45) 56 else 44,
+        )
 
     private val toolbarBadgeColor: Int = spec.toolbarBadge
 
@@ -72,6 +83,9 @@ class OneUiKeyboardColors(
     override fun haveColorsChanged(context: Context): Boolean =
         followSystemNightMode && ResourceUtils.isNight(context.resources) != initialNightMode
 
+    override fun isGlassTransparencyActive(): Boolean =
+        !spec.isHighContrast && effectiveSurfaceGlassAlphaPercent < 98
+
     override fun getToolbarIconBadgeColor(): Int = toolbarBadgeColor
 
     override fun useExactPaletteTextColors(): Boolean = true
@@ -81,16 +95,27 @@ class OneUiKeyboardColors(
     override fun getNumberRowTextColor(): Int? = spec.numberRowText
 
     @ColorInt
-    fun getSideDockRailColor(): Int = when {
-        spec.isHighContrast -> if (spec.canvasBackground == Color.BLACK) 0xFF141416.toInt() else spec.stripBackground
-        isDarkSurface -> 0xFF24262B.toInt()
-        else -> 0xFFDDE1E8.toInt()
+    private fun applySurfaceGlassAlpha(@ColorInt color: Int): Int {
+        if (!isGlassTransparencyActive()) return color
+        val alpha = ((Color.alpha(color) * effectiveSurfaceGlassAlphaPercent) / 100f).toInt().coerceIn(0, 255)
+        return ColorUtils.setAlphaComponent(color, alpha)
+    }
+
+    @ColorInt
+    fun getSideDockRailColor(): Int {
+        val base = when {
+            spec.isHighContrast -> if (spec.canvasBackground == Color.BLACK) 0xFF141416.toInt() else spec.stripBackground
+            isDarkSurface -> 0xFF24262B.toInt()
+            else -> 0xFFDDE1E8.toInt()
+        }
+        return applySurfaceGlassAlpha(base)
     }
 
     @ColorInt
     override fun get(color: ColorType): Int = when (color) {
-        MAIN_BACKGROUND, NAVIGATION_BAR -> spec.canvasBackground
-        STRIP_BACKGROUND -> spec.stripBackground
+        MAIN_BACKGROUND -> applySurfaceGlassAlpha(spec.canvasBackground)
+        NAVIGATION_BAR -> spec.canvasBackground
+        STRIP_BACKGROUND -> applySurfaceGlassAlpha(spec.stripBackground)
         AUTOFILL_BACKGROUND_CHIP -> spec.keyFill
         TOOL_BAR_KEY -> spec.toolbarIcon
         TOOL_BAR_KEY_ENABLED_BACKGROUND -> spec.accent
@@ -181,14 +206,23 @@ class OneUiKeyboardColors(
                             .toDrawable(res)
                         backgroundSetupDone = true
                     }
-                    view.background = keyboardBackground
+                    val bg = keyboardBackground!!
+                    bg.alpha = if (isGlassTransparencyActive()) {
+                        ((255f * effectiveSurfaceGlassAlphaPercent) / 100f).toInt().coerceIn(0, 255)
+                    } else {
+                        255
+                    }
+                    view.background = bg
                 } else if (hasCanvasGradient) {
                     view.background = GradientDrawable(
                         gradientOrientation(spec.gradientAngleDegrees),
-                        intArrayOf(spec.canvasBackground, spec.canvasGradientEnd!!),
+                        intArrayOf(
+                            applySurfaceGlassAlpha(spec.canvasBackground),
+                            applySurfaceGlassAlpha(spec.canvasGradientEnd!!),
+                        ),
                     )
                 } else {
-                    view.background = ColorDrawable(spec.canvasBackground)
+                    view.background = ColorDrawable(applySurfaceGlassAlpha(spec.canvasBackground))
                 }
             }
             STRIP_BACKGROUND -> {
@@ -206,10 +240,13 @@ class OneUiKeyboardColors(
                     val endStrip = ColorUtils.blendARGB(spec.stripBackground, spec.canvasGradientEnd!!, 0.38f)
                     view.background = GradientDrawable(
                         gradientOrientation(spec.gradientAngleDegrees),
-                        intArrayOf(startStrip, endStrip),
+                        intArrayOf(
+                            applySurfaceGlassAlpha(startStrip),
+                            applySurfaceGlassAlpha(endStrip),
+                        ),
                     )
                 } else {
-                    view.background = ColorDrawable(spec.stripBackground)
+                    view.background = ColorDrawable(applySurfaceGlassAlpha(spec.stripBackground))
                 }
             }
             CLIPBOARD_SUGGESTION_BACKGROUND -> {
@@ -223,21 +260,23 @@ class OneUiKeyboardColors(
                 view.background = pill
             }
             KEY_PREVIEW_BACKGROUND -> {
+                // K2.4D: Reuse GradientDrawable, padding & elevation once per pooled KeyPreviewView for this theme instance.
+                if (view.getTag(R.id.kb_preview_theme_tag) === this && view.background is GradientDrawable) {
+                    return
+                }
                 val padL = view.paddingLeft.coerceAtLeast(dpPx(res, 8f))
                 val padT = view.paddingTop.coerceAtLeast(dpPx(res, 6f))
                 val padR = view.paddingRight.coerceAtLeast(dpPx(res, 8f))
                 val padB = view.paddingBottom
-                val isDarkSurface = ColorUtils.calculateLuminance(spec.keyPreviewBackground) < 0.45
-                val strokeColor = spec.keyBorder
-                    ?: ColorUtils.setAlphaComponent(spec.keyPreviewText, if (isDarkSurface) 56 else 44)
                 view.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(res, 10f)
                     setColor(spec.keyPreviewBackground)
-                    setStroke(dpPx(res, 1.2f).coerceAtLeast(1), strokeColor)
+                    setStroke(dpPx(res, 1.2f).coerceAtLeast(1), keyPreviewStrokeColor)
                 }
                 view.setPadding(padL, padT, padR, padB)
                 view.elevation = dp(res, 6f)
+                view.setTag(R.id.kb_preview_theme_tag, this)
             }
             POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND -> {
                 val panel = GradientDrawable().apply {
@@ -356,7 +395,8 @@ class OneUiKeyboardColors(
         isRestingBorderlessDefault: Boolean,
         style: OneUiKeyCapStyle,
     ): GradientDrawable {
-        val isFrosted = !spec.isHighContrast && effectiveFillAlphaPercent < 100 && !isRestingBorderlessDefault
+        val isGlass = isGlassTransparencyActive() && !isRestingBorderlessDefault
+        val isFrosted = !spec.isHighContrast && (effectiveFillAlphaPercent < 100 || isGlass) && !isRestingBorderlessDefault
         val resolvedStart = if (isRestingBorderlessDefault) {
             Color.TRANSPARENT
         } else {
@@ -399,6 +439,12 @@ class OneUiKeyboardColors(
 
         val strokeWidthPx = dpPx(res, if (borderWidthDp > 0f) borderWidthDp else 1f).coerceAtLeast(1)
         when {
+            isGlass -> {
+                // Etched frosted-glass key outlines remain crisply visible (~68% opacity) even at 25% glass.
+                val baseRim = borderColor ?: if (isDarkSurface) Color.WHITE else 0xFF334155.toInt()
+                val rimColor = ColorUtils.setAlphaComponent(baseRim, 175)
+                drawable.setStroke(dpPx(res, 1f).coerceAtLeast(1), rimColor)
+            }
             isFrosted -> {
                 val rimColor = if (isDarkSurface) 0x52FFFFFF else 0x4564748B
                 drawable.setStroke(dpPx(res, 1f).coerceAtLeast(1), rimColor)
@@ -573,12 +619,17 @@ class OneUiKeyboardColors(
     @ColorInt
     private fun applyKeyFillAlpha(@ColorInt color: Int, style: OneUiKeyCapStyle): Int {
         if (spec.isHighContrast) return color
-        val percent = when (style) {
+        val basePercent = when (style) {
             OneUiKeyCapStyle.GLASS -> minOf(effectiveFillAlphaPercent, 82)
             else -> effectiveFillAlphaPercent
         }
-        if (percent >= 100) return color
-        val alpha = ((Color.alpha(color) * percent) / 100f).toInt().coerceIn(0, 255)
+        val combinedPercent = if (isGlassTransparencyActive()) {
+            ((basePercent * effectiveSurfaceGlassAlphaPercent) / 100f).toInt().coerceIn(20, 100)
+        } else {
+            basePercent
+        }
+        if (combinedPercent >= 100) return color
+        val alpha = ((Color.alpha(color) * combinedPercent) / 100f).toInt().coerceIn(0, 255)
         return ColorUtils.setAlphaComponent(color, alpha)
     }
 

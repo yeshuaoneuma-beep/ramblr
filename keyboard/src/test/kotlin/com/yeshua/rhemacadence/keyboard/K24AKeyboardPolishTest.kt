@@ -59,12 +59,13 @@ class K24AKeyboardPolishTest {
     @Test
     fun `KeyboardOverflowToolsRegistry exposes exact 9 K2_4A default tools without incognito or numpad`() {
         val tools = KeyboardOverflowToolsRegistry.getDefaultTools()
-        assertEquals(9, tools.size)
+        assertEquals(10, tools.size)
         assertEquals(
             listOf(
                 "one_handed",
                 "split",
                 "floating",
+                "full_float",
                 "keyboard_size",
                 "dpad",
                 "undo",
@@ -177,9 +178,9 @@ class K24AKeyboardPolishTest {
         KeyboardSettingsController.setBackspaceRevertsAutocorrectEnabled(context, true)
         assertTrue(KeyboardSettingsController.isBackspaceRevertsAutocorrectEnabled(context))
 
-        // Floating alpha clamp 35..100
+        // Frosted-glass alpha clamp 25..100
         KeyboardSettingsController.setFloatingAlphaPercent(context, 10)
-        assertEquals(35, KeyboardSettingsController.getFloatingAlphaPercent(context))
+        assertEquals(25, KeyboardSettingsController.getFloatingAlphaPercent(context))
         KeyboardSettingsController.setFloatingAlphaPercent(context, 150)
         assertEquals(100, KeyboardSettingsController.getFloatingAlphaPercent(context))
         KeyboardSettingsController.setFloatingAlphaPercent(context, 68)

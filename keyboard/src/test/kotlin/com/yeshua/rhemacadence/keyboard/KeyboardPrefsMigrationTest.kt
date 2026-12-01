@@ -94,7 +94,7 @@ class KeyboardPrefsMigrationTest {
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
         assertEquals(KeyboardPrefsMigration.CURRENT_MIGRATION_VERSION, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
-        assertEquals(4, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.getBoolean(Settings.PREF_SHOW_HINTS, true))
         assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), getEnabledToolbarKeys(prefs))
 
@@ -119,12 +119,32 @@ class KeyboardPrefsMigrationTest {
 
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
-        assertEquals(4, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.contains("floating_width_portrait"))
         assertFalse(prefs.contains("floating_height_landscape"))
         assertEquals(OneUiThemeMode.DARK, KeyboardSettingsController.getThemeMode(context))
         assertFalse(KeyboardSettingsController.isNumberRowEnabled(context))
         assertEquals(85, prefs.getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 100))
+    }
+
+    @Test
+    fun `incremental v4 to v5 migration strips stale one_handed_mode_scale keys without clobbering user prefs`() {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit()
+            .putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 4)
+            .putFloat("one_handed_mode_scale_false_false_false", 1.85f)
+            .putFloat("one_handed_mode_scale_true_false_false", 1.60f)
+            .putString(Settings.PREF_ONEUI_THEME_MODE, OneUiThemeMode.LIGHT.key)
+            .putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 70)
+            .commit()
+
+        KeyboardPrefsMigration.migrateIfNeeded(context)
+
+        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertFalse(prefs.contains("one_handed_mode_scale_false_false_false"))
+        assertFalse(prefs.contains("one_handed_mode_scale_true_false_false"))
+        assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(context))
+        assertEquals(70, prefs.getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 100))
     }
 
     @Test
