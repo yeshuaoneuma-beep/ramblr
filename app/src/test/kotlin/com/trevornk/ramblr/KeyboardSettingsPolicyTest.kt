@@ -28,6 +28,7 @@ import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.ToolbarKey
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -589,7 +590,10 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, and versionCode 66 are wired`() {
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 67 are wired`() {
+        assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
+        assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
+
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         main.window.decorView.findClickableRow("Keyboard settings").performClick()
         val startedFromMain = shadowOf(main).nextStartedActivity
@@ -620,6 +624,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(66L, pkgInfo.longVersionCode)
+        assertEquals(67L, pkgInfo.longVersionCode)
     }
 }

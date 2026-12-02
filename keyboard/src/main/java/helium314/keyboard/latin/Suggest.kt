@@ -7,6 +7,7 @@ package helium314.keyboard.latin
 
 import android.text.TextUtils
 import com.android.inputmethod.latin.utils.BinaryDictionaryUtils
+import com.yeshua.rhemacadence.keyboard.ContractionRanker
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.internal.keyboard_parser.getEmojiDefaultVersion
 import helium314.keyboard.latin.SuggestedWords.SuggestedWordInfo
@@ -79,7 +80,13 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val trailingSingleQuotesCount = StringUtils.getTrailingSingleQuotesCount(typedWordString)
         val capsMode = getCapsModeForTyping(wordComposer, keyboard)
         val suggestionsContainer = ArrayList(suggestionResults)
-        capitalizeAndAddTrailingSingleQuotes(suggestionsContainer, capsMode, trailingSingleQuotesCount, mDictionaryFacilitator.mainLocale)
+        capitalizeAndAddTrailingSingleQuotes(
+            suggestionsContainer,
+            capsMode,
+            trailingSingleQuotesCount,
+            mDictionaryFacilitator.mainLocale,
+            typedWordString,
+        )
         val capitalizedTypedWord = capitalize(typedWordString, capsMode, mDictionaryFacilitator.mainLocale)
 
         // store the original SuggestedWordInfo for typed word, as it will be removed
@@ -167,12 +174,26 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
     ): Pair<Boolean, Boolean> {
         val consideredWord = typedWordString.dropLast(trailingSingleQuotesCount)
         val firstAndTypedEmptyInfos by lazy { getEmptyWordSuggestions() }
+        val mainLocale = mDictionaryFacilitator.mainLocale
+        val candidateForAutoCorrect = firstSuggestionInContainer ?: suggestionResults.firstOrNull()
+        val isEmojiCandidate = candidateForAutoCorrect != null && (
+            candidateForAutoCorrect.mSourceDict?.mDictType == Dictionary.TYPE_EMOJI ||
+                candidateForAutoCorrect.isEmoji
+            )
+        val isPromotedContraction = candidateForAutoCorrect != null &&
+            candidateForAutoCorrect.isAppropriateForAutoCorrection &&
+            ContractionRanker.isPromotedContraction(consideredWord, candidateForAutoCorrect.mWord, mainLocale)
 
         val scoreLimit = Settings.getValues().mScoreLimitForAutocorrect
         // We allow auto-correction if whitelisting is not required or the word is whitelisted,
         // or if the word had more than one char and was not suggested.
         val allowsToBeAutoCorrected: Boolean
-        if (SHOULD_AUTO_CORRECT_USING_NON_WHITE_LISTED_SUGGESTION
+        if (isEmojiCandidate) {
+            // Emoji suggestions must NEVER trigger automatic Space replacement; tap-to-pick only.
+            allowsToBeAutoCorrected = false
+        } else if (isPromotedContraction) {
+            allowsToBeAutoCorrected = true
+        } else if (SHOULD_AUTO_CORRECT_USING_NON_WHITE_LISTED_SUGGESTION
                 || firstSuggestionInContainer?.isKindOf(SuggestedWordInfo.KIND_WHITELIST) == true
                 || (consideredWord.length > 1
                     && typedWordInfo?.mSourceDict == null // more than 1 letter and not in dictionary
@@ -200,6 +221,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         // the setting "Auto-correction" is "off": we still suggest, but we don't auto-correct.
         val hasAutoCorrection: Boolean
         if (!isCorrectionEnabled
+            || isEmojiCandidate
             || !allowsToBeAutoCorrected // If the word does not allow to be auto-corrected, then we don't auto-correct.
             || !wordComposer.isComposingWord // If we are doing prediction, then we never auto-correct of course
             || suggestionResults.isEmpty() // If we don't have suggestion results, we can't evaluate the first suggestion for auto-correction
@@ -216,8 +238,18 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             || !mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary()
         ) {
             hasAutoCorrection = false
+        } else if (isPromotedContraction) {
+            hasAutoCorrection = isAllowedByAutoCorrectionWithSpaceFilter(candidateForAutoCorrect)
         } else {
             val firstSuggestion = firstSuggestionInContainer ?: suggestionResults.first()
+            if (typedWordInfo != null &&
+                (typedWordInfo.mSourceDict?.mDictType == Dictionary.TYPE_USER_HISTORY ||
+                    typedWordInfo.mSourceDict?.mDictType == Dictionary.TYPE_USER) &&
+                typedWordInfo.mScore > 0
+            ) {
+                // Protect repeated personal words learned in UserHistory/Personal dict from being aggressively autocorrected away.
+                return allowsToBeAutoCorrected to false
+            }
             if (suggestionResults.mFirstSuggestionExceedsConfidenceThreshold && firstOccurrenceOfTypedWordInSuggestions != 0) {
                 // mFirstSuggestionExceedsConfidenceThreshold is always set to false, so currently this branch is useless
                 return true to true
@@ -369,15 +401,27 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         private val sLanguageToMaximumAutoCorrectionWithSpaceLength = hashMapOf(Locale.GERMAN.language to MAXIMUM_AUTO_CORRECT_LENGTH_FOR_GERMAN)
 
         private fun capitalizeAndAddTrailingSingleQuotes(
-            suggestions: ArrayList<SuggestedWordInfo>, capsMode: CapsMode, trailingSingleQuotesCount: Int, defaultLocale: Locale
+            suggestions: ArrayList<SuggestedWordInfo>,
+            capsMode: CapsMode,
+            trailingSingleQuotesCount: Int,
+            defaultLocale: Locale,
+            typedWord: String = "",
         ) {
             val suggestionsCount = suggestions.size
             if (capsMode != CapsMode.OFF || 0 != trailingSingleQuotesCount) {
                 for (i in 0 until suggestionsCount) {
                     val wordInfo = suggestions[i]
                     val wordLocale = wordInfo.mSourceDict.mLocale
+                    val effectiveCapsMode = if (
+                        typedWord.isNotEmpty() &&
+                        ContractionRanker.isPromotedContraction(typedWord, wordInfo.mWord, defaultLocale)
+                    ) {
+                        CapsMode.OFF
+                    } else {
+                        capsMode
+                    }
                     val transformedWordInfo = capitalizeAndAddTrailingSingleQuotes(
-                        wordInfo, wordLocale ?: defaultLocale, capsMode, trailingSingleQuotesCount
+                        wordInfo, wordLocale ?: defaultLocale, effectiveCapsMode, trailingSingleQuotesCount
                     )
                     suggestions[i] = transformedWordInfo
                 }

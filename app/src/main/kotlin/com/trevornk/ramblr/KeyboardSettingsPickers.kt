@@ -351,6 +351,7 @@ object KeyboardSettingsPolicy {
         ToolbarKey.PAGE_END -> "Document end"
         ToolbarKey.BACKGROUND_GATHERING -> "Diagnostics"
         ToolbarKey.MORE_TOOLS -> "More tools"
+        ToolbarKey.AI_POLISH -> "AI Polish"
     }
 
     fun formatHexColor(@ColorInt color: Int): String =

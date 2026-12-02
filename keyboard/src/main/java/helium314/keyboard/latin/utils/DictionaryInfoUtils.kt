@@ -28,6 +28,9 @@ object DictionaryInfoUtils {
     const val MAIN_DICT_PREFIX = DEFAULT_MAIN_DICT + "_"
     const val ASSETS_DICTIONARY_FOLDER = "dicts"
     const val MAIN_DICT_FILE_NAME = "$DEFAULT_MAIN_DICT.dict"
+    const val EMOJI_DICT_FILE_NAME = "${Dictionary.TYPE_EMOJI}.dict"
+    const val BUNDLED_DICTS_EPOCH = 2
+    const val PREF_BUNDLED_DICTS_SIGNATURE = "kb_bundled_dicts_signature"
     private const val MAX_HEX_DIGITS_FOR_CODEPOINT = 6 // unicode is limited to 21 bits
 
     /**
@@ -158,6 +161,41 @@ object DictionaryInfoUtils {
 
     fun getAssetsDictionaryList(context: Context): Array<String>? =
         runCatching { context.assets.list(ASSETS_DICTIONARY_FOLDER) }.getOrNull()
+
+    fun computeBundledDictsSignature(context: Context): String {
+        val sortedAssets = getAssetsDictionaryList(context)?.sorted().orEmpty()
+        return "epoch=$BUNDLED_DICTS_EPOCH;assets=${sortedAssets.joinToString(",")}"
+    }
+
+    /**
+     * Evicts stale built-in extracted `main.dict` and `emoji.dict` files across locale cache
+     * subdirectories when the bundled dictionary epoch or assets listing changes (e.g. v66 -> v67).
+     * Never deletes `*_user.dict`, `blacklists/`, or `UserHistoryDictionary` files.
+     *
+     * @return true if stale built-in files were swept and the new signature was persisted, false if up to date.
+     */
+    @JvmStatic
+    @Synchronized
+    fun refreshExtractedBundledDictsIfNeeded(context: Context): Boolean {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val expectedSignature = computeBundledDictsSignature(context)
+        if (prefs.getString(PREF_BUNDLED_DICTS_SIGNATURE, null) == expectedSignature) {
+            return false
+        }
+        val cacheRoot = File(getWordListCacheDirectory(context))
+        if (cacheRoot.isDirectory) {
+            cacheRoot.listFiles()?.forEach { localeDir ->
+                if (!localeDir.isDirectory) return@forEach
+                localeDir.listFiles()?.forEach { file ->
+                    if (file.isFile && (file.name == MAIN_DICT_FILE_NAME || file.name == EMOJI_DICT_FILE_NAME)) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+        prefs.edit().putString(PREF_BUNDLED_DICTS_SIGNATURE, expectedSignature).apply()
+        return true
+    }
 
     @JvmStatic
     fun looksValidForDictionaryInsertion(text: CharSequence, spacingAndPunctuations: SpacingAndPunctuations): Boolean {

@@ -488,7 +488,7 @@ public final class KeyboardSwitcher {
             exitEmojiSearchMode(code == KeyCode.EMOJI);
             return true;
         }
-        if (code == KeyCode.MORE_TOOLS || code == KeyCode.CLIPBOARD || code == KeyCode.VOICE_INPUT) {
+        if (code == KeyCode.MORE_TOOLS || code == KeyCode.CLIPBOARD || code == KeyCode.VOICE_INPUT || code == KeyCode.AI_POLISH) {
             exitEmojiSearchMode(false);
             return false;
         }

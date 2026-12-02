@@ -876,7 +876,7 @@ public final class InputLogic {
                 // We need to switch to the shortcut IME. This is handled by LatinIME since the
                 // input logic has no business with IME switching.
             case KeyCode.EMOJI, KeyCode.TOGGLE_ONE_HANDED_MODE, KeyCode.SWITCH_ONE_HANDED_MODE, KeyCode.TOGGLE_FLOATING_WINDOW,
-                 KeyCode.MORE_TOOLS, KeyCode.KEY_REPEAT: // can be configured on main layout using !code/-11000, and we shouldn't crash on this in debug mode
+                 KeyCode.MORE_TOOLS, KeyCode.AI_POLISH, KeyCode.KEY_REPEAT: // can be configured on main layout using !code/-11000, and we shouldn't crash on this in debug mode
                 break;
             default:
                 if (KeyCode.INSTANCE.isModifier(keyCode))
@@ -1699,7 +1699,9 @@ public final class InputLogic {
             return;
         boolean wasAutoCapitalized = mWordComposer.wasAutoCapitalized() && !mWordComposer.isMostlyCaps();
         String word = StringUtilsKt.stripTrailingSeparatorsAndConnectors(suggestion, settingsValues.mSpacingAndPunctuations);
-        if (settingsValues.mIncognitoModeEnabled) {
+        if (settingsValues.mIncognitoModeEnabled
+                || settingsValues.mInputAttributes.mIsPasswordField
+                || settingsValues.mInputAttributes.mNoLearning) {
             // don't add to history, but still adjust confidences
             // otherwise incognito input fields can be very annoying when the wrong language is active
             mDictionaryFacilitator.adjustConfidences(word, wasAutoCapitalized);
@@ -1723,6 +1725,8 @@ public final class InputLogic {
             || mWordComposer.isComposingWord() // emoji will be part of the word in this case, better do nothing
             || !settingsValues.mBigramPredictionEnabled // this is only for next word suggestions, so they need to be enabled
             || settingsValues.mIncognitoModeEnabled
+            || settingsValues.mInputAttributes.mIsPasswordField
+            || settingsValues.mInputAttributes.mNoLearning
             || !settingsValues.needsToLookupSuggestions()
             || !StringUtilsKt.isEmoji(text)
             || mConnection.hasSlowInputConnection()
@@ -2824,13 +2828,39 @@ public final class InputLogic {
         return ! Character.isDigit(charBeforeBeforeCursor) && ! settingsValues.isWordCodePoint(charBeforeBeforeCursor);
     }
 
+    /**
+     * Cleanly commits/finishes any active composing text before an external tool (such as AI Polish)
+     * reads or replaces surrounding text so composing spans can never desync or duplicate the last word.
+     */
+    public void finishComposingTextForExternalEdit() {
+        if (mWordComposer.isComposingWord()) {
+            mConnection.beginBatchEdit();
+            try {
+                mConnection.finishComposingText();
+            } finally {
+                mConnection.endBatchEdit();
+            }
+            resetComposingState(true /* alsoResetLastComposedWord */);
+            mIsAutoCorrectionIndicatorOn = false;
+            mSpaceState = SpaceState.NONE;
+            mLastSpaceWasAutoInsertedAfterSuggestion = false;
+        } else {
+            mConnection.finishComposingText();
+        }
+    }
+
     public void updateEmojiDictionary(Locale locale) {
-        if (Settings.getValues().mInlineEmojiSearch && Settings.getValues().needsToLookupSuggestions() && ! mLatinIME.isEmojiSearch()) {
-            if (mEmojiDictionaryFacilitator == null || ! mEmojiDictionaryFacilitator.isForLocale(locale)) {
+        if (locale == null) {
+            closeEmojiDictionary();
+            return;
+        }
+        final SettingsValues sv = Settings.getValues();
+        if (sv != null && sv.mInlineEmojiSearch && sv.needsToLookupSuggestions() && !mLatinIME.isEmojiSearch()) {
+            if (mEmojiDictionaryFacilitator == null || !mEmojiDictionaryFacilitator.isForLocale(locale)) {
                 closeEmojiDictionary();
                 var dictFile = DictionaryInfoUtils.getCachedDictForLocaleAndType(locale, "emoji", mLatinIME);
-                var dictionary = dictFile != null? DictionaryFactory.getDictionary(dictFile, locale) : null;
-                mEmojiDictionaryFacilitator = dictionary != null? new SingleDictionaryFacilitator(dictionary) : null;
+                var dictionary = dictFile != null ? DictionaryFactory.getDictionary(dictFile, locale) : null;
+                mEmojiDictionaryFacilitator = dictionary != null ? new SingleDictionaryFacilitator(dictionary) : null;
             }
         } else {
             closeEmojiDictionary();

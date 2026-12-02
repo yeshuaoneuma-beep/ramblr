@@ -70,7 +70,7 @@ data class OverflowToolItem(
 )
 
 /**
- * Registry of K2.4D default keyboard overflow tools (10 tools: 9 existing + Full float)
+ * Registry of K2.5 default keyboard overflow tools (11 tools: AI Polish + 10 K2.4D tools)
  * plus an extension seam for Phase K3/K4 tools.
  */
 object KeyboardOverflowToolsRegistry {
@@ -90,6 +90,13 @@ object KeyboardOverflowToolsRegistry {
     }
 
     fun getDefaultTools(): List<OverflowToolItem> = listOf(
+        OverflowToolItem(
+            id = "ai_polish",
+            labelRes = R.string.kb_overflow_tool_ai_polish,
+            labelFallback = "AI Polish",
+            iconName = ToolbarKey.AI_POLISH.name.lowercase(Locale.US),
+            keyCode = KeyCode.AI_POLISH,
+        ),
         OverflowToolItem(
             id = "one_handed",
             labelRes = R.string.kb_overflow_tool_one_handed,

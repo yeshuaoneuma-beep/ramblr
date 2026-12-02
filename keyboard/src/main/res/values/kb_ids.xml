@@ -18,4 +18,20 @@
     <item name="kb_overflow_page_dots" type="id" />
     <item name="kb_overflow_pager" type="id" />
     <item name="kb_preview_theme_tag" type="id" />
+    <item name="kb_inline_removal_bar" type="id" />
+    <item name="kb_inline_removal_label" type="id" />
+    <item name="kb_inline_removal_confirm_btn" type="id" />
+    <item name="kb_inline_removal_cancel_btn" type="id" />
+    <item name="kb_ai_polish_strip" type="id" />
+    <item name="kb_ai_polish_mode_fix_btn" type="id" />
+    <item name="kb_ai_polish_mode_clean_btn" type="id" />
+    <item name="kb_ai_polish_mode_formal_btn" type="id" />
+    <item name="kb_ai_polish_mode_casual_btn" type="id" />
+    <item name="kb_ai_polish_progress" type="id" />
+    <item name="kb_ai_polish_status_text" type="id" />
+    <item name="kb_ai_polish_cancel_btn" type="id" />
+    <item name="kb_ai_polish_preview_text" type="id" />
+    <item name="kb_ai_polish_apply_btn" type="id" />
+    <item name="kb_ai_polish_undo_btn" type="id" />
+    <item name="kb_ai_polish_close_btn" type="id" />
 </resources>

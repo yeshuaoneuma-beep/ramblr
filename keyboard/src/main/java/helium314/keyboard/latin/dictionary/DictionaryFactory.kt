@@ -15,8 +15,14 @@ import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.util.LinkedList
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 object DictionaryFactory {
+    private val bundledDictsRefreshedForProcess = AtomicBoolean(false)
+
+    internal fun resetProcessRefreshStateForTest() {
+        bundledDictsRefreshedForProcess.set(false)
+    }
     data class MainDictLoadResult(
         val collection: DictionaryCollection,
         val status: MainDictStatus,
@@ -105,6 +111,9 @@ object DictionaryFactory {
         useEmojiDict: Boolean,
         dictList: MutableList<Dictionary>,
     ): LoadedDictAttempt {
+        if (bundledDictsRefreshedForProcess.compareAndSet(false, true)) {
+            DictionaryInfoUtils.refreshExtractedBundledDictsIfNeeded(context)
+        }
         val invalidFiles = mutableListOf<String>()
         val extractionErrors = mutableListOf<String>()
         val (extracted, nonExtracted) = getAvailableDictsForLocale(locale, context, useEmojiDict)

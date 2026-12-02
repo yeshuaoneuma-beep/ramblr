@@ -7,6 +7,7 @@ import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.DictionaryInfoUtils
 import helium314.keyboard.latin.utils.ToolbarMode
 import helium314.keyboard.latin.utils.defaultToolbarPref
 
@@ -18,6 +19,7 @@ object KeyboardPrefsMigration {
     const val CURRENT_MIGRATION_VERSION = 5
 
     fun migrateIfNeeded(context: Context) {
+        DictionaryInfoUtils.refreshExtractedBundledDictsIfNeeded(context)
         val prefs = DeviceProtectedUtils.getSharedPreferences(context)
         val currentVersion = prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0)
         if (currentVersion >= CURRENT_MIGRATION_VERSION) {

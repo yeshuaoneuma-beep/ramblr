@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Handler
@@ -40,6 +41,7 @@ import androidx.core.graphics.BlendModeCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
@@ -154,6 +156,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var suggestedWords: SuggestedWords = SuggestedWords.getEmptyInstance()
     private var startIndexOfMoreSuggestions = 0
     private var isExternalSuggestionVisible = false
+    private var inlineRemovalBar: LinearLayout? = null
+    private var pendingRemovalWord: String? = null
+    private var aiPolishOverlayView: View? = null
 
     private fun isCompactWidthMode(): Boolean =
         Settings.getValues()?.isCompactWidthMode() == true
@@ -210,6 +215,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             }
             child.setPadding(keyPad, keyPad, keyPad, keyPad)
         }
+        pendingRemovalWord?.let { showInlineRemovalBar(it) }
     }
 
     init {
@@ -292,6 +298,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                 applyToolbarKeyVisual(child, colors)
             }
         }
+        pendingRemovalWord?.let { showInlineRemovalBar(it) }
     }
 
     fun refreshToolbarKeys() {
@@ -386,7 +393,48 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     fun hasLiveDictionarySuggestions(words: SuggestedWords): Boolean =
         !words.isEmpty && !words.isPunctuationSuggestions()
 
+    fun isAiPolishOverlayActive(): Boolean = aiPolishOverlayView != null
+
+    fun isInlineRemovalBarVisible(): Boolean = inlineRemovalBar != null && inlineRemovalBar?.isVisible == true
+
+    fun setAiPolishOverlayView(view: View?) {
+        aiPolishOverlayView?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+        }
+        aiPolishOverlayView = null
+        if (view != null) {
+            dismissInlineRemovalBarSilent()
+            dismissMoreSuggestionsPanel()
+            (view.parent as? ViewGroup)?.removeView(view)
+            val lp = FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL,
+            )
+            commandCenterSlot.addView(view, lp)
+            aiPolishOverlayView = view
+        }
+        updateStripZonesVisibility()
+    }
+
+    fun dismissInlineRemovalBar() {
+        if (dismissInlineRemovalBarSilent()) {
+            updateStripZonesVisibility()
+        }
+    }
+
+    private fun dismissInlineRemovalBarSilent(): Boolean {
+        val bar = inlineRemovalBar ?: return false
+        (bar.parent as? ViewGroup)?.removeView(bar)
+        inlineRemovalBar = null
+        pendingRemovalWord = null
+        return true
+    }
+
     fun setToolsPanelOpen(open: Boolean) {
+        if (open) {
+            dismissInlineRemovalBarSilent()
+        }
         if (isToolsPanelOpen == open) return
         isToolsPanelOpen = open
         val colors = Settings.getValues()?.mColors ?: return
@@ -421,13 +469,28 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         autoShowToolbar: Boolean = Settings.getValues()?.mAutoShowToolbar ?: true,
     ) {
         val toolbarHiddenMode = Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN
-        val showExternal = isExternalSuggestionVisible
-        val showLivePredictions = !showExternal &&
+        val showAiPolish = aiPolishOverlayView != null
+        val showInlineRemoval = !showAiPolish && inlineRemovalBar != null
+        val showExternal = !showAiPolish && !showInlineRemoval && isExternalSuggestionVisible
+        val showLivePredictions = !showAiPolish &&
+            !showInlineRemoval &&
+            !showExternal &&
             !isToolsPanelOpen &&
             !predictionsCollapsedByUser &&
             hasLiveDictionarySuggestions(suggestedWords)
 
-        if (showExternal) {
+        if (showAiPolish) {
+            aiPolishOverlayView?.isVisible = true
+            inlineRemovalBar?.isVisible = false
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = false
+        } else if (showInlineRemoval) {
+            inlineRemovalBar?.isVisible = true
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = false
+        } else if (showExternal) {
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = false
             suggestionsStrip.isVisible = true
@@ -451,10 +514,17 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun setToolbarVisibility(toolbarVisible: Boolean) {
+        if (isAiPolishOverlayActive()) return
         updateStripZonesVisibility(autoShowToolbar = toolbarVisible)
     }
 
     fun setSuggestions(suggestions: SuggestedWords, isRtlLanguage: Boolean) {
+        if (isAiPolishOverlayActive()) {
+            suggestedWords = suggestions
+            updateStripZonesVisibility()
+            return
+        }
+        dismissInlineRemovalBarSilent()
         clear()
         setRtl(isRtlLanguage)
         val hasLive = hasLiveDictionarySuggestions(suggestions)
@@ -519,6 +589,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun setExternalSuggestionView(view: View?, addCloseButton: Boolean) {
+        if (isAiPolishOverlayActive()) return
+        dismissInlineRemovalBarSilent()
         clear()
         isExternalSuggestionVisible = true
 
@@ -660,7 +732,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             hasLiveDictionarySuggestions(suggestedWords) &&
             !predictionsCollapsedByUser &&
             !isExternalSuggestionVisible &&
-            !isToolsPanelOpen
+            !isToolsPanelOpen &&
+            !isAiPolishOverlayActive() &&
+            !isInlineRemovalBarVisible()
         ) {
             layoutSuggestionsInCenterSlot()
         }
@@ -748,41 +822,32 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun onLongClickSuggestion(wordView: TextView): Boolean {
-        var showIcon = true
-        if (wordView.tag is Int) {
-            val index = wordView.tag as Int
-            val type = suggestedWords.getInfo(index).mSourceDict
-            if (type == Dictionary.DICTIONARY_USER_TYPED || type == Dictionary.DICTIONARY_HARDCODED)
-                showIcon = false
+    internal fun isRemovableSuggestion(info: SuggestedWordInfo): Boolean {
+        if (info.mWord.isBlank()) return false
+        if (info.isKindOf(SuggestedWordInfo.KIND_TYPED) ||
+            info.isKindOf(SuggestedWordInfo.KIND_HARDCODED) ||
+            info.isKindOf(SuggestedWordInfo.KIND_APP_DEFINED)
+        ) {
+            return false
         }
-        if (showIcon) {
-            val icon = KeyboardIconsSet.instance.getNewDrawable(KeyboardIconsSet.NAME_BIN, context)!!
-            Settings.getValues().mColors.setColor(icon, ColorType.REMOVE_SUGGESTION_ICON)
-            val w = icon.intrinsicWidth
-            val h = icon.intrinsicHeight
-            wordView.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-            wordView.ellipsize = TextUtils.TruncateAt.END
-            val downOk = AtomicBoolean(false)
-            wordView.setOnTouchListener { _, motionEvent ->
-                if (motionEvent.action == MotionEvent.ACTION_UP && downOk.get()) {
-                    val x = motionEvent.x
-                    val y = motionEvent.y
-                    if (0 < x && x < w && 0 < y && y < h) {
-                        removeSuggestion(wordView)
-                        wordView.cancelLongPress()
-                        wordView.isPressed = false
-                        return@setOnTouchListener true
-                    }
-                } else if (motionEvent.action == MotionEvent.ACTION_DOWN) {
-                    val x = motionEvent.x
-                    val y = motionEvent.y
-                    if (0 < x && x < w && 0 < y && y < h) {
-                        downOk.set(true)
-                    }
-                }
-                false
+        val dict = info.mSourceDict
+        if (dict == Dictionary.DICTIONARY_USER_TYPED ||
+            dict == Dictionary.DICTIONARY_HARDCODED ||
+            dict == Dictionary.DICTIONARY_APPLICATION_DEFINED
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun onLongClickSuggestion(wordView: TextView): Boolean {
+        val index = wordView.tag as? Int
+        if (index != null && index in 0 until suggestedWords.size() && !suggestedWords.isPunctuationSuggestions()) {
+            val info = suggestedWords.getInfo(index)
+            if (isRemovableSuggestion(info)) {
+                dismissMoreSuggestionsPanel()
+                showInlineRemovalBar(info.mWord)
+                return true
             }
         }
         if (DebugFlags.DEBUG_ENABLED && (isShowingMoreSuggestionPanel || !showMoreSuggestions())) {
@@ -790,6 +855,147 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             return true
         }
         return showMoreSuggestions()
+    }
+
+    private fun showInlineRemovalBar(word: String) {
+        dismissInlineRemovalBarSilent()
+        pendingRemovalWord = word
+
+        val colors = Settings.getValues().mColors
+        val compact = isCompactWidthMode()
+        val density = resources.displayMetrics.density
+        val isHighContrast = (colors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val stripBg = colors.get(ColorType.STRIP_BACKGROUND)
+        val labelColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(
+            preferred = colors.get(ColorType.SUGGESTED_WORD),
+            surfaceColor = stripBg,
+        )
+        val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+        val badgeColor = colors.getToolbarIconBadgeColor()
+            ?: if (isHighContrast) colors.get(ColorType.KEY_BACKGROUND) else ColorUtils.setAlphaComponent(labelColor, 28)
+
+        val confirmBgColor = if (isHighContrast) badgeColor else ColorUtils.setAlphaComponent(accentColor, 0xFF)
+        val confirmTextColor = if (isHighContrast) {
+            KeyboardOverflowPanelView.resolveContrastSafeTextColor(accentColor, badgeColor)
+        } else {
+            KeyboardOverflowPanelView.bestBlackOrWhiteOn(confirmBgColor)
+        }
+        val cancelBgColor = if (isHighContrast) {
+            badgeColor
+        } else {
+            ColorUtils.blendARGB(ColorUtils.setAlphaComponent(stripBg, 0xFF), labelColor, 0.14f)
+        }
+        val cancelTextColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(labelColor, cancelBgColor)
+
+        val textSp = if (compact) 11.5f else 12.5f
+        val pillPadH = (if (compact) 7 else 10).dpToPx(resources)
+        val pillPadV = (if (compact) 3 else 4).dpToPx(resources)
+        val pillHeight = (if (compact) 26 else 30).dpToPx(resources)
+        val pillGap = (if (compact) 4 else 6).dpToPx(resources)
+        val cornerRadiusPx = 13f * density
+
+        fun makePillBg(fill: Int, strokeColor: Int, strokeDp: Float): StateListDrawable {
+            val strokePx = if (strokeDp > 0f) (strokeDp * density).toInt().coerceAtLeast(1) else 0
+            val pressedFill = if (ColorUtils.calculateLuminance(fill) < 0.35) {
+                ColorUtils.blendARGB(fill, Color.WHITE, 0.18f)
+            } else {
+                ColorUtils.blendARGB(fill, Color.BLACK, 0.14f)
+            }
+            val normal = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerRadiusPx
+                setColor(fill)
+                if (strokePx > 0) setStroke(strokePx, strokeColor)
+            }
+            val pressed = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerRadiusPx
+                setColor(pressedFill)
+                if (strokePx > 0) setStroke(strokePx, strokeColor)
+            }
+            return StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
+            }
+        }
+
+        val bar = LinearLayout(context).apply {
+            id = R.id.kb_inline_removal_bar
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL,
+            )
+            setPadding(2.dpToPx(resources), 0, 2.dpToPx(resources), 0)
+        }
+
+        val promptLabel = TextView(context).apply {
+            id = R.id.kb_inline_removal_label
+            text = context.getString(R.string.kb_remove_suggestion_prompt, word)
+            setTextColor(labelColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = pillGap
+            }
+        }
+
+        val confirmBtn = TextView(context).apply {
+            id = R.id.kb_inline_removal_confirm_btn
+            text = context.getString(R.string.kb_remove_suggestion_confirm)
+            setTextColor(confirmTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(pillPadH, pillPadV, pillPadH, pillPadV)
+            background = makePillBg(
+                fill = confirmBgColor,
+                strokeColor = if (isHighContrast) confirmTextColor else Color.TRANSPARENT,
+                strokeDp = if (isHighContrast) 1.2f else 0f,
+            )
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, pillHeight).apply {
+                marginEnd = pillGap
+            }
+            setOnClickListener { btn ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
+                dismissInlineRemovalBarSilent()
+                removeSuggestionByWord(word)
+            }
+        }
+
+        val cancelBtn = TextView(context).apply {
+            id = R.id.kb_inline_removal_cancel_btn
+            text = context.getString(R.string.kb_remove_suggestion_cancel)
+            setTextColor(cancelTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(pillPadH, pillPadV, pillPadH, pillPadV)
+            background = makePillBg(
+                fill = cancelBgColor,
+                strokeColor = if (isHighContrast) cancelTextColor else Color.TRANSPARENT,
+                strokeDp = if (isHighContrast) 1f else 0f,
+            )
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, pillHeight)
+            setOnClickListener { btn ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
+                dismissInlineRemovalBar()
+            }
+        }
+
+        bar.addView(promptLabel)
+        bar.addView(confirmBtn)
+        bar.addView(cancelBtn)
+        commandCenterSlot.addView(bar)
+        inlineRemovalBar = bar
+        updateStripZonesVisibility()
     }
 
     private fun showMoreSuggestions(): Boolean {
@@ -820,16 +1026,19 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         KeyboardSwitcher.getInstance().showToast(text, true)
     }
 
-    private fun removeSuggestion(wordView: TextView) {
-        val word = wordView.text.toString()
-        listener.removeSuggestion(word)
+    private fun removeSuggestionByWord(word: String) {
+        if (::listener.isInitialized) {
+            listener.removeSuggestion(word)
+        }
         moreSuggestionsView.dismissPopupKeysPanel()
         val suggestedWordInfos = ArrayList<SuggestedWordInfo>()
         for (i in 0..<suggestedWords.size()) {
             val info = suggestedWords.getInfo(i)
-            if (info.word != word) suggestedWordInfos.add(info)
+            if (!info.word.equals(word, ignoreCase = true) || info.isKindOf(SuggestedWordInfo.KIND_TYPED)) {
+                suggestedWordInfos.add(info)
+            }
         }
-        suggestedWords.mRawSuggestions?.removeFirst { it.word == word }
+        suggestedWords.mRawSuggestions?.removeFirst { it.word.equals(word, ignoreCase = true) }
 
         val newSuggestedWords = SuggestedWords(
             suggestedWordInfos, suggestedWords.mRawSuggestions, suggestedWords.typedWordInfo, suggestedWords.mTypedWordValid,

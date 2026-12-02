@@ -57,11 +57,12 @@ class K24AKeyboardPolishTest {
     }
 
     @Test
-    fun `KeyboardOverflowToolsRegistry exposes exact 9 K2_4A default tools without incognito or numpad`() {
+    fun `KeyboardOverflowToolsRegistry exposes exact 11 K2_5 default tools without incognito or numpad`() {
         val tools = KeyboardOverflowToolsRegistry.getDefaultTools()
-        assertEquals(10, tools.size)
+        assertEquals(11, tools.size)
         assertEquals(
             listOf(
+                "ai_polish",
                 "one_handed",
                 "split",
                 "floating",

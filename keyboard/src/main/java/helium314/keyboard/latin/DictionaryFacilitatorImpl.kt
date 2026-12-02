@@ -9,6 +9,7 @@ import android.Manifest
 import android.content.Context
 import android.provider.UserDictionary
 import android.util.LruCache
+import com.yeshua.rhemacadence.keyboard.ContractionRanker
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.emoji.SupportedEmojis
@@ -34,6 +35,7 @@ import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.SettingsValuesForSuggestion
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.InputTypeUtils
 import helium314.keyboard.latin.utils.JniUtils
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.SubtypeSettings
@@ -44,7 +46,9 @@ import helium314.keyboard.latin.utils.prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -96,6 +100,9 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     @Volatile
     private var lastSubDictError: String? = null
 
+    @Volatile
+    private var lastUsedEmojiDict: Boolean? = null
+
     private val activeMainDictLoads = AtomicInteger(0)
     private val loadGeneration = AtomicLong(0L)
 
@@ -146,6 +153,10 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         ) {
             return false
         }
+        val wantEmoji = Settings.getValues()?.mSuggestEmojis ?: Defaults.PREF_SUGGEST_EMOJIS
+        if (lastUsedEmojiDict != null && lastUsedEmojiDict != wantEmoji) {
+            return false
+        }
         val dictGroup = dictionaryGroups[0] // settings are the same for all groups
         return contacts == dictGroup.hasDict(Dictionary.TYPE_CONTACTS)
                 && apps == dictGroup.hasDict(Dictionary.TYPE_APPS)
@@ -179,8 +190,12 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 Dictionary.TYPE_CONTACTS else null
         )
 
+        val wantEmoji = Settings.getValues()?.mSuggestEmojis ?: Defaults.PREF_SUGGEST_EMOJIS
+        val forceReloadMain = forceReloadMainDictionary || (lastUsedEmojiDict != null && lastUsedEmojiDict != wantEmoji)
+
         val (newDictionaryGroups, existingDictsToCleanup) =
-            getNewDictGroupsAndDictsToCleanup(locales, subDictTypesToUse, forceReloadMainDictionary, dictNamePrefix, context)
+            getNewDictGroupsAndDictsToCleanup(locales, subDictTypesToUse, forceReloadMain, dictNamePrefix, context)
+        lastUsedEmojiDict = wantEmoji
 
         // Replace Dictionaries.
         val oldDictionaryGroups: List<DictionaryGroup>
@@ -346,6 +361,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         val dictionaryGroupsToClose: List<DictionaryGroup>
         synchronized(this) {
             loadGeneration.incrementAndGet()
+            lastUsedEmojiDict = null
             dictionaryGroupsToClose = dictionaryGroups
             dictionaryGroups = listOf(DictionaryGroup())
         }
@@ -622,8 +638,55 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         }
 
         includeAtLeastTwoWordSuggestions(suggestionResults, suggestionsArray, composedData.mTypedWord)
+        promoteContractionIfEligible(suggestionResults, composedData)
 
         return suggestionResults
+    }
+
+    private fun isContractionAllowedForCurrentEditor(): Boolean {
+        val sv = Settings.getValues() ?: return true
+        val attrs = sv.mInputAttributes
+        if (attrs.mNoLearning || attrs.mIsPasswordField || !attrs.mIsGeneralTextInput) {
+            return false
+        }
+        if (InputTypeUtils.isUriOrEmailType(attrs.mInputType)) {
+            return false
+        }
+        return true
+    }
+
+    private fun promoteContractionIfEligible(
+        suggestionResults: SuggestionResults,
+        composedData: ComposedData,
+    ) {
+        if (composedData.mIsBatchMode) return
+        val typedWord = composedData.mTypedWord
+        if (typedWord.isEmpty()) return
+        val locale = mainLocale
+        if (!locale.language.equals("en", ignoreCase = true)) return
+        if (!isContractionAllowedForCurrentEditor()) return
+
+        val contraction = ContractionRanker.suggest(typedWord, locale) ?: return
+        if (isBlacklisted(contraction)) return
+
+        suggestionResults.removeIf { it.mWord == contraction }
+        suggestionResults.mRawSuggestions?.removeAll { it.mWord == contraction }
+
+        val topScore = suggestionResults.firstOrNull()?.mScore ?: 0
+        val boostedScore = maxOf(topScore + 1000, ContractionRanker.CONTRACTION_PROMOTED_SCORE)
+        val sourceDict = dictionaryGroups.firstOrNull()?.getDict(Dictionary.TYPE_MAIN)
+            ?: Dictionary.DICTIONARY_USER_SHORTCUT
+        val promoted = SuggestedWordInfo(
+            contraction,
+            "",
+            boostedScore,
+            SuggestedWordInfo.KIND_CORRECTION or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+            sourceDict,
+            SuggestedWordInfo.NOT_AN_INDEX,
+            SuggestedWordInfo.NOT_A_CONFIDENCE,
+        )
+        suggestionResults.add(promoted)
+        suggestionResults.mRawSuggestions?.add(promoted)
     }
 
     private fun getSuggestions(
@@ -663,7 +726,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 if (word.length == 1 && info.mSourceDict.mDictType == Dictionary.TYPE_EMOJI && !StringUtils.mightBeEmoji(word[0].code))
                     continue
 
-                suggestions.add(info)
+                suggestions.add(sanitizeEmojiSuggestionInfo(info))
             }
         }
         return suggestions
@@ -691,6 +754,23 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     }
 
     private fun isBlacklisted(word: String): Boolean = dictionaryGroups.any { it.isBlacklisted(word) }
+
+    internal fun isWordBlacklisted(word: String): Boolean = isBlacklisted(word)
+
+    internal fun removeFromBlacklistForTest(word: String) {
+        dictionaryGroups.forEach { it.removeFromBlacklist(word) }
+    }
+
+    internal fun awaitBlacklistPersistenceForTest() {
+        dictionaryGroups.forEach { it.awaitBlacklistPersistenceForTest() }
+    }
+
+    internal fun configureForUnitTest(locale: Locale, mainDict: Dictionary?, context: Context?) {
+        synchronized(this) {
+            dictionaryGroups = listOf(DictionaryGroup(locale, mainDict, emptyMap(), context))
+            lastMainDictStatus = if (mainDict?.isInitialized == true) MainDictStatus.LOADED else MainDictStatus.UNKNOWN
+        }
+    }
 
     override fun removeWord(word: String) {
         for (dictionaryGroup in dictionaryGroups) {
@@ -815,6 +895,35 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
         private fun isEmojiOrTypedWord(info: SuggestedWordInfo, typedWord: String): Boolean =
             info.isEmoji || info.word.compareTo(typedWord, true) == 0
+
+        /**
+         * Ensures emoji suggestions from [Dictionary.TYPE_EMOJI] are NEVER marked appropriate
+         * for auto-correction and cannot trigger Space auto-correct via KIND_SHORTCUT/KIND_WHITELIST.
+         */
+        internal fun sanitizeEmojiSuggestionInfo(info: SuggestedWordInfo): SuggestedWordInfo {
+            if (info.mSourceDict?.mDictType != Dictionary.TYPE_EMOJI) return info
+            val withoutAutoCorrect = info.mKindAndFlags and
+                SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION.inv()
+            val kind = withoutAutoCorrect and 0xFF
+            val safeKindAndFlags = if (
+                kind == SuggestedWordInfo.KIND_SHORTCUT ||
+                kind == SuggestedWordInfo.KIND_WHITELIST
+            ) {
+                (withoutAutoCorrect and 0xFF.inv()) or SuggestedWordInfo.KIND_CORRECTION
+            } else {
+                withoutAutoCorrect
+            }
+            if (safeKindAndFlags == info.mKindAndFlags) return info
+            return SuggestedWordInfo(
+                info.mWord,
+                info.mPrevWordsContext,
+                info.mScore,
+                safeKindAndFlags,
+                info.mSourceDict,
+                info.mIndexOfTouchPointOfSecondWord,
+                info.mAutoCommitFirstWordConfidence,
+            )
+        }
     }
 }
 
@@ -827,38 +936,24 @@ private class DictionaryGroup(
 ) {
     private val subDicts: ConcurrentHashMap<String, ExpandableBinaryDictionary> = ConcurrentHashMap(subDicts)
 
-    /** Removes a word from all dictionaries in this group. If the word is in a read-only dictionary, it is blacklisted. */
+    /** Removes a word from all dynamic dictionaries in this group and unconditionally blacklists its lowercased form. */
     fun removeWord(word: String) {
-        // remove from user history
-        getSubDict(Dictionary.TYPE_USER_HISTORY)?.removeUnigramEntryDynamically(word)
-
-        // and from personal dictionary
-        getSubDict(Dictionary.TYPE_USER)?.removeUnigramEntryDynamically(word)
-
-        val contactsDict = getSubDict(Dictionary.TYPE_CONTACTS)
-        if (contactsDict != null && contactsDict.isInDictionary(word)) {
-            contactsDict.removeUnigramEntryDynamically(word) // will be gone until next reload of dict
-            addToBlacklist(word)
-            return
+        if (word.isBlank()) return
+        val normalized = normalizeWord(word)
+        val dynamicTypes = arrayOf(
+            Dictionary.TYPE_USER_HISTORY,
+            Dictionary.TYPE_USER,
+            Dictionary.TYPE_CONTACTS,
+            Dictionary.TYPE_APPS,
+        )
+        for (dictType in dynamicTypes) {
+            val subDict = getSubDict(dictType) ?: continue
+            subDict.removeUnigramEntryDynamically(word)
+            if (normalized != word) {
+                subDict.removeUnigramEntryDynamically(normalized)
+            }
         }
-
-        val appsDict = getSubDict(Dictionary.TYPE_APPS)
-        if (appsDict != null && appsDict.isInDictionary(word)) {
-            appsDict.removeUnigramEntryDynamically(word) // will be gone until next reload of dict
-            addToBlacklist(word)
-            return
-        }
-
-        val mainDict = mainDict ?: return
-        if (mainDict.isValidWord(word)) {
-            addToBlacklist(word)
-            return
-        }
-
-        val lowercase = word.lowercase(locale)
-        if (getDict(Dictionary.TYPE_MAIN)!!.isValidWord(lowercase)) {
-            addToBlacklist(lowercase)
-        }
+        addToBlacklist(normalized)
     }
 
     // --------------- Confidence for multilingual typing -------------------
@@ -901,6 +996,14 @@ private class DictionaryGroup(
     // --------------- Blacklist -------------------
 
     private val scope = CoroutineScope(Dispatchers.IO)
+    private val blacklistFileLock = Any()
+    private val pendingBlacklistWriteJobs = ConcurrentHashMap.newKeySet<Job>()
+
+    private fun effectiveLocale(): Locale =
+        if (locale.language.isNotEmpty()) locale else Locale.ROOT
+
+    private fun normalizeWord(word: String): String =
+        word.trim().lowercase(effectiveLocale())
 
     // words cannot be (permanently) removed from some dictionaries, so we use a blacklist for "removing" words
     private val blacklistFile = context?.let { ctx ->
@@ -913,45 +1016,71 @@ private class DictionaryGroup(
         }.getOrNull()
     }
 
-    private val blacklist = hashSetOf<String>().apply {
-        if (blacklistFile?.isFile != true) return@apply
-        scope.launch {
-            synchronized(this) {
-                try {
-                    addAll(blacklistFile.readLines())
-                } catch (e: IOException) {
-                    Log.e(TAG, "Exception while trying to read blacklist from ${blacklistFile.name}", e)
+    private val blacklist: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
+        val file = blacklistFile ?: return@apply
+        if (!file.isFile) return@apply
+        synchronized(blacklistFileLock) {
+            try {
+                file.readLines().forEach { line ->
+                    val normalized = normalizeWord(line)
+                    if (normalized.isNotEmpty()) {
+                        add(normalized)
+                    }
                 }
+            } catch (e: IOException) {
+                Log.e(TAG, "Exception while trying to read blacklist from ${file.name}", e)
             }
         }
     }
 
-    fun isBlacklisted(word: String) = blacklist.contains(word)
+    fun isBlacklisted(word: String): Boolean {
+        if (word.isBlank()) return false
+        return blacklist.contains(normalizeWord(word))
+    }
 
     fun addToBlacklist(word: String) {
-        if (!blacklist.add(word) || blacklistFile == null) return
-        scope.launch {
-            synchronized(this) {
-                try {
-                    if (blacklistFile.isDirectory) blacklistFile.delete()
-                    blacklistFile.appendText("$word\n")
-                } catch (e: IOException) {
-                    Log.e(TAG, "Exception while trying to add word \"$word\" to blacklist ${blacklistFile.name}", e)
-                }
-            }
-        }
+        val normalized = normalizeWord(word)
+        if (normalized.isEmpty()) return
+        if (!blacklist.add(normalized) || blacklistFile == null) return
+        persistBlacklistAsync()
     }
 
     fun removeFromBlacklist(word: String) {
-        if (!blacklist.remove(word) || blacklistFile == null) return
-        scope.launch {
-            synchronized(this) {
+        val normalized = normalizeWord(word)
+        val removedNorm = normalized.isNotEmpty() && blacklist.remove(normalized)
+        val removedExact = blacklist.remove(word)
+        if ((!removedNorm && !removedExact) || blacklistFile == null) return
+        persistBlacklistAsync()
+    }
+
+    private fun persistBlacklistAsync() {
+        val file = blacklistFile ?: return
+        val job = scope.launch {
+            synchronized(blacklistFileLock) {
                 try {
-                    val newLines = blacklistFile.readLines().filterNot { it == word }
-                    blacklistFile.writeText(newLines.joinToString("\n"))
+                    if (file.isDirectory) file.delete()
+                    file.parentFile?.mkdirs()
+                    val snapshot = blacklist.toList().sorted()
+                    if (snapshot.isEmpty()) {
+                        file.writeText("")
+                    } else {
+                        file.writeText(snapshot.joinToString("\n") + "\n")
+                    }
                 } catch (e: IOException) {
-                    Log.e(TAG, "Exception while trying to remove word \"$word\" to blacklist ${blacklistFile.name}", e)
+                    Log.e(TAG, "Exception while trying to persist blacklist ${file.name}", e)
                 }
+            }
+        }
+        pendingBlacklistWriteJobs.add(job)
+        job.invokeOnCompletion { pendingBlacklistWriteJobs.remove(job) }
+    }
+
+    fun awaitBlacklistPersistenceForTest() {
+        runBlocking {
+            while (true) {
+                val jobs = pendingBlacklistWriteJobs.toList()
+                if (jobs.isEmpty()) break
+                jobs.forEach { it.join() }
             }
         }
     }

@@ -361,7 +361,8 @@ public final class RichInputConnection implements PrivateCommandPerformer {
 
     @Nullable
     public CharSequence getSelectedText(final int flags) {
-        return isConnected() ?  mIC.getSelectedText(flags) : null;
+        mIC = mParent.getCurrentInputConnection();
+        return isConnected() ? mIC.getSelectedText(flags) : null;
     }
 
     public boolean canDeleteCharacters() {
@@ -593,6 +594,39 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             mIC.deleteSurroundingText(beforeLength, 0);
         }
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
+    }
+
+    /**
+     * Deletes surrounding text around the cursor, commits [replacement], and refreshes the
+     * internal text cache cleanly inside an active batch edit.
+     */
+    public boolean replaceSurroundingText(final int beforeLength, final int afterLength,
+            @NonNull final CharSequence replacement) {
+        if (DEBUG_BATCH_NESTING) checkBatchEdit();
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected()) {
+            return false;
+        }
+        final int safeBefore = Math.max(0, beforeLength);
+        final int safeAfter = Math.max(0, afterLength);
+        if (safeBefore > 0 || safeAfter > 0) {
+            final boolean deleted = mIC.deleteSurroundingText(safeBefore, safeAfter);
+            if (!deleted) {
+                reloadCursorPosition();
+                reloadTextCache();
+                return false;
+            }
+        }
+        final boolean committed = mIC.commitText(replacement, 1);
+        mComposingText.setLength(0);
+        if (mExpectedSelStart != INVALID_CURSOR_POSITION) {
+            final int actualBefore = Math.min(safeBefore, mExpectedSelStart);
+            mExpectedSelStart = Math.max(0, mExpectedSelStart - actualBefore) + replacement.length();
+            mExpectedSelEnd = mExpectedSelStart;
+        }
+        reloadCursorPosition();
+        reloadTextCache();
+        return committed;
     }
 
     public void performEditorAction(final int actionId) {

@@ -31,6 +31,7 @@ import helium314.keyboard.latin.utils.ToolbarKey
 object ToolbarDragSwapHelper {
 
     fun toolbarKeyForToolId(toolId: String): ToolbarKey? = when (toolId) {
+        "ai_polish" -> ToolbarKey.AI_POLISH
         "one_handed" -> ToolbarKey.ONE_HANDED
         "split" -> ToolbarKey.SPLIT
         "floating" -> ToolbarKey.FLOATING
