@@ -277,6 +277,11 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         mPrefs.unregisterOnSharedPreferenceChangeListener(this);
     }
 
+    private static boolean isAlphaOnlyPref(@Nullable String key) {
+        return PREF_FLOATING_ALPHA_PERCENT.equals(key)
+                || PREF_TRANSPARENCY_STYLE.equals(key);
+    }
+
     private static boolean isGeometryOnlyPref(@Nullable String key) {
         if (key == null) return false;
         return key.startsWith(PREF_KEYBOARD_HEIGHT_SCALE_PREFIX)
@@ -284,9 +289,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
                 || key.startsWith(PREF_FLOATING_WIDTH_PREFIX)
                 || key.startsWith(PREF_FULL_FLOAT_WIDTH_PREFIX)
                 || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX)
-                || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX)
-                || PREF_FLOATING_ALPHA_PERCENT.equals(key)
-                || PREF_TRANSPARENCY_STYLE.equals(key);
+                || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX);
     }
 
     @Override
@@ -306,6 +309,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
             }
         }
         boolean shouldInvalidateTheme = false;
+        boolean alphaOnly = isAlphaOnlyPref(key);
         boolean geometryOnly = isGeometryOnlyPref(key);
         mSettingsValuesLock.lock();
         try {
@@ -326,7 +330,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
             try {
                 final helium314.keyboard.keyboard.KeyboardSwitcher switcher =
                         helium314.keyboard.keyboard.KeyboardSwitcher.getInstance();
-                if (switcher.isShowingResizeOverlay() && geometryOnly) {
+                if (switcher.isShowingResizeOverlay() && alphaOnly) {
+                    switcher.applyGlassAlphaInPlace();
+                } else if (switcher.isShowingResizeOverlay() && geometryOnly) {
                     switcher.reloadKeyboardInPlace();
                 } else {
                     switcher.setThemeNeedsReload();

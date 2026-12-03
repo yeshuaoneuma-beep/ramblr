@@ -16,7 +16,7 @@ import helium314.keyboard.latin.utils.defaultToolbarPref
  * preserving K2.1 suggestions/autocorrect policies and subsequent user edits.
  */
 object KeyboardPrefsMigration {
-    const val CURRENT_MIGRATION_VERSION = 5
+    const val CURRENT_MIGRATION_VERSION = 6
 
     fun migrateIfNeeded(context: Context) {
         DictionaryInfoUtils.refreshExtractedBundledDictsIfNeeded(context)
@@ -30,12 +30,18 @@ object KeyboardPrefsMigration {
                 migrateV2ToV3(context)
                 migrateV3ToV4(context)
                 migrateV4ToV5(context)
+                migrateV5ToV6(context)
             }
             3 -> {
                 migrateV3ToV4(context)
                 migrateV4ToV5(context)
+                migrateV5ToV6(context)
             }
-            4 -> migrateV4ToV5(context)
+            4 -> {
+                migrateV4ToV5(context)
+                migrateV5ToV6(context)
+            }
+            5 -> migrateV5ToV6(context)
             else -> applyK2Defaults(context)
         }
     }
@@ -68,6 +74,17 @@ object KeyboardPrefsMigration {
         }
         prefs.edit {
             staleOneHandedScaleKeys.forEach { remove(it) }
+            putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 5)
+        }
+    }
+
+    private fun migrateV5ToV6(context: Context) {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val currentRetention = prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, 10)
+        prefs.edit {
+            if (!prefs.contains(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME) || currentRetention == 10) {
+                putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
+            }
             putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION)
         }
     }
@@ -97,7 +114,8 @@ object KeyboardPrefsMigration {
             putBoolean(Settings.PREF_AUTO_HIDE_TOOLBAR, true)
             putString(Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
 
-            // Preserve K2.1 suggestions & autocorrect policy.
+            // Preserve K2.1 suggestions & autocorrect policy and non-vanishing clipboard retention.
+            putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
             putBoolean(Settings.PREF_SHOW_SUGGESTIONS, true)
             putBoolean(Settings.PREF_AUTO_CORRECTION, true)
             putBoolean(Settings.PREF_MORE_AUTO_CORRECTION, Defaults.PREF_MORE_AUTO_CORRECTION)

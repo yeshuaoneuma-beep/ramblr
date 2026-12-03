@@ -192,6 +192,9 @@ public class KeyboardView extends View {
         } finally {
             keyboardViewAttr.recycle();
         }
+        if (mOffscreenBuffer != null) {
+            mOffscreenBuffer.eraseColor(Color.TRANSPARENT);
+        }
         invalidateAllKeys();
     }
 

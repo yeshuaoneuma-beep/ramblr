@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.edit
+import androidx.core.view.inputmethod.EditorInfoCompat
 import helium314.keyboard.accessibility.AccessibilityUtils
 import helium314.keyboard.event.Event
 import helium314.keyboard.keyboard.KeyboardSwitcher
@@ -297,13 +298,15 @@ class K24DTactileGlassAndModesTest {
         val textTv = textChip!!.findViewById<TextView>(R.id.clipboard_suggestion_text)
         assertEquals("Bubu", textTv.text.toString())
 
-        // Image clip whose URI cannot be decoded into a thumbnail must STILL render Paste chip (no null kill)
+        // Image clip whose URI cannot be decoded into a thumbnail must STILL render Paste chip in image-accepting editor (no null kill)
+        val imageEditorInfo = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+        EditorInfoCompat.setContentMimeTypes(imageEditorInfo, arrayOf("image/*"))
         val fakeUri = Uri.parse("content://com.example.nonexistent/screenshots/shot1.png")
         val imageClip = ClipData(ClipDescription("screenshot", arrayOf("image/png")), ClipData.Item(fakeUri))
         clipboard.setPrimaryClip(imageClip)
         manager.onPrimaryClipChanged()
         shadowOf(Looper.getMainLooper()).idle()
-        val imageChip = manager.getClipboardSuggestionView(editorInfo, parent)
+        val imageChip = manager.getClipboardSuggestionView(imageEditorInfo, parent)
         assertNotNull("Image clip must fall back to icon + Paste instead of returning null", imageChip)
         assertEquals(
             context.getString(R.string.kb_paste_label),

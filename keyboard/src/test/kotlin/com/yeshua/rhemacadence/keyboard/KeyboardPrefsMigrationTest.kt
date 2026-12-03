@@ -94,7 +94,7 @@ class KeyboardPrefsMigrationTest {
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
         assertEquals(KeyboardPrefsMigration.CURRENT_MIGRATION_VERSION, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
-        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(6, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.getBoolean(Settings.PREF_SHOW_HINTS, true))
         assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), getEnabledToolbarKeys(prefs))
 
@@ -119,7 +119,7 @@ class KeyboardPrefsMigrationTest {
 
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
-        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(6, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.contains("floating_width_portrait"))
         assertFalse(prefs.contains("floating_height_landscape"))
         assertEquals(OneUiThemeMode.DARK, KeyboardSettingsController.getThemeMode(context))
@@ -140,11 +140,36 @@ class KeyboardPrefsMigrationTest {
 
         KeyboardPrefsMigration.migrateIfNeeded(context)
 
-        assertEquals(5, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(6, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
         assertFalse(prefs.contains("one_handed_mode_scale_false_false_false"))
         assertFalse(prefs.contains("one_handed_mode_scale_true_false_false"))
         assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(context))
         assertEquals(70, prefs.getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, 100))
+    }
+
+    @Test
+    fun `incremental v5 to v6 migration upgrades legacy 10-minute clipboard retention to 0 while preserving custom retention`() {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit()
+            .putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 5)
+            .putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, 10)
+            .commit()
+
+        KeyboardPrefsMigration.migrateIfNeeded(context)
+
+        assertEquals(6, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(0, prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, -1))
+
+        // Custom retention (e.g. 60 min) must NOT be clobbered
+        prefs.edit()
+            .putInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 5)
+            .putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, 60)
+            .commit()
+
+        KeyboardPrefsMigration.migrateIfNeeded(context)
+
+        assertEquals(6, prefs.getInt(Settings.PREF_RHEMA_KB_MIGRATION_VERSION, 0))
+        assertEquals(60, prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, -1))
     }
 
     @Test

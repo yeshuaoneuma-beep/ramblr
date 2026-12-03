@@ -211,6 +211,14 @@ object KeyboardSettingsPolicy {
         else -> "Long (0.5 seconds)"
     }
 
+    fun clipboardRetentionLabel(minutes: Int): String = when {
+        minutes <= 0 || minutes == 121 -> "Keep until cleared"
+        minutes == 60 -> "1 hour"
+        minutes == 1440 -> "24 hours"
+        minutes == 10080 -> "7 days"
+        else -> "$minutes minutes"
+    }
+
     fun portraitModeLabel(mode: PortraitKeyboardMode): String = when (mode) {
         PortraitKeyboardMode.STANDARD -> "Standard keyboard"
         PortraitKeyboardMode.ONE_HANDED -> "One-handed keyboard"
@@ -586,6 +594,11 @@ object KeyboardSettingsPickers {
     data class FloatingPreviewHandle(
         val container: FrameLayout,
         val updateAlpha: (Int) -> Unit,
+    )
+
+    data class StyleSelectorHandle(
+        val container: LinearLayout,
+        val setSelectedSilently: (KeyboardTransparencyStyle) -> Unit,
     )
 
     private fun leadingIconView(context: Context, @DrawableRes iconRes: Int): ImageView =
@@ -1864,11 +1877,11 @@ object KeyboardSettingsPickers {
         return container
     }
 
-    fun buildThreePillStyleSelector(
+    fun buildThreePillStyleSelectorWithHandle(
         context: Context,
         selected: KeyboardTransparencyStyle,
         onSelect: (KeyboardTransparencyStyle) -> Unit,
-    ): LinearLayout {
+    ): StyleSelectorHandle {
         val container = LinearLayout(context).apply {
             tag = KeyboardSettingsActivity.TAG_SIZE_TRANSPARENCY_STYLE_SELECTOR
             orientation = LinearLayout.HORIZONTAL
@@ -1929,8 +1942,21 @@ object KeyboardSettingsPickers {
             container.addView(tv)
         }
         applySelection(selected)
-        return container
+        return StyleSelectorHandle(
+            container = container,
+            setSelectedSilently = ::applySelection,
+        )
     }
+
+    fun buildThreePillStyleSelector(
+        context: Context,
+        selected: KeyboardTransparencyStyle,
+        onSelect: (KeyboardTransparencyStyle) -> Unit,
+    ): LinearLayout = buildThreePillStyleSelectorWithHandle(
+        context = context,
+        selected = selected,
+        onSelect = onSelect,
+    ).container
 
     fun buildKeyCapStyleChip(
         context: Context,

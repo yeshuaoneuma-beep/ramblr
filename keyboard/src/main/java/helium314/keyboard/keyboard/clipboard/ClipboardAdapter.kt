@@ -45,8 +45,76 @@ class ClipboardAdapter(
     var itemTypeFace: Typeface? = null
     var itemTextColor = 0
     var itemTextSize = 0f
+
+    val selectedIds: MutableSet<Long> = linkedSetOf()
+    var onSelectionChanged: (() -> Unit)? = null
+
     var isPinEditMode = false
+        set(value) {
+            field = value
+            if (value) {
+                isDeleteMode = false
+                selectedIds.clear()
+            }
+        }
+
     var isDeleteMode = false
+        set(value) {
+            field = value
+            if (value) {
+                isPinEditMode = false
+                selectedIds.clear()
+            } else {
+                selectedIds.clear()
+            }
+        }
+
+    fun getUnpinnedIds(): List<Long> {
+        val manager = clipboardHistoryManager ?: return emptyList()
+        val count = manager.getHistorySize()
+        val ids = ArrayList<Long>(count)
+        for (i in 0 until count) {
+            val entry = manager.getHistoryEntry(i)
+            if (entry != null && !entry.isPinned) {
+                ids.add(entry.id)
+            }
+        }
+        return ids
+    }
+
+    fun areAllUnpinnedSelected(): Boolean {
+        val unpinned = getUnpinnedIds()
+        return unpinned.isNotEmpty() && selectedIds.containsAll(unpinned)
+    }
+
+    fun toggleSelection(id: Long) {
+        val entry = clipboardHistoryManager?.getHistoryEntryContent(id) ?: return
+        if (entry.isPinned) return
+        if (!selectedIds.add(id)) {
+            selectedIds.remove(id)
+        }
+        onSelectionChanged?.invoke()
+        notifyDataSetChanged()
+    }
+
+    fun toggleSelectAllUnpinned() {
+        val unpinned = getUnpinnedIds()
+        if (unpinned.isEmpty()) {
+            selectedIds.clear()
+        } else if (selectedIds.containsAll(unpinned)) {
+            selectedIds.clear()
+        } else {
+            selectedIds.clear()
+            selectedIds.addAll(unpinned)
+        }
+        onSelectionChanged?.invoke()
+        notifyDataSetChanged()
+    }
+
+    fun pruneSelection() {
+        val unpinnedSet = getUnpinnedIds().toHashSet()
+        selectedIds.retainAll(unpinnedSet)
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(parent.context)
@@ -66,6 +134,7 @@ class ClipboardAdapter(
         view: View,
     ) : RecyclerView.ViewHolder(view), View.OnClickListener, View.OnTouchListener, View.OnLongClickListener {
 
+        private val selectCheckboxView: ImageView
         private val pinnedIconView: ImageView
         private val contentTextView: TextView
         private val contentImageView: ImageView
@@ -76,6 +145,9 @@ class ClipboardAdapter(
                 setOnTouchListener(this@ViewHolder)
                 setOnLongClickListener(this@ViewHolder)
                 isHapticFeedbackEnabled = false
+            }
+            selectCheckboxView = view.findViewById<ImageView>(R.id.kb_clipboard_select_checkbox).apply {
+                visibility = View.GONE
             }
             pinnedIconView = view.findViewById<ImageView>(R.id.clipboard_entry_pinned_icon).apply {
                 visibility = View.GONE
@@ -106,6 +178,7 @@ class ClipboardAdapter(
                 pinEditMode = isPinEditMode,
                 deleteMode = isDeleteMode,
                 canRemove = true,
+                isSelectedForDelete = false,
             )
         }
 
@@ -131,7 +204,15 @@ class ClipboardAdapter(
             } else {
                 contentTextView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             }
-            val canRemove = clipboardHistoryManager?.canRemove(position) ?: !historyEntry.isPinned
+            val canRemove = !historyEntry.isPinned
+            val isSelectedForDelete = isDeleteMode && canRemove && (historyEntry.id in selectedIds)
+            if (isDeleteMode && canRemove) {
+                selectCheckboxView.visibility = View.VISIBLE
+                bindSelectCircle(selectCheckboxView, selected = isSelectedForDelete, itemTextColor = itemTextColor)
+            } else {
+                selectCheckboxView.visibility = View.GONE
+            }
+            itemView.isSelected = isSelectedForDelete
             itemView.background = createCardStateBackground(
                 context = itemView.context,
                 colors = colors,
@@ -139,6 +220,7 @@ class ClipboardAdapter(
                 pinEditMode = isPinEditMode,
                 deleteMode = isDeleteMode,
                 canRemove = canRemove,
+                isSelectedForDelete = isSelectedForDelete,
             )
             itemView.alpha = if (isDeleteMode && !canRemove) 0.55f else 1.0f
         }
@@ -164,10 +246,7 @@ class ClipboardAdapter(
                 return
             }
             if (isDeleteMode) {
-                val pos = bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION && clipboardHistoryManager?.canRemove(pos) == true) {
-                    clipboardHistoryManager?.removeEntry(pos)
-                }
+                toggleSelection(id)
                 return
             }
             keyEventListener.onKeyUp(id)
@@ -175,6 +254,11 @@ class ClipboardAdapter(
 
         override fun onLongClick(view: View): Boolean {
             val id = view.tag as? Long ?: return false
+            if (isDeleteMode) {
+                // Pin & Delete modes are strictly mutually exclusive: long-press in Delete mode NEVER pins.
+                toggleSelection(id)
+                return true
+            }
             AudioAndHapticFeedbackManager.getInstance()
                 .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_LONG_PRESS)
             clipboardHistoryManager?.toggleClipPinned(id)
@@ -186,6 +270,29 @@ class ClipboardAdapter(
     companion object {
         private const val FALLBACK_DARK_CARD_FILL = 0xFF282B31.toInt()
         private const val DELETE_MODE_STROKE = 0xFFEF4444.toInt()
+        const val SELECT_COBALT_COLOR = 0xFF2563EB.toInt()
+
+        internal fun bindSelectCircle(view: ImageView, selected: Boolean, itemTextColor: Int) {
+            val density = view.resources.displayMetrics.density
+            if (selected) {
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(SELECT_COBALT_COLOR)
+                }
+                view.setImageResource(R.drawable.kb_ic_check)
+            } else {
+                val ringColor = ColorUtils.setAlphaComponent(
+                    if (itemTextColor != 0) itemTextColor else Color.WHITE,
+                    160,
+                )
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke((1.5f * density).roundToInt().coerceAtLeast(1), ringColor)
+                }
+                view.setImageDrawable(null)
+            }
+        }
 
         fun createCardBackground(
             context: Context,
@@ -194,6 +301,7 @@ class ClipboardAdapter(
             pinEditMode: Boolean = false,
             deleteMode: Boolean = false,
             canRemove: Boolean = true,
+            isSelectedForDelete: Boolean = false,
         ): GradientDrawable {
             val density = context.resources.displayMetrics.density
             val oneUi = colors as? OneUiKeyboardColors
@@ -216,7 +324,8 @@ class ClipboardAdapter(
                 KeyboardTransparencyStyle.OUTLINED -> {
                     resolvedFill = Color.TRANSPARENT
                     val pair = when {
-                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 220)
+                        isSelectedForDelete -> 1.75f to SELECT_COBALT_COLOR
+                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 180)
                         pinEditMode && isPinned -> 1.5f to accent
                         isPinned -> 1.25f to accent
                         else -> 1.25f to wireframeColor
@@ -227,7 +336,8 @@ class ClipboardAdapter(
                 KeyboardTransparencyStyle.MINIMAL -> {
                     resolvedFill = Color.TRANSPARENT
                     val pair = when {
-                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                        isSelectedForDelete -> 1.75f to SELECT_COBALT_COLOR
+                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 180)
                         pinEditMode && isPinned -> 1.25f to accent
                         else -> 0f to Color.TRANSPARENT
                     }
@@ -239,7 +349,8 @@ class ClipboardAdapter(
                         // 100% Frosted stays opaque even with key borders OFF.
                         resolvedFill = opaqueFill
                         val pair = when {
-                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            isSelectedForDelete -> 1.75f to SELECT_COBALT_COLOR
+                            deleteMode && canRemove -> 1.15f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 160)
                             pinEditMode && isPinned -> 1.5f to accent
                             isPinned -> 1.15f to ColorUtils.setAlphaComponent(accent, 140)
                             else -> 1f to baseBorder
@@ -249,7 +360,8 @@ class ClipboardAdapter(
                     } else if (glassAlpha <= 0) {
                         resolvedFill = Color.TRANSPARENT
                         val pair = when {
-                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            isSelectedForDelete -> 1.75f to SELECT_COBALT_COLOR
+                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 180)
                             pinEditMode && isPinned -> 1.25f to accent
                             else -> 0f to Color.TRANSPARENT
                         }
@@ -260,7 +372,8 @@ class ClipboardAdapter(
                         resolvedFill = ColorUtils.setAlphaComponent(opaqueFill, scaledAlpha)
                         val rimAlpha = ((glassAlpha / 25f).coerceIn(0f, 1f) * 150f).roundToInt()
                         val pair = when {
-                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            isSelectedForDelete -> 1.75f to SELECT_COBALT_COLOR
+                            deleteMode && canRemove -> 1.15f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 160)
                             pinEditMode && isPinned -> 1.5f to accent
                             isPinned -> 1.15f to ColorUtils.setAlphaComponent(accent, 160)
                             rimAlpha > 0 -> 1f to ColorUtils.setAlphaComponent(baseBorder, rimAlpha)
@@ -289,8 +402,9 @@ class ClipboardAdapter(
             pinEditMode: Boolean,
             deleteMode: Boolean,
             canRemove: Boolean,
+            isSelectedForDelete: Boolean,
         ): Drawable {
-            val normal = createCardBackground(context, colors, isPinned, pinEditMode, deleteMode, canRemove)
+            val normal = createCardBackground(context, colors, isPinned, pinEditMode, deleteMode, canRemove, isSelectedForDelete)
             val style = colors.getTransparencyStyle()
             val oneUi = colors as? OneUiKeyboardColors
             val needsPressGlow = style != KeyboardTransparencyStyle.FROSTED ||

@@ -2,6 +2,7 @@ package com.trevornk.ramblr
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -31,6 +32,8 @@ import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
+import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.ToolbarKey
 import kotlin.math.roundToInt
@@ -73,6 +76,17 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private var activeSheet: BottomSheetDialog? = null
     private var sizeTestStripView: View? = null
     private var sizeResizeInput: EditText? = null
+    private var sizeStyleSelectorHandle: KeyboardSettingsPickers.StyleSelectorHandle? = null
+
+    private val transparencyStylePrefListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == Settings.PREF_TRANSPARENCY_STYLE && currentPage == Page.SIZE_AND_TRANSPARENCY) {
+                val style = KeyboardSettingsController.getTransparencyStyle(this)
+                runOnUiThread {
+                    sizeStyleSelectorHandle?.setSelectedSilently?.invoke(style)
+                }
+            }
+        }
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -95,6 +109,18 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         skipNextOnResumeRefresh = true
     }
 
+    override fun onStart() {
+        super.onStart()
+        DeviceProtectedUtils.getSharedPreferences(applicationContext)
+            .registerOnSharedPreferenceChangeListener(transparencyStylePrefListener)
+    }
+
+    override fun onStop() {
+        DeviceProtectedUtils.getSharedPreferences(applicationContext)
+            .unregisterOnSharedPreferenceChangeListener(transparencyStylePrefListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (skipNextOnResumeRefresh) {
@@ -107,6 +133,10 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             // Preserve exact scroll offset while refreshing root subtitles/engine status on resume.
             captureRootScrollY()
             renderPage(Page.ROOT, restoreRootScroll = true)
+        } else if (currentPage == Page.SIZE_AND_TRANSPARENCY) {
+            sizeStyleSelectorHandle?.setSelectedSilently?.invoke(
+                KeyboardSettingsController.getTransparencyStyle(this),
+            )
         }
     }
 
@@ -197,6 +227,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         } else {
             sizeTestStripView = null
             sizeResizeInput = null
+            sizeStyleSelectorHandle = null
             window.setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
@@ -355,9 +386,48 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             navigateTo(Page.MORE_TYPING_OPTIONS)
         }
 
+        val retentionOptions = listOf(
+            KeyboardSettingsController.CLIPBOARD_RETENTION_KEEP_FOREVER to "Keep until cleared",
+            KeyboardSettingsController.CLIPBOARD_RETENTION_1_HOUR to "1 hour",
+            KeyboardSettingsController.CLIPBOARD_RETENTION_24_HOURS to "24 hours",
+            KeyboardSettingsController.CLIPBOARD_RETENTION_7_DAYS to "7 days",
+        )
+        lateinit var clipboardRetentionRow: LinearLayout
+        clipboardRetentionRow = settingsRow(
+            title = "Clipboard retention",
+            subtitle = KeyboardSettingsPolicy.clipboardRetentionLabel(
+                KeyboardSettingsController.getClipboardRetentionMinutes(this),
+            ),
+            icon = R.drawable.ic_settings_history,
+        ) {
+            val currentMinutes = KeyboardSettingsController.getClipboardRetentionMinutes(this)
+            val checkedIndex = retentionOptions.indexOfFirst { it.first == currentMinutes }
+                .takeIf { it >= 0 } ?: 0
+            showManagedDialog(
+                OneUiComponents.flatSingleChoiceDialog(
+                    context = this,
+                    title = "Clipboard retention",
+                    items = retentionOptions.map { it.second },
+                    checkedIndex = checkedIndex,
+                ) { index ->
+                    val chosen = retentionOptions[index]
+                    KeyboardSettingsController.setClipboardRetentionMinutes(this, chosen.first)
+                    clipboardRetentionRow.findViewWithTag<TextView>("subtitle")?.text = chosen.second
+                },
+            )
+        }
+
         addFlatRows(
             root,
-            listOf(predictiveRow, autoReplaceRow, nextWordRow, suggestEmojiRow, shortcutsRow, moreTypingRow),
+            listOf(
+                predictiveRow,
+                autoReplaceRow,
+                nextWordRow,
+                suggestEmojiRow,
+                shortcutsRow,
+                moreTypingRow,
+                clipboardRetentionRow,
+            ),
         )
 
         // 3. Style and layout
@@ -996,6 +1066,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         })
 
         // Auto-balance contrast toggle row with visible circular CobaltRingToggleView
+        lateinit var autoBalanceToggleRef: OneUiComponents.CobaltRingToggleView
         val (autoBalanceRow, autoBalanceToggle) = KeyboardSettingsPickers.switchRow(
             context = this,
             title = "Auto-balance contrast",
@@ -1004,18 +1075,22 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             switchTag = TAG_AUTO_BALANCE_CONTRAST_TOGGLE,
         ) { enabled ->
             KeyboardSettingsController.setAutoBalanceContrastEnabled(this, enabled)
+            autoBalanceToggleRef.isChecked = KeyboardSettingsController.isAutoBalanceContrastEnabled(this)
             if (enabled) {
                 editCustomStudio { base -> KeyboardSettingsPolicy.autoBalanceContrast(base) }
                 renderEditorTab()
+                autoBalanceToggleRef.isChecked = KeyboardSettingsController.isAutoBalanceContrastEnabled(this)
                 toast("Contrast auto-balanced for readability")
             }
         }
+        autoBalanceToggleRef = autoBalanceToggle
         autoBalanceRow.tag = TAG_AUTO_BALANCE_CONTRAST
         root.addView(autoBalanceRow)
         root.addView(hairlineDivider(24, 24))
         root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(10)) })
 
         renderEditorTab = {
+            autoBalanceToggle.isChecked = KeyboardSettingsController.isAutoBalanceContrastEnabled(this)
             tabHost.removeAllViews()
             tabHost.addView(
                 KeyboardSettingsPickers.buildTwoPillTabToggle(
@@ -1309,14 +1384,15 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         )
 
         root.addView(sectionHeader("Transparency style"))
-        val styleSelector = KeyboardSettingsPickers.buildThreePillStyleSelector(
+        val styleSelectorHandle = KeyboardSettingsPickers.buildThreePillStyleSelectorWithHandle(
             context = this,
             selected = KeyboardSettingsController.getTransparencyStyle(this),
         ) { style ->
             // In-place update only: never call renderPage() so an open keyboard stays visible.
             KeyboardSettingsController.setTransparencyStyle(this, style)
         }
-        root.addView(styleSelector)
+        sizeStyleSelectorHandle = styleSelectorHandle
+        root.addView(styleSelectorHandle.container)
         root.addView(hairlineDivider(24, 24))
 
         val testStrip = KeyboardSettingsPickers.buildSizeTestStrip(this)

@@ -21,12 +21,16 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.RoundedBitmapDrawable
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
+import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import com.yeshua.rhemacadence.keyboard.KeyboardSensitiveFieldGuard
 import helium314.keyboard.compat.ClipboardManagerCompat
 import helium314.keyboard.event.Event
 import helium314.keyboard.event.HapticEvent
@@ -44,9 +48,21 @@ import helium314.keyboard.latin.utils.InputTypeUtils
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.ToolbarKey
 import helium314.keyboard.latin.utils.prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.Collections
+import java.util.Locale
+import java.util.UUID
 
 class ClipboardHistoryManager(
     private val latinIME: LatinIME,
@@ -64,6 +80,17 @@ class ClipboardHistoryManager(
     private var ephemeralScreenshotMimeType: String = "image/png"
     private var ephemeralScreenshotTimestampMs: Long = 0L
 
+    // Bounded in-memory deduplication for consumed (pasted or dismissed) image/screenshot clips.
+    private val consumedImageFingerprints = LinkedHashSet<String>()
+    private val firstSeenImageUriTimestamps = LinkedHashMap<String, Long>()
+    private var activeSuggestedImageFingerprint: String? = null
+
+    // Bounded suppression set to prevent recently deleted clips from ghosting back into history or strip.
+    private val deletedClipFingerprints = LinkedHashSet<String>()
+
+    private val ephemeralIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingStagingJobs = Collections.synchronizedList(mutableListOf<Job>())
+
     private val observerHandler = Handler(Looper.getMainLooper())
     private var screenshotObserver: ContentObserver? = null
     private var isScreenshotObserverRegistered = false
@@ -79,6 +106,7 @@ class ClipboardHistoryManager(
     }
 
     fun onCreate() {
+        sweepEphemeralPasteDir(latinIME)
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager.addPrimaryClipChangedListener(this)
         clipboardDao = ClipboardDao.getInstance(latinIME)
@@ -95,6 +123,8 @@ class ClipboardHistoryManager(
         }
         unregisterScreenshotObserver()
         clearEphemeralScreenshot()
+        ephemeralIoScope.cancel()
+        sweepEphemeralPasteDir(latinIME)
     }
 
     private fun registerScreenshotObserver() {
@@ -210,6 +240,8 @@ class ClipboardHistoryManager(
     }.getOrNull()
 
     internal fun setEphemeralScreenshotCandidate(uri: Uri, mimeType: String = "image/png", timestampMs: Long = System.currentTimeMillis()) {
+        val fingerprint = buildImageClipFingerprint(uri, timestampMs)
+        if (isImageFingerprintConsumed(fingerprint)) return
         ephemeralScreenshotUri = uri
         ephemeralScreenshotMimeType = mimeType
         ephemeralScreenshotTimestampMs = timestampMs
@@ -225,22 +257,93 @@ class ClipboardHistoryManager(
 
     internal fun hasEphemeralScreenshot(): Boolean = ephemeralScreenshotUri != null
 
-    override fun onPrimaryClipChanged() {
+    /**
+     * Checks whether a fresh screenshot/image exists on the system clipboard (e.g., copied while the
+     * IME was closed/backgrounded) or in ephemeral screenshot state, and surfaces the 1-tap Paste
+     * chip if allowed by [editorInfo] — active even when Clipboard History persistence is OFF.
+     */
+    fun checkFreshClipboardImageOnInputStart(editorInfo: EditorInfo?) {
         val currentSettings = latinIME.mSettings.current ?: return
-        // Persist primary clip only when history saving is enabled; always allow ephemeral suggestion pill reset.
+        if (!currentSettings.mSuggestClipboardContent) return
+        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo)) return
+        val now = System.currentTimeMillis()
+
+        // 1) Check fresh primary clipboard image copied while IME was closed/backgrounded.
+        val clipData = if (::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.primaryClip }.getOrNull()
+        } else {
+            null
+        }
+        val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
+        val clipUri = clipItem?.uri
+        if (clipData != null && clipUri != null && clipData.description?.hasMimeType("image/*") == true) {
+            val mime = resolvePrimaryImageMimeType(clipData.description)
+            if (isImageEditorAllowed(editorInfo, mime)) {
+                val effectiveTs = resolveEffectiveImageTimestamp(clipData, clipUri)
+                val fingerprint = buildImageClipFingerprint(clipUri, effectiveTs)
+                if ((now - effectiveTs) <= RECENT_TIME_MILLIS &&
+                    !isImageFingerprintConsumed(fingerprint) &&
+                    !isDeletedClipFingerprint(fingerprint)
+                ) {
+                    lastClipboardImageTimestampMs = maxOf(lastClipboardImageTimestampMs, effectiveTs)
+                    dontShowCurrentSuggestion = false
+                    observerHandler.removeCallbacks(pushLiveSuggestionRunnable)
+                    observerHandler.post(pushLiveSuggestionRunnable)
+                    return
+                }
+            }
+        }
+
+        // 2) Check fresh in-memory ephemeral screenshot candidate.
+        val screenshotUri = ephemeralScreenshotUri
+        if (screenshotUri != null && (now - ephemeralScreenshotTimestampMs) <= EPHEMERAL_SCREENSHOT_TTL_MS) {
+            val fingerprint = buildImageClipFingerprint(screenshotUri, ephemeralScreenshotTimestampMs)
+            if (!isImageFingerprintConsumed(fingerprint) &&
+                isImageEditorAllowed(editorInfo, ephemeralScreenshotMimeType)
+            ) {
+                dontShowCurrentSuggestion = false
+                observerHandler.removeCallbacks(pushLiveSuggestionRunnable)
+                observerHandler.post(pushLiveSuggestionRunnable)
+            }
+        }
+    }
+
+    override fun onPrimaryClipChanged() {
+        if (tempPrimaryClip) return
+        val currentSettings = latinIME.mSettings.current ?: return
+        val clipData = if (::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.primaryClip }.getOrNull()
+        } else {
+            null
+        }
+        if (clipData != null && isDeletedPrimaryClip(clipData)) {
+            return
+        }
+
+        // Persist primary clip ONLY when history saving is enabled; ephemeral image/screenshot
+        // detection stays active even when Clipboard History is OFF.
         if (currentSettings.mClipboardHistoryEnabled) {
             fetchPrimaryClip()
         }
         if (currentSettings.mSuggestClipboardContent) {
             val now = System.currentTimeMillis()
+            val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
+            val isImageClip = clipData?.description?.hasMimeType("image/*") == true && clipItem?.uri != null
+            if (isImageClip) {
+                val clipUri = clipItem.uri
+                val effectiveTs = resolveEffectiveImageTimestamp(clipData, clipUri, now)
+                val fingerprint = buildImageClipFingerprint(clipUri, effectiveTs)
+                if (isImageFingerprintConsumed(fingerprint)) {
+                    return
+                }
+                lastClipboardImageTimestampMs = effectiveTs
+                clearEphemeralScreenshot()
+            } else if (clipData != null && clipData.description?.hasMimeType("text/*") == true) {
+                val text = clipItem?.coerceToText(latinIME)?.toString().orEmpty()
+                if (text.isEmpty()) return
+            }
             dontShowCurrentSuggestion = false
             lastPrimaryClipTimestampMs = now
-            val clipData = runCatching { clipboardManager.primaryClip }.getOrNull()
-            val isImageClip = clipData?.description?.hasMimeType("image/*") == true
-            if (isImageClip) {
-                lastClipboardImageTimestampMs = now
-                clearEphemeralScreenshot()
-            }
             observerHandler.removeCallbacks(pushLiveSuggestionRunnable)
             observerHandler.post(pushLiveSuggestionRunnable)
             if (isImageClip) {
@@ -263,8 +366,10 @@ class ClipboardHistoryManager(
     //  care about other clip items than first?
     private fun fetchPrimaryClip() {
         if (tempPrimaryClip) return // avoid updating history
+        if (latinIME.mSettings.current?.mClipboardHistoryEnabled != true) return
         val clipData = clipboardManager.primaryClip ?: return
         if (clipData.itemCount == 0) return
+        if (isDeletedPrimaryClip(clipData)) return
         val clipItem = clipData.getItemAt(0) ?: return
         val description = clipData.description ?: return
         val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
@@ -329,17 +434,139 @@ class ClipboardHistoryManager(
     }
 
     fun clearHistory() {
+        val unpinned = clipboardDao?.getAll()?.filter { !it.isPinned }.orEmpty()
         clipboardDao?.clearNonPinned()
-        ClipboardManagerCompat.clearPrimaryClip(clipboardManager)
+        suppressAndClearMatchingPrimaryClip(unpinned, forceClearPrimaryClip = true)
         removeClipboardSuggestion()
     }
 
     fun canRemove(index: Int) = clipboardDao?.isPinned(index) == false
 
     fun removeEntry(index: Int) {
-        if (canRemove(index))
-            clipboardDao?.deleteClipAt(index)
+        if (!canRemove(index)) return
+        val removed = clipboardDao?.deleteClipAt(index) ?: return
+        suppressAndClearMatchingPrimaryClip(listOf(removed), forceClearPrimaryClip = false)
     }
+
+    /**
+     * Batch-deletes all unpinned entries matching [ids], suppresses active system clipboard
+     * ghosting if any deleted item matches `clipboardManager.primaryClip`, and returns the number
+     * of entries deleted.
+     */
+    fun removeEntriesByIds(ids: Set<Long>): Int {
+        if (ids.isEmpty()) return 0
+        val removed = clipboardDao?.deleteEntriesByIds(ids) ?: emptyList()
+        if (removed.isNotEmpty()) {
+            suppressAndClearMatchingPrimaryClip(removed, forceClearPrimaryClip = false)
+        }
+        return removed.size
+    }
+
+    private fun suppressAndClearMatchingPrimaryClip(
+        removedEntries: List<ClipboardHistoryEntry>,
+        forceClearPrimaryClip: Boolean,
+    ) {
+        if (!::clipboardManager.isInitialized) {
+            if (forceClearPrimaryClip) dismissCurrentClipboardSuggestion()
+            return
+        }
+        val primaryClip = runCatching { clipboardManager.primaryClip }.getOrNull()
+        var matchedPrimary = forceClearPrimaryClip
+
+        if (primaryClip != null && primaryClip.itemCount > 0) {
+            val item = primaryClip.getItemAt(0)
+            val desc = primaryClip.description
+            val osTs = ClipboardManagerCompat.getClipTimestampOrZero(primaryClip)
+            val isText = desc?.hasMimeType("text/*") == true
+            val primaryText = if (isText) item?.coerceToText(latinIME)?.toString() else null
+            val primaryUri = item?.uri
+
+            for (entry in removedEntries) {
+                val textMatches = isText && !primaryText.isNullOrEmpty() && entry.filename == null && entry.text == primaryText
+                val tsMatches = osTs > 0L && entry.timeStamp == osTs
+                val uriMatches = primaryUri != null && entry.filename != null &&
+                    (tsMatches || desc?.hasMimeType("image/*") == true && entry.timeStamp == resolveEffectiveImageTimestamp(primaryClip, primaryUri))
+                if (textMatches || tsMatches || uriMatches) {
+                    matchedPrimary = true
+                    break
+                }
+            }
+
+            if (matchedPrimary) {
+                if (isText && !primaryText.isNullOrEmpty()) {
+                    recordDeletedClipFingerprint(buildDeletedTextFingerprint(primaryText, osTs))
+                }
+                if (primaryUri != null) {
+                    val imgTs = resolveEffectiveImageTimestamp(primaryClip, primaryUri)
+                    val imgFp = buildImageClipFingerprint(primaryUri, imgTs)
+                    recordDeletedClipFingerprint(imgFp)
+                    recordConsumedImageFingerprint(imgFp)
+                }
+            }
+        }
+
+        if (matchedPrimary) {
+            tempPrimaryClip = true
+            try {
+                runCatching { ClipboardManagerCompat.clearPrimaryClip(clipboardManager) }
+            } finally {
+                tempPrimaryClip = false
+            }
+            dismissCurrentClipboardSuggestion()
+            removeClipboardSuggestion()
+        }
+    }
+
+    private fun buildDeletedTextFingerprint(text: String, osTimestamp: Long): String =
+        if (osTimestamp > 0L) "text:$text|$osTimestamp" else "text:$text"
+
+    private fun isDeletedPrimaryClip(clipData: ClipData): Boolean {
+        if (clipData.itemCount == 0) return false
+        val item = clipData.getItemAt(0) ?: return false
+        val desc = clipData.description ?: return false
+        val osTs = ClipboardManagerCompat.getClipTimestampOrZero(clipData)
+        if (desc.hasMimeType("text/*")) {
+            val text = item.coerceToText(latinIME)?.toString().orEmpty()
+            if (text.isEmpty()) return true
+            val exactFp = buildDeletedTextFingerprint(text, osTs)
+            if (isDeletedClipFingerprint(exactFp)) return true
+            if (osTs == 0L && isDeletedClipFingerprint("text:$text")) return true
+        }
+        val uri = item.uri
+        if (uri != null) {
+            val imgTs = resolveEffectiveImageTimestamp(clipData, uri)
+            if (isDeletedClipFingerprint(buildImageClipFingerprint(uri, imgTs))) return true
+        }
+        return false
+    }
+
+    private fun recordDeletedClipFingerprint(fingerprint: String) {
+        synchronized(deletedClipFingerprints) {
+            deletedClipFingerprints.remove(fingerprint)
+            deletedClipFingerprints.add(fingerprint)
+            while (deletedClipFingerprints.size > MAX_FINGERPRINT_HISTORY) {
+                val oldest = deletedClipFingerprints.firstOrNull() ?: break
+                deletedClipFingerprints.remove(oldest)
+            }
+        }
+    }
+
+    private fun isDeletedClipFingerprint(fingerprint: String): Boolean =
+        synchronized(deletedClipFingerprints) { fingerprint in deletedClipFingerprints }
+
+    private fun recordConsumedImageFingerprint(fingerprint: String) {
+        synchronized(consumedImageFingerprints) {
+            consumedImageFingerprints.remove(fingerprint)
+            consumedImageFingerprints.add(fingerprint)
+            while (consumedImageFingerprints.size > MAX_FINGERPRINT_HISTORY) {
+                val oldest = consumedImageFingerprints.firstOrNull() ?: break
+                consumedImageFingerprints.remove(oldest)
+            }
+        }
+    }
+
+    internal fun isImageFingerprintConsumed(fingerprint: String): Boolean =
+        synchronized(consumedImageFingerprints) { fingerprint in consumedImageFingerprints }
 
     fun sortHistoryEntries() {
         clipboardDao?.sort()
@@ -366,6 +593,7 @@ class ClipboardHistoryManager(
 
     fun getClipboardSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
         clipboardSuggestionView = null
+        activeSuggestedImageFingerprint = null
 
         if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
         if (dontShowCurrentSuggestion) return null
@@ -375,16 +603,40 @@ class ClipboardHistoryManager(
         val now = System.currentTimeMillis()
 
         // Evaluate active primary clip first, then fall back to ephemeral MediaStore screenshot if fresh.
-        val clipData = if (::clipboardManager.isInitialized) clipboardManager.primaryClip else null
+        val clipData = if (::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.primaryClip }.getOrNull()
+        } else {
+            null
+        }
         val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
-        val clipTimestamp = if (clipData != null) resolveEffectiveClipTimestamp(clipData) else 0L
-        val isClipRecent = clipData != null && clipItem != null && (now - clipTimestamp) <= RECENT_TIME_MILLIS
+        val clipUri = clipItem?.uri
+        val isClipImage = clipData != null && clipUri != null && clipData.description?.hasMimeType("image/*") == true
+        val clipTimestamp = when {
+            clipData == null -> 0L
+            isClipImage -> resolveEffectiveImageTimestamp(clipData, clipUri)
+            else -> resolveEffectiveClipTimestamp(clipData)
+        }
+        val isClipRecent = clipData != null && clipItem != null &&
+            !isDeletedPrimaryClip(clipData) &&
+            (now - clipTimestamp) <= RECENT_TIME_MILLIS
 
-        val clipHasImage = isClipRecent && clipData.description?.hasMimeType("image/*") == true && clipItem.uri != null
+        val clipImageFingerprint = if (isClipImage) {
+            buildImageClipFingerprint(clipUri, clipTimestamp)
+        } else {
+            null
+        }
+        val clipHasImage = isClipRecent && isClipImage &&
+            clipImageFingerprint != null &&
+            !isImageFingerprintConsumed(clipImageFingerprint)
         val clipHasText = isClipRecent && clipData.description?.hasMimeType("text/*") == true
 
         val screenshotUri = ephemeralScreenshotUri
+        val screenshotFingerprint = screenshotUri?.let {
+            buildImageClipFingerprint(it, ephemeralScreenshotTimestampMs)
+        }
         val hasFreshEphemeralScreenshot = screenshotUri != null &&
+            screenshotFingerprint != null &&
+            !isImageFingerprintConsumed(screenshotFingerprint) &&
             (now - ephemeralScreenshotTimestampMs) <= EPHEMERAL_SCREENSHOT_TTL_MS &&
             (!clipHasImage || ephemeralScreenshotTimestampMs > clipTimestamp)
 
@@ -396,12 +648,18 @@ class ClipboardHistoryManager(
 
         if (!useImage && !useText) return null
 
-        val imageUri: Uri? = if (useEphemeralScreenshot) screenshotUri else clipItem?.uri
+        val imageUri: Uri? = if (useEphemeralScreenshot) screenshotUri else clipUri
+        val imageMimeType: String = if (useEphemeralScreenshot) {
+            ephemeralScreenshotMimeType
+        } else {
+            resolvePrimaryImageMimeType(clipData?.description)
+        }
         val imageDescription: ClipDescription? = if (useEphemeralScreenshot) {
-            ClipDescription("screenshot", arrayOf(ephemeralScreenshotMimeType))
+            ClipDescription("screenshot", arrayOf(imageMimeType))
         } else {
             clipData?.description
         }
+        val imageFingerprint: String? = if (useEphemeralScreenshot) screenshotFingerprint else clipImageFingerprint
 
         val textContent: CharSequence? = if (useText) {
             clipItem.coerceToText(latinIME)
@@ -412,8 +670,11 @@ class ClipboardHistoryManager(
             if (TextUtils.isEmpty(textContent)) return null
             if (InputTypeUtils.isNumberInputType(inputType) && !textContent!!.isValidNumber()) return null
         } else if (useImage) {
+            // Strict double-gate: fail-closed sensitive field guard + explicit image/* MIME acceptance.
             if (InputTypeUtils.isNumberInputType(inputType)) return null
-            if (imageUri == null) return null
+            if (imageUri == null || imageFingerprint == null) return null
+            if (!isImageEditorAllowed(editorInfo, imageMimeType)) return null
+            activeSuggestedImageFingerprint = imageFingerprint
         }
 
         val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
@@ -437,38 +698,25 @@ class ClipboardHistoryManager(
                 .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
             if (useText && textContent != null) {
                 latinIME.onTextInput(textContent.toString())
-            } else if (useImage && imageUri != null) {
-                val ic = latinIME.currentInputConnection
-                val committed = if (imageDescription != null && ic != null && editorInfo != null) {
-                    runCatching {
-                        InputConnectionCompat.commitContent(
-                            ic,
-                            editorInfo,
-                            InputContentInfoCompat(imageUri, imageDescription, null),
-                            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
-                            null,
-                        )
-                    }.getOrDefault(false)
-                } else {
-                    false
-                }
-                if (useEphemeralScreenshot) {
-                    clearEphemeralScreenshot()
-                }
-                if (!committed && !useEphemeralScreenshot) {
-                    latinIME.onEvent(
-                        Event.createSoftwareKeypressEvent(
-                            KeyCode.CLIPBOARD_PASTE,
-                            0,
-                            Constants.NOT_A_COORDINATE,
-                            Constants.NOT_A_COORDINATE,
-                            false,
-                        ),
-                    )
-                }
+                binding.root.isGone = true
+                latinIME.removeExternalSuggestions()
+            } else if (useImage && imageUri != null && imageFingerprint != null) {
+                // Immediate discard of chip & in-memory state + consume fingerprint so it never re-pops.
+                recordConsumedImageFingerprint(imageFingerprint)
+                activeSuggestedImageFingerprint = null
+                clearEphemeralScreenshot()
+                binding.root.isGone = true
+                dismissCurrentClipboardSuggestion()
+                latinIME.removeExternalSuggestions()
+
+                // Privacy-first staging ONLY on tap (never passively on detection).
+                stageAndCommitEphemeralImageOnTap(
+                    sourceUri = imageUri,
+                    mimeType = imageMimeType,
+                    description = imageDescription ?: ClipDescription("screenshot", arrayOf(imageMimeType)),
+                    targetEditorInfo = editorInfo,
+                )
             }
-            binding.root.isGone = true
-            latinIME.removeExternalSuggestions()
         }
         textView.setOnClickListener(onClickListener)
 
@@ -504,6 +752,108 @@ class ClipboardHistoryManager(
         return clipboardSuggestionView
     }
 
+    private fun stageAndCommitEphemeralImageOnTap(
+        sourceUri: Uri,
+        mimeType: String,
+        description: ClipDescription,
+        targetEditorInfo: EditorInfo?,
+    ) {
+        if (targetEditorInfo == null) return
+        val job = ephemeralIoScope.launch {
+            val staged = copyImageToEphemeralCache(sourceUri, mimeType) ?: return@launch
+            val (stagedFile, sha256) = staged
+            recordConsumedImageFingerprint("hash:$sha256")
+
+            val contentUri = runCatching {
+                FileProvider.getUriForFile(
+                    latinIME,
+                    "${latinIME.packageName}.keyboard.clipboard",
+                    stagedFile,
+                )
+            }.getOrNull()
+
+            if (contentUri == null) {
+                stagedFile.delete()
+                return@launch
+            }
+
+            observerHandler.post {
+                val ic = latinIME.currentInputConnection
+                if (ic != null) {
+                    runCatching { latinIME.mInputLogic.finishComposingTextForExternalEdit() }
+                    runCatching {
+                        InputConnectionCompat.commitContent(
+                            ic,
+                            targetEditorInfo,
+                            InputContentInfoCompat(contentUri, description, null),
+                            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                            null,
+                        )
+                    }
+                }
+            }
+
+            // Schedule cleanup on Dispatchers.IO after ~12s (not tracked in awaitEphemeralStagingForTest).
+            ephemeralIoScope.launch {
+                delay(EPHEMERAL_CLEANUP_DELAY_MS)
+                runCatching { stagedFile.delete() }
+            }
+        }
+        pendingStagingJobs.add(job)
+        job.invokeOnCompletion { pendingStagingJobs.remove(job) }
+    }
+
+    private fun copyImageToEphemeralCache(sourceUri: Uri, mimeType: String): Pair<File, String>? {
+        val dir = ephemeralPasteDir(latinIME)
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val ext = MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mimeType)
+            ?.takeIf { it.isNotBlank() }
+            ?: "png"
+        val tempFile = File(dir, "ephemeral_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$ext")
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            val opened = latinIME.contentResolver.openInputStream(sourceUri) ?: return null
+            opened.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_EPHEMERAL_IMAGE_BYTES) {
+                            tempFile.delete()
+                            return null
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (totalBytes <= 0L) {
+                tempFile.delete()
+                return null
+            }
+            val hexHash = digest.digest().joinToString("") { "%02x".format(it) }
+            tempFile to hexHash
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed staging ephemeral screenshot on tap", e)
+            tempFile.delete()
+            null
+        }
+    }
+
+    internal fun awaitEphemeralStagingForTest() {
+        runBlocking {
+            while (true) {
+                val snapshot = synchronized(pendingStagingJobs) { pendingStagingJobs.toList() }
+                if (snapshot.isEmpty()) break
+                snapshot.forEach { it.join() }
+            }
+        }
+    }
+
     internal fun resolveEffectiveClipTimestamp(clipData: ClipData): Long {
         val osTs = ClipboardManagerCompat.getClipTimestampOrZero(clipData)
         val now = System.currentTimeMillis()
@@ -513,6 +863,32 @@ class ClipboardHistoryManager(
         if (osTs > 0L) return osTs
         if (lastPrimaryClipTimestampMs > 0L) return lastPrimaryClipTimestampMs
         return now
+    }
+
+    private fun resolveEffectiveImageTimestamp(
+        clipData: ClipData,
+        uri: Uri,
+        fallbackNowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val osTs = ClipboardManagerCompat.getClipTimestampOrZero(clipData)
+        if (osTs >= MIN_VALID_EPOCH_MS) {
+            if (lastPrimaryClipTimestampMs > 0L && (fallbackNowMs - lastPrimaryClipTimestampMs) < RECENT_TIME_MILLIS) {
+                return maxOf(osTs, lastPrimaryClipTimestampMs)
+            }
+            return osTs
+        }
+        // OS or OEM clipboard returned 0 or non-epoch uptime timestamp: anchor to first-seen wall time
+        // so recency checks succeed and repeated focuses share a stable deduplication fingerprint.
+        val key = "${uri}|$osTs"
+        synchronized(firstSeenImageUriTimestamps) {
+            firstSeenImageUriTimestamps[key]?.let { return it }
+            firstSeenImageUriTimestamps[key] = fallbackNowMs
+            while (firstSeenImageUriTimestamps.size > MAX_FINGERPRINT_HISTORY) {
+                val oldestKey = firstSeenImageUriTimestamps.keys.firstOrNull() ?: break
+                firstSeenImageUriTimestamps.remove(oldestKey)
+            }
+            return fallbackNowMs
+        }
     }
 
     private fun decodeRoundedThumbnail(uri: Uri, targetPx: Int): RoundedBitmapDrawable? = try {
@@ -540,6 +916,11 @@ class ClipboardHistoryManager(
 
     fun dismissCurrentClipboardSuggestion() {
         dontShowCurrentSuggestion = true
+        activeSuggestedImageFingerprint?.let { recordConsumedImageFingerprint(it) }
+        activeSuggestedImageFingerprint = null
+        ephemeralScreenshotUri?.let { uri ->
+            recordConsumedImageFingerprint(buildImageClipFingerprint(uri, ephemeralScreenshotTimestampMs))
+        }
         clearEphemeralScreenshot()
         clipboardSuggestionView?.isGone = true
     }
@@ -562,12 +943,64 @@ class ClipboardHistoryManager(
 
         const val RECENT_TIME_MILLIS = 3 * 60 * 1000L // 3 minutes (for clipboard suggestions)
         const val EPHEMERAL_SCREENSHOT_TTL_MS = 30_000L
+        const val EPHEMERAL_PASTE_DIR = "ephemeral_paste"
+        const val MAX_EPHEMERAL_IMAGE_BYTES = 12L * 1024L * 1024L // 12 MB
+        private const val EPHEMERAL_CLEANUP_DELAY_MS = 12_000L
         private const val CLIPBOARD_IMAGE_PRIORITY_MS = 5_000L
         private const val SCREENSHOT_DEBOUNCE_MS = 250L
         private const val IMAGE_FLUSH_RECHECK_MS = 350L
+        private const val MAX_FINGERPRINT_HISTORY = 64
+        private const val MIN_VALID_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
 
         internal fun resetSuggestionDismissedForTest() {
             dontShowCurrentSuggestion = false
+        }
+
+        internal fun buildImageClipFingerprint(uri: Uri, effectiveTimestamp: Long): String =
+            "${uri}|$effectiveTimestamp"
+
+        internal fun resolvePrimaryImageMimeType(description: ClipDescription?): String {
+            if (description != null) {
+                for (i in 0 until description.mimeTypeCount) {
+                    val mime = description.getMimeType(i)
+                    if (mime.startsWith("image/", ignoreCase = true) && mime != "image/*") {
+                        return mime
+                    }
+                }
+            }
+            return "image/png"
+        }
+
+        /**
+         * Strict double-gate for ephemeral screenshot/image chips:
+         * 1) Must NOT be a sensitive field (password, PIN, OTP/2FA, CVV, incognito/no-learning, or null), AND
+         * 2) [EditorInfoCompat.getContentMimeTypes] must explicitly accept wildcard or matching image MIME types.
+         */
+        @JvmStatic
+        fun isImageEditorAllowed(editorInfo: EditorInfo?, clipMimeType: String?): Boolean {
+            if (KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo)) return false
+            val ei = editorInfo ?: return false
+            val accepted = EditorInfoCompat.getContentMimeTypes(ei)
+            if (accepted.isEmpty()) return false
+            val targetMime = clipMimeType?.lowercase(Locale.ROOT)?.takeIf { it.startsWith("image/") } ?: "image/*"
+            return accepted.any { rawPattern ->
+                val pattern = rawPattern.trim().lowercase(Locale.ROOT)
+                pattern == "*/*" ||
+                    pattern == "image/*" ||
+                    pattern == targetMime ||
+                    (pattern.endsWith("/*") && targetMime.startsWith(pattern.removeSuffix("*")))
+            }
+        }
+
+        internal fun ephemeralPasteDir(context: Context): File = File(context.cacheDir, EPHEMERAL_PASTE_DIR)
+
+        internal fun sweepEphemeralPasteDir(context: Context) {
+            runCatching {
+                val dir = ephemeralPasteDir(context)
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { file -> runCatching { file.deleteRecursively() } }
+                }
+            }
         }
 
         private fun maySaveFromUri(uri: Uri?, context: Context): Boolean {

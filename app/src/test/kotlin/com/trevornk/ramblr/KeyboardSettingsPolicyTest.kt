@@ -309,6 +309,36 @@ class KeyboardSettingsPolicyTest {
         assertEquals(KeyboardTransparencyStyle.FROSTED, KeyboardSettingsController.getTransparencyStyle(app))
         assertTrue(frostedPill.isSelected)
 
+        // Bug 1E: External PREF_TRANSPARENCY_STYLE change (e.g., from inline keyboard overlay)
+        // syncs the 3-pill selector live without calling renderPage().
+        val rendersBeforeExternalChange = activity.renderCount
+        DeviceProtectedUtils.getSharedPreferences(app).edit()
+            .putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.OUTLINED.key)
+            .commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            "External transparency style change must sync in-place without calling renderPage()",
+            rendersBeforeExternalChange,
+            activity.renderCount,
+        )
+        assertTrue("Outlined pill must sync live on external pref write", outlinedPill.isSelected)
+        assertFalse(frostedPill.isSelected)
+
+        DeviceProtectedUtils.getSharedPreferences(app).edit()
+            .putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.MINIMAL.key)
+            .commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(rendersBeforeExternalChange, activity.renderCount)
+        assertTrue("Minimal pill must sync live on external pref write", minimalPill.isSelected)
+        assertFalse(outlinedPill.isSelected)
+
+        // Reset back to Frosted for rest of test
+        DeviceProtectedUtils.getSharedPreferences(app).edit()
+            .putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.FROSTED.key)
+            .commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(frostedPill.isSelected)
+
         // TEST strip and Show keyboard bottom pill are mounted
         val testStrip = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_TEST_STRIP)
         assertNotNull(testStrip)
@@ -444,12 +474,27 @@ class KeyboardSettingsPolicyTest {
 
         autoBalanceRow.performClick()
         assertTrue(autoBalanceToggle.isChecked)
+        assertEquals(
+            "CobaltRingToggleView must immediately update rendered coreProgress to 1.0f after tap",
+            1.0f,
+            autoBalanceToggle.renderedCoreProgress,
+            0.001f,
+        )
         assertTrue(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
         assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
         assertTrue(activity.window.decorView.findViewWithTag<View>("theme_tile_custom").isSelected)
 
+        // Switching tabs & re-rendering editor preserves Auto-balance toggle checked visual state
+        activity.window.decorView.findClickableWithText("Key Style").performClick()
+        assertTrue(autoBalanceToggle.isChecked)
+        assertEquals(1.0f, autoBalanceToggle.renderedCoreProgress, 0.001f)
+        activity.window.decorView.findClickableWithText("Color").performClick()
+        assertTrue(autoBalanceToggle.isChecked)
+        assertEquals(1.0f, autoBalanceToggle.renderedCoreProgress, 0.001f)
+
         autoBalanceRow.performClick()
         assertFalse(autoBalanceToggle.isChecked)
+        assertEquals(0.0f, autoBalanceToggle.renderedCoreProgress, 0.001f)
         assertFalse(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
 
         // Switch back to Titanium Light, then switch to Key Style tab and pick Glass -> auto-activates CUSTOM
@@ -605,7 +650,40 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 68 are wired`() {
+    fun `clipboard retention row defaults to Keep until cleared and uses flatSingleChoiceDialog with zero RadioButtons`() {
+        assertEquals(0, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
+        assertEquals("Keep until cleared", KeyboardSettingsPolicy.clipboardRetentionLabel(0))
+        assertEquals("Keep until cleared", KeyboardSettingsPolicy.clipboardRetentionLabel(121))
+        assertEquals("1 hour", KeyboardSettingsPolicy.clipboardRetentionLabel(60))
+        assertEquals("24 hours", KeyboardSettingsPolicy.clipboardRetentionLabel(1440))
+        assertEquals("7 days", KeyboardSettingsPolicy.clipboardRetentionLabel(10080))
+
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        val retentionRow = activity.window.decorView.findClickableRow("Clipboard retention")
+        assertEquals("Keep until cleared", retentionRow.findViewWithTag<TextView>("subtitle").text.toString())
+
+        retentionRow.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertNotNull(dialog)
+        assertTrue(dialog.isShowing)
+        val dialogRoot = dialog.window!!.decorView
+        assertTrue(
+            "Clipboard retention dialog must have ZERO RadioButton/RadioGroup/CompoundButton",
+            dialogRoot.allViews().none { it is RadioButton || it is RadioGroup || it is CompoundButton },
+        )
+        val option24h = dialogRoot.allViews().first { v ->
+            v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "24 hours" }
+        }
+        option24h.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1440, KeyboardSettingsController.getClipboardRetentionMinutes(app))
+        assertEquals("24 hours", retentionRow.findViewWithTag<TextView>("subtitle").text.toString())
+    }
+
+    @Test
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 69 are wired`() {
         assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
@@ -639,6 +717,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(68L, pkgInfo.longVersionCode)
+        assertEquals(69L, pkgInfo.longVersionCode)
     }
 }

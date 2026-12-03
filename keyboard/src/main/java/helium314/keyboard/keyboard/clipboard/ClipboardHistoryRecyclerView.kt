@@ -20,18 +20,31 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
     var placeholderView: View? = null
     val historyManager: ClipboardHistoryManager? get() = (adapter as? ClipboardAdapter?)?.clipboardHistoryManager
     @Suppress("unused")
-    private val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
+    private val swipeCallback = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
         override fun onMove(recyclerView: RecyclerView, viewHolder: ViewHolder, target: ViewHolder) = false
         override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: ViewHolder): Int {
-            if (historyManager?.canRemove(viewHolder.absoluteAdapterPosition) == false)
+            val clipAdapter = adapter as? ClipboardAdapter
+            if (clipAdapter?.isDeleteMode == true || clipAdapter?.isPinEditMode == true) {
+                return 0 // disable swipe-to-delete during multi-select Delete or Pin mode
+            }
+            val pos = viewHolder.bindingAdapterPosition
+            if (pos == RecyclerView.NO_POSITION || historyManager?.canRemove(pos) == false)
                 return 0 // block swipe for pinned items
             return super.getSwipeDirs(recyclerView, viewHolder)
         }
         override fun onSwiped(viewHolder: ViewHolder, dir: Int) {
-            historyManager?.removeEntry(viewHolder.absoluteAdapterPosition)
-            adapter?.notifyItemRemoved(viewHolder.absoluteAdapterPosition)
+            val pos = viewHolder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                historyManager?.removeEntry(pos)
+                adapter?.notifyDataSetChanged()
+            }
         }
-    }).attachToRecyclerView(this)
+    }
+
+    @Suppress("unused")
+    private val touchHelper = ItemTouchHelper(swipeCallback).attachToRecyclerView(this)
+
+    internal fun getSwipeDirsForTest(viewHolder: ViewHolder): Int = swipeCallback.getSwipeDirs(this, viewHolder)
 
     private val adapterDataObserver: AdapterDataObserver = object : AdapterDataObserver() {
         override fun onChanged() {

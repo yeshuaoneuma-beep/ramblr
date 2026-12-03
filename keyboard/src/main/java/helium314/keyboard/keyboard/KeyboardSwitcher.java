@@ -957,9 +957,23 @@ public final class KeyboardSwitcher {
             FloatingKeyboardUtils.enforceFullViewAlpha(mMainKeyboardFrame);
         }
         if (mResizeOverlayView != null && mResizeOverlayView.getVisibility() == View.VISIBLE) {
-            mResizeOverlayView.bringToFront();
             mResizeOverlayView.invalidate();
         }
+    }
+
+    private void applyGlassAlphaInPlaceIfNeeded(final int expectedAlphaPercent) {
+        final Context ctx = mThemeContext != null ? mThemeContext : mLatinIME;
+        final SettingsValues sv = Settings.getValues();
+        if (ctx != null && sv != null && sv.mColors instanceof OneUiKeyboardColors oneUi) {
+            final KeyboardTransparencyStyle expectedStyle = SettingsKt.readTransparencyStyle(ctx);
+            final boolean styleMatches = oneUi.getTransparencyStyle() == expectedStyle;
+            final boolean alphaMatches = oneUi.getSpec().isHighContrast()
+                    || oneUi.getSurfaceGlassAlphaPercent() == expectedAlphaPercent;
+            if (styleMatches && alphaMatches) {
+                return;
+            }
+        }
+        applyGlassAlphaInPlace();
     }
 
     private static boolean useUnifiedTransparentSurface(@NonNull final Colors colors) {
@@ -1202,6 +1216,7 @@ public final class KeyboardSwitcher {
     public void dismissResizeOverlay() {
         final boolean wasVisible = mResizeOverlayView != null && mResizeOverlayView.getVisibility() != View.GONE;
         if (wasVisible) {
+            mResizeOverlayView.clearFocus();
             mResizeOverlayView.setVisibility(View.GONE);
         }
         if (mStripRow != null && mStripRow.getVisibility() != View.VISIBLE) {
@@ -1210,11 +1225,27 @@ public final class KeyboardSwitcher {
         if (!wasVisible) {
             return;
         }
+        restoreMainKeyboardVisibilityIfAppropriate();
         FloatingKeyboardUtils.clearFloatingResizeAlphaIsolation(mMainKeyboardFrame);
         if (Settings.getValues() != null && Settings.getValues().mIsFloatingKeyboard && mCurrentInputView != null) {
             FloatingKeyboardUtils.setFloating(mCurrentInputView);
         } else {
             applySizePreviewLiftState();
+        }
+        if (mKeyboardViewWrapper != null) {
+            mKeyboardViewWrapper.requestLayout();
+            mKeyboardViewWrapper.invalidate();
+        }
+        if (mMainKeyboardFrame != null) {
+            mMainKeyboardFrame.requestLayout();
+            mMainKeyboardFrame.invalidate();
+        }
+        if (mCurrentInputView != null) {
+            mCurrentInputView.requestLayout();
+            mCurrentInputView.invalidate();
+        }
+        if (mLatinIME != null) {
+            mLatinIME.requestInsetsRecompute();
         }
     }
 
@@ -1558,7 +1589,7 @@ public final class KeyboardSwitcher {
                 return Unit.INSTANCE;
             });
             mResizeOverlayView.setOnFloatingAlphaChanged(pct -> {
-                applyGlassAlphaInPlace();
+                applyGlassAlphaInPlaceIfNeeded(pct);
                 return Unit.INSTANCE;
             });
             mResizeOverlayView.setOnDoneRequested(() -> {

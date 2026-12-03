@@ -1096,6 +1096,7 @@ public class LatinIME extends InputMethodService implements
             mHandler.cancelUpdateSuggestionStrip();
             setNeutralSuggestionStrip();
         }
+        mClipboardHistoryManager.checkFreshClipboardImageOnInputStart(editorInfo);
 
         mainKeyboardView.setMainDictionaryAvailability(mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
         mainKeyboardView.setKeyPreviewPopupEnabled(currentSettingsValues.mKeyPreviewPopupOn);
@@ -1120,6 +1121,7 @@ public class LatinIME extends InputMethodService implements
                 FloatingKeyboardUtils.setFloating(mInputView);
             setNavigationBarColor();
             workaroundForHuaweiStatusBarIssue();
+            mClipboardHistoryManager.checkFreshClipboardImageOnInputStart(getCurrentInputEditorInfo());
         }
     }
 
@@ -1399,10 +1401,25 @@ public class LatinIME extends InputMethodService implements
         return super.onEvaluateInputViewShown();
     }
 
+    public void requestInsetsRecompute() {
+        if (mInputView == null) return;
+        if (isFullscreenMode()) {
+            updateFullscreenMode();
+        } else {
+            KtxKt.updateSoftInputWindowLayoutParameters(this, mInputView);
+        }
+        mInputView.requestApplyInsets();
+        mInputView.requestLayout();
+        mInputView.invalidateOutline();
+        mInputView.invalidate();
+    }
+
     @Override
     public boolean onEvaluateFullscreenMode() {
-        if (isImeSuppressedByHardwareKeyboard() || mSettings.getCurrent().mIsFloatingKeyboard) {
-            // If there is a hardware keyboard or we're floating, disable full screen mode.
+        if (isImeSuppressedByHardwareKeyboard()
+                || mSettings.getCurrent().mIsFloatingKeyboard
+                || mKeyboardSwitcher.isShowingResizeOverlay()) {
+            // If there is a hardware keyboard, floating mode, or active resize overlay, disable full screen mode.
             return false;
         }
         // Reread resource value here, because this method is called by the framework as needed.

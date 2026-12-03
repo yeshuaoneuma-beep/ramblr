@@ -144,6 +144,89 @@ class KeyboardWrapperView @JvmOverloads constructor(
         }
     }
 
+    private fun resolvePrimaryContentView(): View? {
+        val emojiView = findViewById<View?>(R.id.emoji_palettes_view)
+        if (emojiView != null && emojiView.visibility == VISIBLE) {
+            return emojiView
+        }
+        val clipboardView = findViewById<View?>(R.id.clipboard_history_view)
+        if (clipboardView != null && clipboardView.visibility == VISIBLE) {
+            return clipboardView
+        }
+        val mainKeyboardView = findViewById<View?>(R.id.keyboard_view)
+        if (mainKeyboardView != null && mainKeyboardView.visibility != GONE) {
+            return mainKeyboardView
+        }
+        return mainKeyboardView
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val primary = resolvePrimaryContentView()
+        if (primary == null) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+
+        // Measure the active primary keyboard content view FIRST so overlay children
+        // (kb_resize_overlay_view, kb_overflow_tools_view, kb_one_handed_rail) can NEVER
+        // inflate KeyboardWrapperView height in docked AT_MOST mode.
+        measureChildWithMargins(primary, widthMeasureSpec, 0, heightMeasureSpec, 0)
+
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+        val primaryW = primary.measuredWidth + paddingLeft + paddingRight
+        val wrapperWidth = when (widthMode) {
+            MeasureSpec.EXACTLY -> widthSize
+            MeasureSpec.AT_MOST -> if (oneHandedModeEnabled) widthSize else primaryW.coerceAtMost(widthSize).coerceAtLeast(suggestedMinimumWidth)
+            else -> primaryW.coerceAtLeast(suggestedMinimumWidth)
+        }
+
+        val primaryH = primary.measuredHeight + paddingTop + paddingBottom
+        val wrapperHeight = resolveSize(primaryH.coerceAtLeast(suggestedMinimumHeight), heightMeasureSpec)
+
+        val innerWidth = (wrapperWidth - paddingLeft - paddingRight).coerceAtLeast(0)
+        val innerHeight = (wrapperHeight - paddingTop - paddingBottom).coerceAtLeast(0)
+        val kbColumnWidth = primary.measuredWidth.coerceIn(0, innerWidth)
+        val spareWidth = (innerWidth - kbColumnWidth).coerceAtLeast(0)
+
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child === primary || child.visibility == GONE) continue
+            when (child.id) {
+                R.id.kb_resize_overlay_view -> {
+                    child.measure(
+                        MeasureSpec.makeMeasureSpec(innerWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(innerHeight, MeasureSpec.EXACTLY),
+                    )
+                }
+                R.id.kb_overflow_tools_view -> {
+                    val targetWidth = if (oneHandedModeEnabled) kbColumnWidth else innerWidth
+                    child.measure(
+                        MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(innerHeight, MeasureSpec.EXACTLY),
+                    )
+                }
+                R.id.kb_one_handed_rail -> {
+                    child.measure(
+                        MeasureSpec.makeMeasureSpec(spareWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(innerHeight, MeasureSpec.EXACTLY),
+                    )
+                }
+                else -> {
+                    measureChildWithMargins(
+                        child,
+                        MeasureSpec.makeMeasureSpec(innerWidth, MeasureSpec.AT_MOST),
+                        0,
+                        MeasureSpec.makeMeasureSpec(innerHeight, MeasureSpec.AT_MOST),
+                        0,
+                    )
+                }
+            }
+        }
+
+        setMeasuredDimension(wrapperWidth, wrapperHeight)
+    }
+
     @SuppressLint("RtlHardcoded")
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val width = right - left

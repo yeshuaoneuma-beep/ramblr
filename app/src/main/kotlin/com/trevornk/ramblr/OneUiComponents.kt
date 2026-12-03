@@ -144,9 +144,13 @@ object OneUiComponents {
         private var coreProgress = 0f
         private var progressAnimator: ValueAnimator? = null
 
+        internal val renderedCoreProgress: Float
+            get() = coreProgress
+
         init {
             layoutParams = LinearLayout.LayoutParams(dp(context, INDICATOR_TOUCH_DP), dp(context, INDICATOR_TOUCH_DP))
             setBackgroundColor(Color.TRANSPARENT)
+            setWillNotDraw(false)
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -157,40 +161,41 @@ object OneUiComponents {
         override fun isChecked(): Boolean = checkedState
 
         override fun setChecked(checked: Boolean) {
-            if (checkedState == checked) return
+            val target = if (checked) 1f else 0f
+            val stateChanged = checkedState != checked
+            val visualDrifted = coreProgress != target || isSelected != checked
+            if (!stateChanged && !visualDrifted && progressAnimator == null) return
+
+            progressAnimator?.cancel()
+            progressAnimator = null
             checkedState = checked
             isSelected = checked
-            val target = if (checked) 1f else 0f
-            progressAnimator?.cancel()
-            val animDisabled = runCatching {
-                AndroidSettings.Global.getFloat(
-                    context.contentResolver,
-                    AndroidSettings.Global.ANIMATOR_DURATION_SCALE,
-                    1f,
-                ) == 0f
-            }.getOrDefault(false)
-            if (animDisabled || !isAttachedToWindow) {
-                coreProgress = target
-                invalidate()
-            } else {
-                progressAnimator = ValueAnimator.ofFloat(coreProgress, target).apply {
-                    duration = 140L
-                    addUpdateListener { anim ->
-                        coreProgress = anim.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
-            }
+            // Deterministically update visual ring + filled cobalt core immediately so programmatic
+            // updates never stall at 0f during sibling relayouts or OEM reduced-motion policies.
+            coreProgress = target
+            refreshDrawableState()
+            invalidate()
+            postInvalidateOnAnimation()
         }
 
         override fun toggle() {
             isChecked = !checkedState
         }
 
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            val target = if (checkedState) 1f else 0f
+            if (coreProgress != target || isSelected != checkedState) {
+                coreProgress = target
+                isSelected = checkedState
+                invalidate()
+            }
+        }
+
         override fun onDetachedFromWindow() {
             progressAnimator?.cancel()
             progressAnimator = null
+            coreProgress = if (checkedState) 1f else 0f
             super.onDetachedFromWindow()
         }
 

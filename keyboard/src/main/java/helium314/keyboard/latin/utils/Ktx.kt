@@ -105,7 +105,7 @@ fun Context.getDisplayContext(): Context {
 
 /** Override layout parameters to expand SoftInputWindow to the entire screen, See setInputView and SoftInputWindow.updateWidthHeight */
 fun InputMethodService.updateSoftInputWindowLayoutParameters(inputView: View?) {
-    val window = window.window ?: return
+    val window = window?.window ?: return
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     window.decorView.setBackgroundColor(Color.TRANSPARENT)

@@ -73,6 +73,10 @@ object KeyboardSettingsController {
     const val MAX_SIDE_PADDING_SCALE = 1.5f
     const val MIN_DOCKED_BOTTOM_OFFSET_DP = 0
     const val MAX_DOCKED_BOTTOM_OFFSET_DP = 80
+    const val CLIPBOARD_RETENTION_KEEP_FOREVER = 0
+    const val CLIPBOARD_RETENTION_1_HOUR = 60
+    const val CLIPBOARD_RETENTION_24_HOURS = 1440
+    const val CLIPBOARD_RETENTION_7_DAYS = 10080
 
     private fun prefs(context: Context): SharedPreferences =
         DeviceProtectedUtils.getSharedPreferences(context)
@@ -248,6 +252,26 @@ object KeyboardSettingsController {
 
     fun setClipboardSuggestionsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean(Settings.PREF_SUGGEST_CLIPBOARD_CONTENT, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getClipboardRetentionMinutes(context: Context): Int {
+        val raw = prefs(context).getInt(
+            Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME,
+            Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME,
+        )
+        return if (raw <= 0 || raw == 121) CLIPBOARD_RETENTION_KEEP_FOREVER else raw
+    }
+
+    fun setClipboardRetentionMinutes(context: Context, minutes: Int) {
+        val normalized = when {
+            minutes <= 0 || minutes == 121 -> CLIPBOARD_RETENTION_KEEP_FOREVER
+            minutes == CLIPBOARD_RETENTION_1_HOUR -> CLIPBOARD_RETENTION_1_HOUR
+            minutes == CLIPBOARD_RETENTION_24_HOURS -> CLIPBOARD_RETENTION_24_HOURS
+            minutes == CLIPBOARD_RETENTION_7_DAYS -> CLIPBOARD_RETENTION_7_DAYS
+            else -> minutes
+        }
+        prefs(context).edit { putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, normalized) }
         RhemaLatinIME.requestLiveReload()
     }
 
