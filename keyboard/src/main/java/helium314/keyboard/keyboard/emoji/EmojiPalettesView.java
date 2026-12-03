@@ -19,6 +19,8 @@ import android.content.res.TypedArray;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AttributeSet;
@@ -41,6 +43,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle;
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 
 import helium314.keyboard.event.HapticEvent;
@@ -312,6 +315,33 @@ public final class EmojiPalettesView extends LinearLayout
         tabView.animate().cancel();
     }
 
+    private static void applyStripSurfaceBackground(@NonNull View view, @NonNull Colors colors) {
+        if (colors.isGlassTransparencyActive() || colors.getTransparencyStyle() != KeyboardTransparencyStyle.FROSTED) {
+            view.setBackgroundColor(Color.TRANSPARENT);
+        } else {
+            colors.setBackground(view, ColorType.STRIP_BACKGROUND);
+        }
+    }
+
+    private static Drawable wrapAdaptiveIconDrawable(
+            @NonNull Context ctx, int resId, int tint, boolean needsShadow) {
+        final Drawable raw = ContextCompat.getDrawable(ctx, resId);
+        if (raw == null) return null;
+        final Drawable fg = raw.mutate();
+        fg.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+        if (!needsShadow) return fg;
+        final Drawable shadowRaw = ContextCompat.getDrawable(ctx, resId);
+        if (shadowRaw == null) return fg;
+        final Drawable shadow = shadowRaw.mutate();
+        final boolean isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(tint, 0xFF)) >= 0.45;
+        final int shadowColor = isLight ? 0x88000000 : 0x88FFFFFF;
+        shadow.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(shadowColor, BlendModeCompat.SRC_IN));
+        final int offsetPx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density));
+        final LayerDrawable layer = new LayerDrawable(new Drawable[]{shadow, fg});
+        layer.setLayerInset(0, 0, offsetPx, 0, -offsetPx);
+        return layer;
+    }
+
     private void applyCategoryTabStyle(@NonNull ImageView tabView, boolean selected, boolean animateBounce) {
         final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
         final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
@@ -323,7 +353,17 @@ public final class EmojiPalettesView extends LinearLayout
                 : ColorUtils.setAlphaComponent(inactiveBase, 0xA8);
         final int tint = selected ? accentColor : inactiveColor;
         tabView.setImageTintList(null);
-        tabView.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+        final Object tagObj = tabView.getTag();
+        if (tagObj instanceof EmojiCategory.Category category) {
+            tabView.clearColorFilter();
+            tabView.setImageDrawable(wrapAdaptiveIconDrawable(
+                    getContext(),
+                    mEmojiCategory.getCategoryTabIcon(category),
+                    tint,
+                    colors.needsAdaptiveContrastShadow()));
+        } else {
+            tabView.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
+        }
         tabView.setBackgroundColor(Color.TRANSPARENT);
         cancelTabWiggle(tabView);
         if (selected && animateBounce && !isAnimationsDisabled()) {
@@ -363,13 +403,14 @@ public final class EmojiPalettesView extends LinearLayout
         final int gap = Math.round((compact ? 1f : 2f) * density);
 
         mTabStrip.removeAllViews();
-        mColors.setBackground(mTabStrip, ColorType.STRIP_BACKGROUND);
+        applyStripSurfaceBackground(mTabStrip, colors);
         mTabStrip.setGravity(android.view.Gravity.CENTER_VERTICAL);
         mTabStrip.setPadding(Math.round(6f * density), 0, Math.round(6f * density), 0);
 
+        final boolean needsShadow = colors.needsAdaptiveContrastShadow();
         final ImageButton backBtn = createUpperStripButton(
                 ctx, R.drawable.kb_ic_keyboard_return, iconColor,
-                ctx.getString(R.string.kb_emoji_back_to_keyboard_desc), btnSize, btnPad);
+                ctx.getString(R.string.kb_emoji_back_to_keyboard_desc), btnSize, btnPad, needsShadow);
         backBtn.setId(R.id.kb_emoji_back_to_alpha_btn);
         backBtn.setOnClickListener(v -> {
             AudioAndHapticFeedbackManager.getInstance()
@@ -384,13 +425,16 @@ public final class EmojiPalettesView extends LinearLayout
 
         final ImageButton activeEmojiBtn = createUpperStripButton(
                 ctx, R.drawable.kb_ic_emoji, accentColor,
-                ctx.getString(R.string.spoken_description_emoji), btnSize, btnPad);
+                ctx.getString(R.string.spoken_description_emoji), btnSize, btnPad, needsShadow);
         final GradientDrawable activeBg = new GradientDrawable();
         activeBg.setShape(GradientDrawable.RECTANGLE);
         activeBg.setCornerRadius(10f * density);
-        if (isHighContrast) {
+        if (isHighContrast || colors.getTransparencyStyle() == KeyboardTransparencyStyle.OUTLINED) {
             activeBg.setColor(Color.TRANSPARENT);
             activeBg.setStroke(Math.max(1, Math.round(1.5f * density)), accentColor);
+        } else if (colors.getTransparencyStyle() == KeyboardTransparencyStyle.MINIMAL) {
+            activeBg.setColor(Color.TRANSPARENT);
+            activeBg.setStroke(Math.max(1, Math.round(1.25f * density)), accentColor);
         } else {
             activeBg.setColor(ColorUtils.setAlphaComponent(accentColor, 36));
         }
@@ -402,7 +446,7 @@ public final class EmojiPalettesView extends LinearLayout
 
         final ImageButton clipboardBtn = createUpperStripButton(
                 ctx, R.drawable.kb_ic_clipboard, iconColor,
-                ctx.getString(R.string.kb_clipboard_title), btnSize, btnPad);
+                ctx.getString(R.string.kb_clipboard_title), btnSize, btnPad, needsShadow);
         ((LinearLayout.LayoutParams) clipboardBtn.getLayoutParams()).setMarginStart(gap);
         clipboardBtn.setOnClickListener(v -> {
             AudioAndHapticFeedbackManager.getInstance()
@@ -415,7 +459,7 @@ public final class EmojiPalettesView extends LinearLayout
         if (sv != null && sv.mShowsVoiceInputKey) {
             final ImageButton micBtn = createUpperStripButton(
                     ctx, R.drawable.kb_ic_mic, iconColor,
-                    ctx.getString(R.string.spoken_description_mic), btnSize, btnPad);
+                    ctx.getString(R.string.spoken_description_mic), btnSize, btnPad, needsShadow);
             ((LinearLayout.LayoutParams) micBtn.getLayoutParams()).setMarginStart(gap);
             micBtn.setOnClickListener(v -> {
                 AudioAndHapticFeedbackManager.getInstance()
@@ -427,19 +471,14 @@ public final class EmojiPalettesView extends LinearLayout
     }
 
     private static ImageButton createUpperStripButton(
-            @NonNull Context ctx, int drawableRes, int tint, String contentDesc, int sizePx, int padPx) {
+            @NonNull Context ctx, int drawableRes, int tint, String contentDesc, int sizePx, int padPx, boolean needsShadow) {
         final ImageButton btn = new ImageButton(ctx, null, 0);
         btn.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
         btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         btn.setPadding(padPx, padPx, padPx, padPx);
         btn.setBackgroundColor(Color.TRANSPARENT);
         btn.setContentDescription(contentDesc);
-        final Drawable d = ContextCompat.getDrawable(ctx, drawableRes);
-        if (d != null) {
-            final Drawable mutated = d.mutate();
-            mutated.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
-            btn.setImageDrawable(mutated);
-        }
+        btn.setImageDrawable(wrapAdaptiveIconDrawable(ctx, drawableRes, tint, needsShadow));
         return btn;
     }
 
@@ -457,7 +496,8 @@ public final class EmojiPalettesView extends LinearLayout
             }
         }
         mCategoryBar.removeAllViews();
-        mColors.setBackground(mCategoryBar, ColorType.STRIP_BACKGROUND);
+        final Colors colors = Settings.getValues() != null ? Settings.getValues().mColors : mColors;
+        applyStripSurfaceBackground(mCategoryBar, colors);
 
         final ImageButton searchBtn = new ImageButton(ctx, null, 0);
         searchBtn.setId(R.id.kb_emoji_search_btn);
@@ -494,10 +534,9 @@ public final class EmojiPalettesView extends LinearLayout
                 && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
         final int base = colors.get(ColorType.EMOJI_CATEGORY);
         final int tint = isHighContrast ? base : ColorUtils.setAlphaComponent(base, 0xCC);
-        final Drawable d = mEmojiSearchBtn.getDrawable();
-        if (d != null) {
-            d.mutate().setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(tint, BlendModeCompat.SRC_IN));
-        }
+        mEmojiSearchBtn.clearColorFilter();
+        mEmojiSearchBtn.setImageDrawable(wrapAdaptiveIconDrawable(
+                getContext(), R.drawable.kb_ic_search, tint, colors.needsAdaptiveContrastShadow()));
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -547,23 +586,84 @@ public final class EmojiPalettesView extends LinearLayout
         }
         final int delPad = Math.round((compact ? 7f : 9f) * density);
         mEmojiDeleteBtn.setPadding(delPad, delPad, delPad, delPad);
-        final GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setShape(GradientDrawable.RECTANGLE);
-        pillBg.setCornerRadius(10f * density);
-        pillBg.setColor(colors.get(ColorType.FUNCTIONAL_KEY_BACKGROUND));
-        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
-                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
-        if (isHighContrast && colors instanceof OneUiKeyboardColors oneUi) {
-            final Integer border = oneUi.getSpec().getKeyBorder();
-            if (border != null) {
-                pillBg.setStroke(Math.max(1, Math.round(1.25f * density)), border);
+
+        final OneUiKeyboardColors oneUi = (colors instanceof OneUiKeyboardColors) ? (OneUiKeyboardColors) colors : null;
+        final boolean isHighContrast = oneUi != null && oneUi.getSpec().isHighContrast();
+        final KeyboardTransparencyStyle style = colors.getTransparencyStyle();
+        final int glassAlpha = oneUi != null ? oneUi.getEffectiveSurfaceGlassAlphaPercent() : 100;
+        final int accent = colors.get(ColorType.EMOJI_CATEGORY_SELECTED);
+        final int iconTint = colors.get(ColorType.KEY_ICON);
+        final float radiusPx = 10f * density;
+
+        final GradientDrawable normalBg = new GradientDrawable();
+        normalBg.setShape(GradientDrawable.RECTANGLE);
+        normalBg.setCornerRadius(radiusPx);
+
+        final GradientDrawable pressedBg = new GradientDrawable();
+        pressedBg.setShape(GradientDrawable.RECTANGLE);
+        pressedBg.setCornerRadius(radiusPx);
+
+        if (style == KeyboardTransparencyStyle.OUTLINED) {
+            final int wireColor = oneUi != null
+                    ? oneUi.resolveWireframeOutlineColor(OneUiKeyboardColors.KeySlot.FUNCTIONAL)
+                    : iconTint;
+            normalBg.setColor(Color.TRANSPARENT);
+            normalBg.setStroke(Math.max(1, Math.round(1.25f * density)), wireColor);
+            pressedBg.setColor(ColorUtils.setAlphaComponent(accent, 58));
+            pressedBg.setStroke(Math.max(1, Math.round(1.5f * density)), accent);
+        } else if (style == KeyboardTransparencyStyle.MINIMAL) {
+            normalBg.setColor(Color.TRANSPARENT);
+            pressedBg.setColor(ColorUtils.setAlphaComponent(accent, 56));
+            pressedBg.setStroke(Math.max(1, Math.round(1f * density)), ColorUtils.setAlphaComponent(accent, 155));
+        } else {
+            final int baseFill = colors.get(ColorType.FUNCTIONAL_KEY_BACKGROUND);
+            if (!isHighContrast && glassAlpha <= 0) {
+                normalBg.setColor(Color.TRANSPARENT);
+                pressedBg.setColor(ColorUtils.setAlphaComponent(accent, 56));
+            } else if (!isHighContrast && glassAlpha < 98) {
+                final int scaledAlpha = Math.max(0, Math.min(255, Math.round((Color.alpha(baseFill) * glassAlpha) / 100f)));
+                normalBg.setColor(ColorUtils.setAlphaComponent(baseFill, scaledAlpha));
+                final int rimAlpha = Math.round(140f * Math.min(1f, glassAlpha / 25f));
+                if (rimAlpha > 0) {
+                    normalBg.setStroke(Math.max(1, Math.round(1f * density)), ColorUtils.setAlphaComponent(iconTint, rimAlpha));
+                }
+                pressedBg.setColor(ColorUtils.setAlphaComponent(baseFill, Math.min(255, scaledAlpha + 52)));
+            } else {
+                normalBg.setColor(baseFill);
+                if (isHighContrast && oneUi != null && oneUi.getSpec().getKeyBorder() != null) {
+                    normalBg.setStroke(Math.max(1, Math.round(1.25f * density)), oneUi.getSpec().getKeyBorder());
+                }
+                pressedBg.setColor(ColorUtils.blendARGB(baseFill, iconTint, 0.16f));
             }
         }
-        mEmojiDeleteBtn.setBackground(pillBg);
+        final StateListDrawable stateBg = new StateListDrawable();
+        stateBg.addState(new int[]{android.R.attr.state_pressed}, pressedBg);
+        stateBg.addState(new int[]{}, normalBg);
+        mEmojiDeleteBtn.setBackground(stateBg);
         final Drawable d = mEmojiDeleteBtn.getDrawable();
         if (d != null) {
             d.mutate().setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
-                    colors.get(ColorType.KEY_ICON), BlendModeCompat.SRC_IN));
+                    iconTint, BlendModeCompat.SRC_IN));
+        }
+    }
+
+    public void refreshThemeColors() {
+        if (!initialized) return;
+        final SettingsValues sv = Settings.getValues();
+        if (sv == null || sv.mColors == null) return;
+        mColors = sv.mColors;
+        populatePinnedUpperToolbar();
+        styleSearchButton();
+        styleDeleteButton();
+        if (mCategoryBar != null) {
+            applyStripSurfaceBackground(mCategoryBar, mColors);
+            final EmojiCategory.Category active = mEmojiCategory.getCurrentCategory();
+            for (int i = 0; i < mCategoryBar.getChildCount(); i++) {
+                final View child = mCategoryBar.getChildAt(i);
+                if (child instanceof ImageView && child.getTag() instanceof EmojiCategory.Category) {
+                    applyCategoryTabStyle((ImageView) child, active.equals(child.getTag()), false);
+                }
+            }
         }
     }
 
@@ -702,7 +802,7 @@ public final class EmojiPalettesView extends LinearLayout
         styleSearchButton();
         styleDeleteButton();
         if (mCategoryBar != null) {
-            mColors.setBackground(mCategoryBar, ColorType.STRIP_BACKGROUND);
+            applyStripSurfaceBackground(mCategoryBar, mColors);
             final EmojiCategory.Category active = mEmojiCategory.getCurrentCategory();
             for (int i = 0; i < mCategoryBar.getChildCount(); i++) {
                 final View child = mCategoryBar.getChildAt(i);

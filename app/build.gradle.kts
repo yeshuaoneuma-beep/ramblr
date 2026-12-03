@@ -133,7 +133,7 @@ android {
         applicationId = "com.yeshua.rhemacadence"
         minSdk = 30
         targetSdk = 36
-        versionCode = 67
+        versionCode = 68
         versionName = "1.0.57"
 
         buildConfigField("String", "OMNIROUTE_BASE_URL", "\"$omniRouteBaseUrl\"")

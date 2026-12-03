@@ -23,6 +23,7 @@ import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardPrefsMigration
 import com.yeshua.rhemacadence.keyboard.KeyboardRuntimeInit
 import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.LandscapeKeyboardMode
 import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardPalettes
@@ -70,7 +71,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private var pendingRootScrollRestore: Boolean = false
     private var activeDialog: AlertDialog? = null
     private var activeSheet: BottomSheetDialog? = null
-    private var sizeActivateToggle: OneUiComponents.CobaltRingToggleView? = null
     private var sizeTestStripView: View? = null
     private var sizeResizeInput: EditText? = null
 
@@ -112,7 +112,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
     override fun onPause() {
         captureRootScrollY()
-        clearSizePreviewLiftFromHost()
         super.onPause()
     }
 
@@ -125,20 +124,11 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     }
 
     override fun onDestroy() {
-        clearSizePreviewLiftFromHost()
-        RhemaLatinIME.setSizePreviewLiftListener(null)
         activeDialog?.dismiss()
         activeDialog = null
         activeSheet?.dismiss()
         activeSheet = null
         super.onDestroy()
-    }
-
-    private fun clearSizePreviewLiftFromHost() {
-        if (RhemaLatinIME.isSizePreviewLiftActive()) {
-            RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
-        }
-        sizeActivateToggle?.isChecked = false
     }
 
     private fun captureRootScrollY() {
@@ -162,8 +152,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     internal fun navigateBack() {
         if (currentPage != Page.ROOT) {
             if (currentPage == Page.SIZE_AND_TRANSPARENCY) {
-                clearSizePreviewLiftFromHost()
-                RhemaLatinIME.setSizePreviewLiftListener(null)
                 RhemaLatinIME.requestResizeMode(false)
             }
             currentPage = Page.ROOT
@@ -207,9 +195,6 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED,
             )
         } else {
-            clearSizePreviewLiftFromHost()
-            RhemaLatinIME.setSizePreviewLiftListener(null)
-            sizeActivateToggle = null
             sizeTestStripView = null
             sizeResizeInput = null
             window.setSoftInputMode(
@@ -463,9 +448,15 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
         val heightPct = (KeyboardSettingsController.getKeyboardHeightScale(this) * 100f).roundToInt()
         val glassAlphaPct = KeyboardSettingsController.getFloatingAlphaPercent(this)
+        val transparencyStyle = KeyboardSettingsController.getTransparencyStyle(this)
+        val transparencySummary = if (transparencyStyle == KeyboardTransparencyStyle.FROSTED) {
+            "Frosted $glassAlphaPct%"
+        } else {
+            KeyboardSettingsPolicy.transparencyStyleLabel(transparencyStyle)
+        }
         val sizeRow = settingsRow(
             title = "Size and transparency",
-            subtitle = "Height $heightPct% \u00b7 Opacity $glassAlphaPct%",
+            subtitle = "Height $heightPct% \u00b7 $transparencySummary",
             icon = R.drawable.ic_kb_settings_size,
         ) {
             navigateTo(Page.SIZE_AND_TRANSPARENCY)
@@ -1004,19 +995,22 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             addView(starterRow)
         })
 
-        // 1-tap Auto-balance contrast flat hairline action
-        val autoBalanceRow = OneUiComponents.flatActionRow(
+        // Auto-balance contrast toggle row with visible circular CobaltRingToggleView
+        val (autoBalanceRow, autoBalanceToggle) = KeyboardSettingsPickers.switchRow(
             context = this,
-            label = "Auto-balance contrast",
+            title = "Auto-balance contrast",
             subtitle = "Auto-tune label, functional key, and border readability for your surface & keys",
-            titleTag = true,
-        ) {
-            editCustomStudio { base -> KeyboardSettingsPolicy.autoBalanceContrast(base) }
-            renderEditorTab()
-            toast("Contrast auto-balanced for readability")
-        }.apply {
-            tag = TAG_AUTO_BALANCE_CONTRAST
+            checked = KeyboardSettingsController.isAutoBalanceContrastEnabled(this),
+            switchTag = TAG_AUTO_BALANCE_CONTRAST_TOGGLE,
+        ) { enabled ->
+            KeyboardSettingsController.setAutoBalanceContrastEnabled(this, enabled)
+            if (enabled) {
+                editCustomStudio { base -> KeyboardSettingsPolicy.autoBalanceContrast(base) }
+                renderEditorTab()
+                toast("Contrast auto-balanced for readability")
+            }
         }
+        autoBalanceRow.tag = TAG_AUTO_BALANCE_CONTRAST
         root.addView(autoBalanceRow)
         root.addView(hairlineDivider(24, 24))
         root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(LP_MATCH, dp(10)) })
@@ -1151,7 +1145,23 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                                 initialGradientEnabled = initialGradOn,
                                 initialGradientAngleDegrees = latest.gradientAngleDegrees,
                             ) { result ->
-                                editCustomStudio { base -> slot.applyResult(base, result) }
+                                val isAutoBalanceOn = KeyboardSettingsController.isAutoBalanceContrastEnabled(this)
+                                val manualContrastOverride = slot.label == "Label" ||
+                                    slot.label == "Functional key" ||
+                                    slot.label == "Border"
+                                val surfaceOrKeyEdited = slot.label == "Surface" || slot.label == "Key fill"
+                                if (isAutoBalanceOn && manualContrastOverride) {
+                                    KeyboardSettingsController.setAutoBalanceContrastEnabled(this, false)
+                                    autoBalanceToggle.isChecked = false
+                                }
+                                editCustomStudio { base ->
+                                    val edited = slot.applyResult(base, result)
+                                    if (isAutoBalanceOn && surfaceOrKeyEdited) {
+                                        KeyboardSettingsPolicy.autoBalanceContrast(edited)
+                                    } else {
+                                        edited
+                                    }
+                                }
                                 renderEditorTab()
                             },
                         )
@@ -1294,37 +1304,19 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
         root.addView(
             explainer(
-                "Drag the handles on the keyboard to adjust size and transparency. Tap Activate to lift the keyboard over the TEST bar below.",
+                "Choose a transparency style below, tap Show keyboard to adjust size and transparency directly on the keyboard, and freely drag Floating or Full float keyboards over the TEST bar by their bottom handle.",
             ),
         )
 
-        val (activateRow, activateToggle) = KeyboardSettingsPickers.switchRow(
+        root.addView(sectionHeader("Transparency style"))
+        val styleSelector = KeyboardSettingsPickers.buildThreePillStyleSelector(
             context = this,
-            title = "Activate",
-            subtitle = "Lift keyboard over the TEST bar to preview frosted transparency",
-            checked = RhemaLatinIME.isSizePreviewLiftActive(),
-            switchTag = TAG_SIZE_ACTIVATE_TOGGLE,
-            activeColorRes = R.color.oneui_locked_green,
-        ) { enabled ->
-            if (enabled) {
-                val strip = sizeTestStripView
-                val loc = IntArray(2)
-                strip?.getLocationOnScreen(loc)
-                val targetTopY = loc[1].coerceAtLeast(0)
-                RhemaLatinIME.requestSizePreviewLift(true, targetTopY, packageName)
-                RhemaLatinIME.requestResizeMode(true)
-                openSizeResizeKeyboard()
-            } else {
-                RhemaLatinIME.requestSizePreviewLift(false, 0, null)
-            }
+            selected = KeyboardSettingsController.getTransparencyStyle(this),
+        ) { style ->
+            // In-place update only: never call renderPage() so an open keyboard stays visible.
+            KeyboardSettingsController.setTransparencyStyle(this, style)
         }
-        sizeActivateToggle = activateToggle
-        RhemaLatinIME.setSizePreviewLiftListener { active ->
-            if (!active) {
-                sizeActivateToggle?.isChecked = false
-            }
-        }
-        root.addView(activateRow)
+        root.addView(styleSelector)
         root.addView(hairlineDivider(24, 24))
 
         val testStrip = KeyboardSettingsPickers.buildSizeTestStrip(this)
@@ -1548,13 +1540,17 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_BACKSPACE_REVERTS_SWITCH = "keyboard_backspace_reverts_switch"
         const val TAG_SHOW_RESIZE_KEYBOARD_BTN = "keyboard_show_resize_btn"
         const val TAG_SIZE_RESIZE_INPUT = "keyboard_size_resize_input"
-        const val TAG_SIZE_ACTIVATE_TOGGLE = "keyboard_size_activate_toggle"
+        const val TAG_SIZE_TRANSPARENCY_STYLE_SELECTOR = "keyboard_size_transparency_style_selector"
+        const val TAG_SIZE_STYLE_FROSTED = "keyboard_size_style_frosted"
+        const val TAG_SIZE_STYLE_OUTLINED = "keyboard_size_style_outlined"
+        const val TAG_SIZE_STYLE_MINIMAL = "keyboard_size_style_minimal"
         const val TAG_SIZE_TEST_STRIP = "keyboard_size_test_strip"
         const val TAG_SIZE_RESET_BTN = "keyboard_size_reset_btn"
         const val TAG_FONT_SIZE_RESET_BTN = "keyboard_font_size_reset_btn"
         const val TAG_STICKY_TEST_BAR = "keyboard_sticky_test_bar"
         const val TAG_STICKY_TEST_INPUT = "keyboard_sticky_test_input"
         const val TAG_AUTO_BALANCE_CONTRAST = "keyboard_auto_balance_contrast"
+        const val TAG_AUTO_BALANCE_CONTRAST_TOGGLE = "keyboard_auto_balance_contrast_toggle"
 
         fun mainRowSubtitle(context: Context): String = runCatching {
             val lang = KeyboardSettingsPolicy.languageLabel(

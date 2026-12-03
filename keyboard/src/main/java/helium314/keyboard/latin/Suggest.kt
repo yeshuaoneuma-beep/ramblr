@@ -8,6 +8,7 @@ package helium314.keyboard.latin
 import android.text.TextUtils
 import com.android.inputmethod.latin.utils.BinaryDictionaryUtils
 import com.yeshua.rhemacadence.keyboard.ContractionRanker
+import com.yeshua.rhemacadence.keyboard.PredictionQualityRanker
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.internal.keyboard_parser.getEmojiDefaultVersion
 import helium314.keyboard.latin.SuggestedWords.SuggestedWordInfo
@@ -183,13 +184,26 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val isPromotedContraction = candidateForAutoCorrect != null &&
             candidateForAutoCorrect.isAppropriateForAutoCorrection &&
             ContractionRanker.isPromotedContraction(consideredWord, candidateForAutoCorrect.mWord, mainLocale)
+        val isAcronymHijackCandidate = candidateForAutoCorrect != null &&
+            !PredictionQualityRanker.isTypedAllCaps(consideredWord) &&
+            PredictionQualityRanker.isShortAllCapsAcronym(candidateForAutoCorrect.mWord) &&
+            candidateForAutoCorrect.mWord != consideredWord
+        val isPureRefinement = candidateForAutoCorrect != null &&
+            PredictionQualityRanker.isPureSameWordRefinement(consideredWord, candidateForAutoCorrect.mWord, mainLocale)
+        val isTwoLetterNonContractionGuard = consideredWord.length == 2 &&
+            !isPromotedContraction &&
+            !isPureRefinement
+        val isExactValidWordProtected = consideredWord.length >= 2 &&
+            !isPromotedContraction &&
+            !isPureRefinement &&
+            isValidNonAcronymTypedWord(consideredWord, typedWordInfo, suggestionResults, mainLocale)
 
         val scoreLimit = Settings.getValues().mScoreLimitForAutocorrect
         // We allow auto-correction if whitelisting is not required or the word is whitelisted,
         // or if the word had more than one char and was not suggested.
         val allowsToBeAutoCorrected: Boolean
-        if (isEmojiCandidate) {
-            // Emoji suggestions must NEVER trigger automatic Space replacement; tap-to-pick only.
+        if (isEmojiCandidate || isAcronymHijackCandidate || isTwoLetterNonContractionGuard || isExactValidWordProtected) {
+            // Protect emojis, non-ALL-CAPS acronym hijacks, 2-letter non-contractions, and valid typed words from auto-correct.
             allowsToBeAutoCorrected = false
         } else if (isPromotedContraction) {
             allowsToBeAutoCorrected = true
@@ -222,6 +236,9 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val hasAutoCorrection: Boolean
         if (!isCorrectionEnabled
             || isEmojiCandidate
+            || isAcronymHijackCandidate
+            || isTwoLetterNonContractionGuard
+            || isExactValidWordProtected
             || !allowsToBeAutoCorrected // If the word does not allow to be auto-corrected, then we don't auto-correct.
             || !wordComposer.isComposingWord // If we are doing prediction, then we never auto-correct of course
             || suggestionResults.isEmpty() // If we don't have suggestion results, we can't evaluate the first suggestion for auto-correction
@@ -292,6 +309,41 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             }
         }
         return allowsToBeAutoCorrected to hasAutoCorrection
+    }
+
+    private fun isValidNonAcronymTypedWord(
+        consideredWord: String,
+        typedWordInfo: SuggestedWordInfo?,
+        suggestionResults: SuggestionResults,
+        locale: Locale,
+    ): Boolean {
+        if (consideredWord.length < 2) return false
+        val typedAllCaps = PredictionQualityRanker.isTypedAllCaps(consideredWord)
+        if (typedWordInfo != null &&
+            typedWordInfo.mSourceDict != null &&
+            typedWordInfo.mSourceDict != Dictionary.DICTIONARY_USER_TYPED &&
+            (typedAllCaps || !PredictionQualityRanker.isShortAllCapsAcronym(typedWordInfo.mWord))
+        ) {
+            return true
+        }
+        val lower = consideredWord.lowercase(locale)
+        val validInDict = mDictionaryFacilitator.isValidSuggestionWord(lower) ||
+            mDictionaryFacilitator.isValidSuggestionWord(consideredWord)
+        if (!validInDict) return false
+        if (!typedAllCaps && consideredWord.length in 2..4) {
+            val hasUpperAcronym = suggestionResults.any {
+                PredictionQualityRanker.isShortAllCapsAcronym(it.mWord) &&
+                    it.mWord.equals(consideredWord, ignoreCase = true)
+            }
+            val hasNonAcronymExact = suggestionResults.any {
+                !PredictionQualityRanker.isShortAllCapsAcronym(it.mWord) &&
+                    it.mWord.equals(consideredWord, ignoreCase = true)
+            }
+            if (hasUpperAcronym && !hasNonAcronymExact) {
+                return false
+            }
+        }
+        return true
     }
 
     // Retrieves suggestions for the batch input
@@ -543,7 +595,9 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         private fun makeFirstTwoSuggestionsNonEmoji(words: MutableList<SuggestedWordInfo>) {
             for (i in 0..1) {
                 if (words.size > 2 && words[i].isEmoji) {
-                    val relativeIndex = words.subList(2, words.size).indexOfFirst { !it.isEmoji }
+                    val relativeIndex = words.subList(2, words.size).indexOfFirst {
+                        !it.isEmoji && !PredictionQualityRanker.isDemotedCandidate(it)
+                    }
                     if (relativeIndex < 0) break
                     val firstNonEmojiIndex = relativeIndex + 2
                     if (firstNonEmojiIndex > i) {

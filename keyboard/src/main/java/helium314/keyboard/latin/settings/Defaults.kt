@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.BuildConfig
@@ -57,6 +58,8 @@ object Defaults {
     const val PREF_CUSTOM_THEME_JSON = ""
     const val PREF_KEY_FILL_ALPHA_PERCENT = 100
     const val PREF_FLOATING_ALPHA_PERCENT = 100
+    val PREF_TRANSPARENCY_STYLE = KeyboardTransparencyStyle.FROSTED.key
+    const val PREF_AUTO_BALANCE_CONTRAST = false
     const val PREF_CUSTOM_ICON_NAMES = ""
     const val PREF_TOOLBAR_CUSTOM_KEY_CODES = ""
     const val PREF_AUTO_CAP = true

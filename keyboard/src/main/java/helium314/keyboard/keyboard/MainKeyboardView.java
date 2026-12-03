@@ -76,14 +76,14 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     /* Space key and its icon and background. */
     private Key mSpaceKey;
     // Stuff to draw language name on spacebar.
-    private final int mLanguageOnSpacebarFinalAlpha;
+    private int mLanguageOnSpacebarFinalAlpha;
     private final ObjectAnimator mLanguageOnSpacebarFadeoutAnimator;
     private int mLanguageOnSpacebarFormatType;
     private boolean mHasMultipleEnabledIMEsOrSubtypes;
     private int mLanguageOnSpacebarAnimAlpha = Constants.Color.ALPHA_OPAQUE;
     private final float mLanguageOnSpacebarTextRatio;
     private float mLanguageOnSpacebarTextSize;
-    private final int mLanguageOnSpacebarTextColor;
+    private int mLanguageOnSpacebarTextColor;
     private final float mLanguageOnSpacebarTextShadowRadius;
     private final int mLanguageOnSpacebarTextShadowColor;
     private static final float LANGUAGE_ON_SPACEBAR_TEXT_SHADOW_RADIUS_DISABLED = -1.0f;
@@ -772,6 +772,13 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         return newLocales;
     }
 
+    @Override
+    public void refreshColorsInPlace(@NonNull final Colors colors) {
+        mLanguageOnSpacebarTextColor = colors.get(ColorType.SPACE_BAR_TEXT);
+        mLanguageOnSpacebarFinalAlpha = Color.alpha(mLanguageOnSpacebarTextColor);
+        super.refreshColorsInPlace(colors);
+    }
+
     private void drawLanguageOnSpacebar(final Key key, final Canvas canvas, final Paint paint) {
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -789,14 +796,19 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         // Draw language text with optical vertical centering
         final Paint.FontMetrics fm = paint.getFontMetrics();
         final float baseline = height * 0.5f - (fm.ascent + fm.descent) * 0.5f;
-        if (mLanguageOnSpacebarTextShadowRadius > 0.0f) {
+        paint.setColor(mLanguageOnSpacebarTextColor);
+        paint.setAlpha(mLanguageOnSpacebarAnimAlpha);
+        if (mColors.needsAdaptiveContrastShadow()) {
+            final float density = getResources().getDisplayMetrics().density;
+            final boolean isLightText = androidx.core.graphics.ColorUtils.calculateLuminance(mLanguageOnSpacebarTextColor) >= 0.45;
+            final int shadowColor = isLightText ? 0xCC000000 : 0xCCFFFFFF;
+            paint.setShadowLayer(2.5f * density, 0.0f, 0.8f * density, shadowColor);
+        } else if (mLanguageOnSpacebarTextShadowRadius > 0.0f) {
             paint.setShadowLayer(mLanguageOnSpacebarTextShadowRadius, 0, 0,
                     mLanguageOnSpacebarTextShadowColor);
         } else {
             paint.clearShadowLayer();
         }
-        paint.setColor(mLanguageOnSpacebarTextColor);
-        paint.setAlpha(mLanguageOnSpacebarAnimAlpha);
         if (!fitsTextIntoWidth(width, spaceText, paint)) {
             final float textWidth = TypefaceUtils.getStringWidth(spaceText, paint);
             paint.setTextScaleX((width - mLanguageOnSpacebarHorizontalMargin * 2) / textWidth);

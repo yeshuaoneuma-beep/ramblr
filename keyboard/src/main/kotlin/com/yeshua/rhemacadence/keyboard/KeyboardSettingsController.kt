@@ -67,7 +67,7 @@ object KeyboardSettingsController {
 
     private const val MIN_SCALE = 0.80f
     private const val MAX_SCALE = 1.30f
-    const val MIN_FLOATING_ALPHA_PERCENT = 25
+    const val MIN_FLOATING_ALPHA_PERCENT = 0
     const val MAX_FLOATING_ALPHA_PERCENT = 100
     const val MIN_SIDE_PADDING_SCALE = 0.0f
     const val MAX_SIDE_PADDING_SCALE = 1.5f
@@ -419,6 +419,23 @@ object KeyboardSettingsController {
         val clamped = percent.coerceIn(MIN_FLOATING_ALPHA_PERCENT, MAX_FLOATING_ALPHA_PERCENT)
         prefs(context).edit { putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, clamped) }
         RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getTransparencyStyle(context: Context): KeyboardTransparencyStyle =
+        KeyboardTransparencyStyle.fromKey(
+            prefs(context).getString(Settings.PREF_TRANSPARENCY_STYLE, Defaults.PREF_TRANSPARENCY_STYLE),
+        )
+
+    fun setTransparencyStyle(context: Context, style: KeyboardTransparencyStyle) {
+        prefs(context).edit { putString(Settings.PREF_TRANSPARENCY_STYLE, style.key) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isAutoBalanceContrastEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_AUTO_BALANCE_CONTRAST, Defaults.PREF_AUTO_BALANCE_CONTRAST)
+
+    fun setAutoBalanceContrastEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_AUTO_BALANCE_CONTRAST, enabled) }
     }
 
     // ---- Portrait & Landscape layout modes ----

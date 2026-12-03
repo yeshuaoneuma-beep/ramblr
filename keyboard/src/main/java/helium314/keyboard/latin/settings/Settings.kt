@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings.Global
 import androidx.core.content.edit
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import helium314.keyboard.latin.utils.ResourceUtils
 import helium314.keyboard.latin.utils.prefs
 import kotlinx.serialization.json.Json
@@ -61,7 +62,12 @@ fun setFullFloatKeyboardEnabled(context: Context, enabled: Boolean) {
 
 fun readFloatingAlphaPercent(context: Context): Int =
     context.prefs().getInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
-        .coerceIn(25, 100)
+        .coerceIn(0, 100)
+
+fun readTransparencyStyle(context: Context): KeyboardTransparencyStyle =
+    KeyboardTransparencyStyle.fromKey(
+        context.prefs().getString(Settings.PREF_TRANSPARENCY_STYLE, Defaults.PREF_TRANSPARENCY_STYLE),
+    )
 
 fun readFloatingHeight(context: Context): Int {
     val dm = context.resources.displayMetrics
@@ -133,6 +139,7 @@ fun resetFloatingGeometry(context: Context) {
     val hcEnabled = prefs.getBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, Defaults.PREF_HIGH_CONTRAST_ENABLED)
     prefs.edit {
         keysToRemove.forEach { remove(it) }
+        putString(Settings.PREF_TRANSPARENCY_STYLE, Defaults.PREF_TRANSPARENCY_STYLE)
         if (!hcEnabled) {
             putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, Defaults.PREF_FLOATING_ALPHA_PERCENT)
         }

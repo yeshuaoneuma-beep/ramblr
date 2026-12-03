@@ -35,6 +35,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
 
 import helium314.keyboard.accessibility.AccessibilityUtils;
 import helium314.keyboard.keyboard.KeyboardTypeface;
@@ -75,10 +76,10 @@ final class SuggestionStripLayoutHelper {
     private final ArrayList<View> mDividerViews;
     private final ArrayList<TextView> mDebugInfoViews;
 
-    private final int mColorValidTypedWord;
-    private final int mColorTypedWord;
-    private final int mColorAutoCorrect;
-    private final int mColorSuggested;
+    private int mColorValidTypedWord;
+    private int mColorTypedWord;
+    private int mColorAutoCorrect;
+    private int mColorSuggested;
     private final float mAlphaObsoleted;
     private final float mCenterSuggestionWeight;
     private final int mCenterPositionInStrip;
@@ -150,6 +151,25 @@ final class SuggestionStripLayoutHelper {
                 R.dimen.config_more_suggestions_bottom_gap);
         mMoreSuggestionsRowHeight = res.getDimensionPixelSize(
                 R.dimen.config_more_suggestions_row_height);
+    }
+
+    public void refreshColors(@NonNull final Colors colors) {
+        mColorValidTypedWord = colors.get(ColorType.SUGGESTION_VALID_WORD);
+        mColorTypedWord = colors.get(ColorType.SUGGESTION_TYPED_WORD);
+        mColorAutoCorrect = colors.get(ColorType.SUGGESTION_AUTO_CORRECT);
+        mColorSuggested = colors.get(ColorType.SUGGESTED_WORD);
+    }
+
+    private static void applyAdaptiveTextShadow(@NonNull final TextView view, final int textColor) {
+        final SettingsValues sv = Settings.getValues();
+        final Colors colors = sv != null ? sv.mColors : null;
+        if (colors != null && colors.needsAdaptiveContrastShadow()) {
+            final float density = view.getResources().getDisplayMetrics().density;
+            final boolean isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(textColor, 0xFF)) >= 0.45;
+            view.setShadowLayer(2.5f * density, 0f, 0.8f * density, isLight ? 0xCC000000 : 0xCCFFFFFF);
+        } else {
+            view.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
+        }
     }
 
     public int getMaxMoreSuggestionsRow() {
@@ -492,7 +512,9 @@ final class SuggestionStripLayoutHelper {
             // {@link SuggestionStripView#onClick(View)}.
             wordView.setTag(indexInSuggestedWords);
             wordView.setText(getStyledSuggestedWord(suggestedWords, indexInSuggestedWords));
-            wordView.setTextColor(getSuggestionTextColor(suggestedWords, indexInSuggestedWords));
+            final int textColor = getSuggestionTextColor(suggestedWords, indexInSuggestedWords);
+            wordView.setTextColor(textColor);
+            applyAdaptiveTextShadow(wordView, textColor);
             KeyboardTypeface.applyToTextView(wordView);
             if (SuggestionStripView.DEBUG_SUGGESTIONS) {
                 mDebugInfoViews.get(positionInStrip).setText(suggestedWords.getDebugString(indexInSuggestedWords));
@@ -521,6 +543,7 @@ final class SuggestionStripLayoutHelper {
             wordView.setTextScaleX(1.0f);
             wordView.setCompoundDrawables(null, null, null, null);
             wordView.setTextColor(mColorAutoCorrect);
+            applyAdaptiveTextShadow(wordView, mColorAutoCorrect);
             KeyboardTypeface.applyToTextView(wordView);
             stripView.addView(wordView);
             setLayoutWeight(wordView, 1.0f, mSuggestionsStripHeight);

@@ -28,6 +28,7 @@ import helium314.keyboard.latin.common.DynamicColors
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.readFloatingAlphaPercent
+import helium314.keyboard.latin.settings.readTransparencyStyle
 import helium314.keyboard.latin.utils.ResourceUtils
 import helium314.keyboard.latin.utils.brightenOrDarken
 import helium314.keyboard.latin.utils.isBrightColor
@@ -162,6 +163,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                     followSystemNightMode = false,
                     keyboardBackground = null,
                     surfaceGlassAlphaPercent = 100,
+                    transparencyStyle = readTransparencyStyle(context),
                 )
             }
 
@@ -238,6 +240,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
             )
             val backgroundImage = Settings.readUserBackgroundImage(context, isNight)
             val surfaceGlassAlphaPercent = readFloatingAlphaPercent(context)
+            val transparencyStyle = readTransparencyStyle(context)
             return OneUiKeyboardColors(
                 context = context,
                 spec = spec,
@@ -245,6 +248,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                 followSystemNightMode = (mode == OneUiThemeMode.SYSTEM),
                 keyboardBackground = backgroundImage,
                 surfaceGlassAlphaPercent = surfaceGlassAlphaPercent,
+                transparencyStyle = transparencyStyle,
             )
         }
 

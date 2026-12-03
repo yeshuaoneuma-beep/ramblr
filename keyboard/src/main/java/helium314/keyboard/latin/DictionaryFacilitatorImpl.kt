@@ -11,6 +11,7 @@ import android.provider.UserDictionary
 import android.util.LruCache
 import com.yeshua.rhemacadence.keyboard.ContractionRanker
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
+import com.yeshua.rhemacadence.keyboard.PredictionQualityRanker
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.emoji.SupportedEmojis
 import helium314.keyboard.latin.DictionaryFacilitator.DictionaryInitializationListener
@@ -639,8 +640,54 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
         includeAtLeastTwoWordSuggestions(suggestionResults, suggestionsArray, composedData.mTypedWord)
         promoteContractionIfEligible(suggestionResults, composedData)
+        refineSuggestionQuality(suggestionResults, composedData)
 
         return suggestionResults
+    }
+
+    private fun isTypedValidNonAcronymWord(typedWord: String, suggestionResults: SuggestionResults): Boolean {
+        if (typedWord.length < 2 || isBlacklisted(typedWord)) return false
+        val typedAllCaps = PredictionQualityRanker.isTypedAllCaps(typedWord)
+        val locale = mainLocale
+        val lower = typedWord.lowercase(locale)
+        val dictValid = isValidWord(lower, DictionaryFacilitator.ALL_DICTIONARY_TYPES, dictionaryGroups[0]) ||
+            isValidWord(typedWord, DictionaryFacilitator.ALL_DICTIONARY_TYPES, dictionaryGroups[0])
+        if (!dictValid) return false
+        if (!typedAllCaps && typedWord.length in 2..4) {
+            // If suggestions contain an ALL-CAPS acronym matching typedWord (e.g. "DOI") without a non-acronym exact match,
+            // do not treat the acronym entry as a valid everyday word.
+            val hasUpperAcronym = suggestionResults.any {
+                PredictionQualityRanker.isShortAllCapsAcronym(it.mWord) && it.mWord.equals(typedWord, ignoreCase = true)
+            }
+            val hasNonAcronymExact = suggestionResults.any {
+                !PredictionQualityRanker.isShortAllCapsAcronym(it.mWord) && it.mWord.equals(typedWord, ignoreCase = true)
+            }
+            if (hasUpperAcronym && !hasNonAcronymExact) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun refineSuggestionQuality(
+        suggestionResults: SuggestionResults,
+        composedData: ComposedData,
+    ) {
+        if (composedData.mIsBatchMode) return
+        val typedWord = composedData.mTypedWord
+        if (typedWord.isEmpty()) return
+        val isTypedValid = isTypedValidNonAcronymWord(typedWord, suggestionResults)
+        val fallbackDict = dictionaryGroups.firstOrNull()?.getDict(Dictionary.TYPE_MAIN)
+            ?: Dictionary.DICTIONARY_USER_SHORTCUT
+        PredictionQualityRanker.refineSuggestionResults(
+            suggestionResults = suggestionResults,
+            typedWord = typedWord,
+            isBatchMode = composedData.mIsBatchMode,
+            locale = mainLocale,
+            isTypedValidNonAcronymWord = isTypedValid,
+            isBlacklisted = { word -> isBlacklisted(word) },
+            fallbackDict = fallbackDict,
+        )
     }
 
     private fun isContractionAllowedForCurrentEditor(): Boolean {

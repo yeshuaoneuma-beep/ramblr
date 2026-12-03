@@ -27,6 +27,10 @@
     <string name="kb_resize_floating_title">Keyboard size</string>
     <string name="kb_resize_transparency_label">Transparency</string>
     <string name="kb_resize_transparency_hc_note">Locked at 100% in High contrast mode</string>
+    <string name="kb_transparency_style_frosted">Frosted</string>
+    <string name="kb_transparency_style_outlined">Outlined</string>
+    <string name="kb_transparency_style_minimal">Minimal</string>
+    <string name="kb_resize_transparency_mode_note">Locked at 0%% in %1$s mode</string>
     <string name="kb_resize_move_puck_desc">Move keyboard up or down</string>
     <string name="kb_one_handed_expand">Exit one-handed mode</string>
     <string name="kb_one_handed_switch_left">Move keyboard to left</string>

@@ -69,7 +69,7 @@ public class KeyboardView extends View {
     private final float mSpacebarIconWidthRatio;
     private final Rect mKeyBackgroundPadding = new Rect();
     private static final float KET_TEXT_SHADOW_RADIUS_DISABLED = -1.0f;
-    private Colors mColors;
+    protected Colors mColors;
     private float mKeyScaleForText;
     protected float mFontSizeMultiplier;
     protected float mHintFontSizeMultiplier;
@@ -526,12 +526,17 @@ public class KeyboardView extends View {
                     paint.setColor(mColors.get(ColorType.KEY_TEXT));
                 else
                     paint.setColor(key.selectTextColor(params));
-                // Set a drop shadow for the text when frosted-glass transparency is active or shadow radius > 0.
-                if (mColors.isGlassTransparencyActive() && !StringUtilsKt.isEmoji(label)) {
+                // Adaptive contrast drop shadow/halo for Outlined, Minimal, and translucent Frosted modes.
+                if (mColors.needsAdaptiveContrastShadow() && !StringUtilsKt.isEmoji(label)) {
                     final float density = getResources().getDisplayMetrics().density;
                     final boolean isLightText = ColorUtils.calculateLuminance(paint.getColor()) >= 0.45;
-                    final int shadowColor = isLightText ? 0xAA000000 : 0xAAFFFFFF;
-                    paint.setShadowLayer(2.5f * density, 0.0f, 1.0f * density, shadowColor);
+                    final int shadowColor = isLightText ? 0xCC000000 : 0xCCFFFFFF;
+                    paint.setShadowLayer(3.0f * density, 0.0f, 0.8f * density, shadowColor);
+                } else if (mColors.isGlassTransparencyActive() && !StringUtilsKt.isEmoji(label)) {
+                    final float density = getResources().getDisplayMetrics().density;
+                    final boolean isLightText = ColorUtils.calculateLuminance(paint.getColor()) >= 0.45;
+                    final int shadowColor = isLightText ? 0x88000000 : 0x88FFFFFF;
+                    paint.setShadowLayer(2.0f * density, 0.0f, 0.8f * density, shadowColor);
                 } else if (mKeyTextShadowRadius > 0.0f) {
                     paint.setShadowLayer(mKeyTextShadowRadius, 0.0f, 0.0f, params.mTextShadowColor);
                 } else {
@@ -599,7 +604,16 @@ public class KeyboardView extends View {
             final float adjustmentY = isFunctionalKeyAndRoundedStyle
                     ? hintBaseline * 0.5f
                     : params.mHintLabelVerticalAdjustment * labelCharHeight;
+            if (mColors.needsAdaptiveContrastShadow()) {
+                final float density = getResources().getDisplayMetrics().density;
+                final boolean isLightHint = ColorUtils.calculateLuminance(paint.getColor()) >= 0.45;
+                final int shadowColor = isLightHint ? 0xCC000000 : 0xCCFFFFFF;
+                paint.setShadowLayer(2.5f * density, 0.0f, 0.6f * density, shadowColor);
+            } else {
+                paint.clearShadowLayer();
+            }
             canvas.drawText(hintLabel, 0, hintLabel.length(), hintX, hintBaseline + adjustmentY, paint);
+            paint.clearShadowLayer();
         } else if (hintIcon != null) {
             int iconSize = (int) (key.selectHintTextSize(params) * mHintFontSizeMultiplier);
             boolean isFunctionalKeyAndRoundedStyle = mColors.getThemeStyle().equals(STYLE_ROUNDED) && (key.hasFunctionalBackground() || key.hasActionKeyBackground());
@@ -645,6 +659,16 @@ public class KeyboardView extends View {
                 : (keyHeight - iconHeight) / 2; // Align vertically center.
             int iconX = (keyWidth - iconWidth) / 2; // Align horizontally center.
             setKeyIconColor(key, icon, keyboard);
+            if (mColors.needsAdaptiveContrastShadow()) {
+                final int fgColor = resolveKeyIconColor(key, keyboard);
+                final boolean isLightIcon = ColorUtils.calculateLuminance(fgColor) >= 0.45;
+                final int shadowColor = isLightIcon ? 0x88000000 : 0x88FFFFFF;
+                final int offsetPx = Math.max(1, Math.round(getResources().getDisplayMetrics().density));
+                final android.graphics.ColorFilter prevFilter = icon.getColorFilter();
+                icon.setColorFilter(new android.graphics.PorterDuffColorFilter(shadowColor, PorterDuff.Mode.SRC_IN));
+                drawIcon(canvas, icon, iconX, iconY + offsetPx, iconWidth, iconHeight);
+                icon.setColorFilter(prevFilter);
+            }
             drawIcon(canvas, icon, iconX, iconY, iconWidth, iconHeight);
         }
     }
@@ -737,6 +761,26 @@ public class KeyboardView extends View {
 
     public void deallocateMemory() {
         freeOffscreenBuffer();
+    }
+
+    private int resolveKeyIconColor(Key key, Keyboard keyboard) {
+        if (key.hasActionKeyBackground()) {
+            return mColors.get(ColorType.ACTION_KEY_ICON);
+        } else if (key.isShift() && keyboard != null) {
+            return keyboard.mId.getElement().isAlphabetShifted()
+                    ? mColors.get(ColorType.SHIFT_KEY_ICON)
+                    : mColors.get(ColorType.KEY_ICON);
+        } else if (key.getBackgroundType() != Key.BACKGROUND_TYPE_NORMAL) {
+            return mColors.get(ColorType.KEY_ICON);
+        } else if (this instanceof PopupKeysKeyboardView) {
+            return mColors.get(ColorType.POPUP_KEY_ICON);
+        } else if (key.getCode() == Constants.CODE_SPACE || key.getCode() == KeyCode.ZWNJ) {
+            return (mColors.useExactPaletteTextColors() && key.getCode() == Constants.CODE_SPACE)
+                    ? mColors.get(ColorType.SPACE_BAR_TEXT)
+                    : mColors.get(ColorType.KEY_ICON);
+        } else {
+            return mColors.get(ColorType.KEY_TEXT);
+        }
     }
 
     private void setKeyIconColor(Key key, Drawable icon, Keyboard keyboard) {

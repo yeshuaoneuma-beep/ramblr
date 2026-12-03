@@ -17,8 +17,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
-import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.AudioAndHapticFeedbackManager
@@ -63,13 +63,8 @@ object FloatingKeyboardUtils {
         val maxX = (availableWidth - sv.mFloatingWidth).coerceAtLeast(0)
         val maxY = (availableHeight - extraHeight.toInt() - sv.mFloatingHeight).coerceAtLeast(0)
         val (savedX, savedY) = readPosition(view.context, maxX, maxY)
-        val liftActive = RhemaLatinIME.isPreviewLiftActiveForCurrentHost()
-        val x = if (liftActive && sv.mIsFullFloatKeyboard) maxX / 2 else savedX
-        val y = if (liftActive) {
-            RhemaLatinIME.getPreviewLiftTargetTopPx().coerceIn(0, maxY)
-        } else {
-            savedY
-        }
+        val x = savedX
+        val y = savedY
         if (DebugFlags.DEBUG_ENABLED) {
             Log.d(TAG, "place floating view at $x, $y, width ${sv.mFloatingWidth}, height ${sv.mFloatingHeight}")
         }
@@ -156,7 +151,6 @@ object FloatingKeyboardUtils {
     }
 
     private fun savePosition(context: Context, x: Int, y: Int, isFullFloat: Boolean) {
-        if (RhemaLatinIME.isPreviewLiftActiveForCurrentHost()) return
         val width = context.resources.displayMetrics.widthPixels
         val posXPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_X_PREFIX else Settings.PREF_FLOATING_POS_X_PREFIX
         val posYPrefix = if (isFullFloat) Settings.PREF_FULL_FLOAT_POS_Y_PREFIX else Settings.PREF_FLOATING_POS_Y_PREFIX
@@ -164,6 +158,13 @@ object FloatingKeyboardUtils {
             putInt(posXPrefix + width, x)
             putInt(posYPrefix + width, y)
         }
+    }
+
+    private fun isZeroBackdropCard(sv: helium314.keyboard.latin.settings.SettingsValues?): Boolean {
+        val colors = sv?.mColors ?: return false
+        if (colors.getTransparencyStyle() != KeyboardTransparencyStyle.FROSTED) return true
+        val oneUi = colors as? OneUiKeyboardColors
+        return oneUi != null && oneUi.effectiveSurfaceGlassAlphaPercent == 0
     }
 
     private fun getSuggestionStripHeight(resources: Resources): Int =
@@ -178,30 +179,40 @@ object FloatingKeyboardUtils {
         val density = res.displayMetrics.density
         val cornerPx = 16f * density
         val isHighContrast = (sv.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val zeroBackdrop = isZeroBackdropCard(sv)
 
         // K2.4D: NEVER use View.alpha to fake transparency; keep every view crisp 1.0f alpha.
         enforceFullViewAlpha(frame)
-        frame.elevation = 8f * density
+        if (zeroBackdrop) {
+            frame.setBackgroundColor(Color.TRANSPARENT)
+            frame.elevation = 0f
+        } else {
+            frame.elevation = 8f * density
+        }
         frame.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
                 outline.setRoundRect(0, 0, v.width, v.height, cornerPx)
             }
         }
-        frame.clipToOutline = true
+        frame.clipToOutline = !zeroBackdrop
 
         val borderStrokePx = ((if (inDockZone) 2.5f else if (isDragging) 2f else 1.5f) * density + 0.5f).toInt().coerceAtLeast(2)
-        val borderColor = when {
-            inDockZone -> COLOR_DOCK_CUE
-            isDragging -> COLOR_COBALT
-            isHighContrast -> sv.mColors.get(helium314.keyboard.latin.common.ColorType.KEY_TEXT)
-            else -> COLOR_RESTING_BORDER
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            frame.foreground = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = cornerPx
-                setColor(Color.TRANSPARENT)
-                setStroke(borderStrokePx, borderColor)
+            if (zeroBackdrop && !isDragging && !inDockZone) {
+                frame.foreground = null
+            } else {
+                val borderColor = when {
+                    inDockZone -> COLOR_DOCK_CUE
+                    isDragging -> COLOR_COBALT
+                    isHighContrast -> sv.mColors.get(helium314.keyboard.latin.common.ColorType.KEY_TEXT)
+                    else -> COLOR_RESTING_BORDER
+                }
+                frame.foreground = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = cornerPx
+                    setColor(Color.TRANSPARENT)
+                    setStroke(borderStrokePx, borderColor)
+                }
             }
         }
     }
@@ -209,17 +220,24 @@ object FloatingKeyboardUtils {
     @JvmStatic
     fun applyFloatingResizeAppearance(frame: View?) {
         if (frame == null) return
+        val sv = Settings.getValues()
         val res = frame.resources
         val density = res.displayMetrics.density
         val cornerPx = 16f * density
+        val zeroBackdrop = isZeroBackdropCard(sv)
         enforceFullViewAlpha(frame)
-        frame.elevation = 8f * density
+        if (zeroBackdrop) {
+            frame.setBackgroundColor(Color.TRANSPARENT)
+            frame.elevation = 0f
+        } else {
+            frame.elevation = 8f * density
+        }
         frame.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
                 outline.setRoundRect(0, 0, v.width, v.height, cornerPx)
             }
         }
-        frame.clipToOutline = true
+        frame.clipToOutline = !zeroBackdrop
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             frame.foreground = null
         }
@@ -256,9 +274,14 @@ object FloatingKeyboardUtils {
         if (pill == null) return
         val sv = Settings.getValues() ?: return
         val density = pill.resources.displayMetrics.density
+        val adaptive = isZeroBackdropCard(sv) || sv.mColors.needsAdaptiveContrastShadow()
         val fillColor = when {
             inDockZone -> COLOR_DOCK_CUE
             isDragging -> COLOR_COBALT
+            adaptive -> {
+                val base = sv.mColors.get(helium314.keyboard.latin.common.ColorType.TOOL_BAR_KEY)
+                androidx.core.graphics.ColorUtils.setAlphaComponent(base, 235)
+            }
             else -> {
                 val base = sv.mColors.get(helium314.keyboard.latin.common.ColorType.TOOL_BAR_KEY)
                 androidx.core.graphics.ColorUtils.setAlphaComponent(base, 145)
@@ -268,6 +291,13 @@ object FloatingKeyboardUtils {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 3f * density
             setColor(fillColor)
+            if (adaptive && !isDragging && !inDockZone) {
+                val isLight = androidx.core.graphics.ColorUtils.calculateLuminance(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(fillColor, 0xFF),
+                ) >= 0.45
+                val halo = if (isLight) 0x99000000.toInt() else 0x99FFFFFF.toInt()
+                setStroke((1f * density).toInt().coerceAtLeast(1), halo)
+            }
         }
     }
 
@@ -287,6 +317,12 @@ object FloatingKeyboardUtils {
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    rootView.getWindowVisibleDisplayFrame(windowFrame)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        val navBarBottom = ViewCompat.getRootWindowInsets(rootView)
+                            ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                        windowFrame.bottom -= navBarBottom
+                    }
                     startX = event.rawX
                     startY = event.rawY
                     inDockZone = false
@@ -303,14 +339,18 @@ object FloatingKeyboardUtils {
                     val dy = event.rawY - startY
                     startX = event.rawX
                     startY = event.rawY
+                    val liveCardHeight = frame?.height?.takeIf { it > 0 }?.toFloat()
+                        ?: (extraHeight + sv.mFloatingHeight)
+                    val liveMaxY = (availableHeight - liveCardHeight).coerceAtLeast(0f)
                     val nextX = (lp.leftMargin + dx).coerceIn(0f, maxX)
-                    val nextY = (lp.topMargin + dy).coerceIn(0f, maxY)
+                    val nextY = (lp.topMargin + dy).coerceIn(0f, liveMaxY)
                     lp.leftMargin = nextX.toInt()
                     lp.topMargin = nextY.toInt()
                     savePosition(context, lp.leftMargin, lp.topMargin, sv.mIsFullFloatKeyboard)
                     rootView.layoutParams = lp
+                    rootView.requestLayout()
 
-                    val nowInDockZone = maxY > dockZoneThresholdPx && nextY >= (maxY - dockZoneThresholdPx)
+                    val nowInDockZone = liveMaxY > dockZoneThresholdPx && nextY >= (liveMaxY - dockZoneThresholdPx)
                     if (nowInDockZone != inDockZone) {
                         inDockZone = nowInDockZone
                         if (inDockZone) {

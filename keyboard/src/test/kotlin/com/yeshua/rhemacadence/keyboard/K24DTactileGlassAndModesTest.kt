@@ -180,10 +180,14 @@ class K24DTactileGlassAndModesTest {
     }
 
     @Test
-    fun `frosted glass routes alpha 25_100 via OneUiKeyboardColors keeping View alpha 1_0 and High Contrast 100 percent opaque`() {
+    fun `frosted glass routes alpha 0_100 via OneUiKeyboardColors keeping View alpha 1_0 and High Contrast 100 percent opaque`() {
+        KeyboardSettingsController.setFloatingAlphaPercent(context, -15)
+        assertEquals(0, readFloatingAlphaPercent(context))
+        assertEquals(0, KeyboardSettingsController.getFloatingAlphaPercent(context))
+
         KeyboardSettingsController.setFloatingAlphaPercent(context, 10)
-        assertEquals(25, readFloatingAlphaPercent(context))
-        assertEquals(25, KeyboardSettingsController.getFloatingAlphaPercent(context))
+        assertEquals(10, readFloatingAlphaPercent(context))
+        assertEquals(10, KeyboardSettingsController.getFloatingAlphaPercent(context))
 
         val darkSpec = OneUiKeyboardPalettes.oneUiSpec(OneUiThemeMode.DARK, isSystemNight = true)
         val glassColors = OneUiKeyboardColors(

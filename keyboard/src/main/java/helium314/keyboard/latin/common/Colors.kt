@@ -34,6 +34,7 @@ import helium314.keyboard.latin.utils.isBrightColor
 import helium314.keyboard.latin.utils.isDarkColor
 import java.util.EnumMap
 import androidx.core.graphics.drawable.toDrawable
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.prefs
@@ -101,6 +102,10 @@ interface Colors {
     fun useNormalKeyStyleForPunctuation(): Boolean = false
 
     fun isGlassTransparencyActive(): Boolean = false
+
+    fun getTransparencyStyle(): KeyboardTransparencyStyle = KeyboardTransparencyStyle.FROSTED
+
+    fun needsAdaptiveContrastShadow(): Boolean = false
 }
 
 @RequiresApi(Build.VERSION_CODES.S)

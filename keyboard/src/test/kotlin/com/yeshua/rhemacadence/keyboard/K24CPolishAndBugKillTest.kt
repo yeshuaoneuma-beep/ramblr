@@ -188,7 +188,7 @@ class K24CPolishAndBugKillTest {
         assertEquals(View.GONE, floatingHeader.visibility)
         // K2.4D: Unified inline frosted-glass Transparency card is visible in BOTH Docked and Floating modes.
         assertEquals(View.VISIBLE, transparencyCard.visibility)
-        assertEquals(75, seekbar.max) // 25..100 glass opacity bounds
+        assertEquals(100, seekbar.max) // 0..100 glass opacity bounds
 
         val doneBgState = doneBtn.background as? StateListDrawable
         assertNotNull(doneBgState)

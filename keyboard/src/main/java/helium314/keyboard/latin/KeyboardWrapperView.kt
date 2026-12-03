@@ -80,15 +80,9 @@ class KeyboardWrapperView @JvmOverloads constructor(
     fun applyOneHandedRailTheme() {
         val colors = Settings.getValues()?.mColors ?: return
         val rail = oneHandedRail ?: return
-        val oneUiColors = colors as? OneUiKeyboardColors
-        val railFill = oneUiColors?.getSideDockRailColor() ?: run {
-            val canvas = colors.get(ColorType.MAIN_BACKGROUND)
-            if (ColorUtils.calculateLuminance(canvas) < 0.45) 0xFF24262B.toInt() else 0xFFDDE1E8.toInt()
-        }
-        rail.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(railFill)
-        }
+        // Keep rail container transparent so mMainKeyboardFrame's exact active surface color,
+        // 2-color gradient, Frosted glass alpha, or 0% Outlined/Minimal transparency spans seamlessly.
+        rail.setBackgroundColor(Color.TRANSPARENT)
         expandFullBtn?.let {
             colors.setColor(it, ColorType.ONE_HANDED_MODE_BUTTON)
             colors.setBackground(it, ColorType.ONE_HANDED_MODE_BUTTON)

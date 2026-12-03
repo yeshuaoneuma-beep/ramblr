@@ -7,7 +7,9 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -18,6 +20,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
@@ -96,7 +99,7 @@ class ClipboardAdapter(
             clipboardLayoutParams.setItemProperties(view)
             val colors = Settings.getValues().mColors
             colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
-            view.background = createCardBackground(
+            view.background = createCardStateBackground(
                 context = view.context,
                 colors = colors,
                 isPinned = false,
@@ -120,8 +123,16 @@ class ClipboardAdapter(
 
             val colors = Settings.getValues().mColors
             colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
+            contentTextView.setTextColor(itemTextColor)
+            if (colors.needsAdaptiveContrastShadow()) {
+                val density = itemView.resources.displayMetrics.density
+                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(itemTextColor, 0xFF)) >= 0.45
+                contentTextView.setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+            } else {
+                contentTextView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
             val canRemove = clipboardHistoryManager?.canRemove(position) ?: !historyEntry.isPinned
-            itemView.background = createCardBackground(
+            itemView.background = createCardStateBackground(
                 context = itemView.context,
                 colors = colors,
                 isPinned = historyEntry.isPinned,
@@ -185,23 +196,117 @@ class ClipboardAdapter(
             canRemove: Boolean = true,
         ): GradientDrawable {
             val density = context.resources.displayMetrics.density
-            val spec = (colors as? OneUiKeyboardColors)?.spec
+            val oneUi = colors as? OneUiKeyboardColors
+            val spec = oneUi?.spec
+            val style = colors.getTransparencyStyle()
+            val glassAlpha = oneUi?.effectiveSurfaceGlassAlphaPercent ?: 100
             val rawFill = spec?.keyFill ?: colors.get(ColorType.KEY_BACKGROUND)
-            val cardFill = if (Color.alpha(rawFill) == 0) FALLBACK_DARK_CARD_FILL else rawFill
-            val accent = spec?.accent ?: colors.get(ColorType.CLIPBOARD_PIN)
+            val opaqueFill = if (Color.alpha(rawFill) == 0) FALLBACK_DARK_CARD_FILL else rawFill
+            val accent = colors.get(ColorType.CLIPBOARD_PIN)
             val baseBorder = spec?.keyBorder
                 ?: ColorUtils.setAlphaComponent(spec?.keyText ?: colors.get(ColorType.KEY_TEXT), 32)
-            val (strokeDp, strokeColor) = when {
-                deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
-                pinEditMode && isPinned -> 1.5f to accent
-                isPinned -> 1.15f to ColorUtils.setAlphaComponent(accent, 140)
-                else -> 1f to baseBorder
+            val wireframeColor = oneUi?.resolveWireframeOutlineColor(OneUiKeyboardColors.KeySlot.NORMAL)
+                ?: (spec?.keyText ?: colors.get(ColorType.KEY_TEXT))
+
+            val resolvedFill: Int
+            val strokeDp: Float
+            val strokeColor: Int
+
+            when (style) {
+                KeyboardTransparencyStyle.OUTLINED -> {
+                    resolvedFill = Color.TRANSPARENT
+                    val pair = when {
+                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 220)
+                        pinEditMode && isPinned -> 1.5f to accent
+                        isPinned -> 1.25f to accent
+                        else -> 1.25f to wireframeColor
+                    }
+                    strokeDp = pair.first
+                    strokeColor = pair.second
+                }
+                KeyboardTransparencyStyle.MINIMAL -> {
+                    resolvedFill = Color.TRANSPARENT
+                    val pair = when {
+                        deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                        pinEditMode && isPinned -> 1.25f to accent
+                        else -> 0f to Color.TRANSPARENT
+                    }
+                    strokeDp = pair.first
+                    strokeColor = pair.second
+                }
+                KeyboardTransparencyStyle.FROSTED -> {
+                    if (spec?.isHighContrast == true || !colors.isGlassTransparencyActive()) {
+                        // 100% Frosted stays opaque even with key borders OFF.
+                        resolvedFill = opaqueFill
+                        val pair = when {
+                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            pinEditMode && isPinned -> 1.5f to accent
+                            isPinned -> 1.15f to ColorUtils.setAlphaComponent(accent, 140)
+                            else -> 1f to baseBorder
+                        }
+                        strokeDp = pair.first
+                        strokeColor = pair.second
+                    } else if (glassAlpha <= 0) {
+                        resolvedFill = Color.TRANSPARENT
+                        val pair = when {
+                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            pinEditMode && isPinned -> 1.25f to accent
+                            else -> 0f to Color.TRANSPARENT
+                        }
+                        strokeDp = pair.first
+                        strokeColor = pair.second
+                    } else {
+                        val scaledAlpha = ((Color.alpha(opaqueFill) * glassAlpha) / 100f).roundToInt().coerceIn(0, 255)
+                        resolvedFill = ColorUtils.setAlphaComponent(opaqueFill, scaledAlpha)
+                        val rimAlpha = ((glassAlpha / 25f).coerceIn(0f, 1f) * 150f).roundToInt()
+                        val pair = when {
+                            deleteMode && canRemove -> 1.25f to ColorUtils.setAlphaComponent(DELETE_MODE_STROKE, 210)
+                            pinEditMode && isPinned -> 1.5f to accent
+                            isPinned -> 1.15f to ColorUtils.setAlphaComponent(accent, 160)
+                            rimAlpha > 0 -> 1f to ColorUtils.setAlphaComponent(baseBorder, rimAlpha)
+                            else -> 0f to Color.TRANSPARENT
+                        }
+                        strokeDp = pair.first
+                        strokeColor = pair.second
+                    }
+                }
             }
+
             return GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 10f * density
-                setColor(cardFill)
-                setStroke((strokeDp * density).roundToInt().coerceAtLeast(1), strokeColor)
+                setColor(resolvedFill)
+                if (strokeDp > 0f && Color.alpha(strokeColor) > 0) {
+                    setStroke((strokeDp * density).roundToInt().coerceAtLeast(1), strokeColor)
+                }
+            }
+        }
+
+        private fun createCardStateBackground(
+            context: Context,
+            colors: Colors,
+            isPinned: Boolean,
+            pinEditMode: Boolean,
+            deleteMode: Boolean,
+            canRemove: Boolean,
+        ): Drawable {
+            val normal = createCardBackground(context, colors, isPinned, pinEditMode, deleteMode, canRemove)
+            val style = colors.getTransparencyStyle()
+            val oneUi = colors as? OneUiKeyboardColors
+            val needsPressGlow = style != KeyboardTransparencyStyle.FROSTED ||
+                (oneUi != null && oneUi.effectiveSurfaceGlassAlphaPercent == 0)
+            if (!needsPressGlow) return normal
+            val density = context.resources.displayMetrics.density
+            val accent = colors.get(ColorType.CLIPBOARD_PIN)
+            val pressed = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(ColorUtils.setAlphaComponent(accent, 56))
+                setStroke((1f * density).roundToInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(accent, 160))
+            }
+            return StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
             }
         }
     }

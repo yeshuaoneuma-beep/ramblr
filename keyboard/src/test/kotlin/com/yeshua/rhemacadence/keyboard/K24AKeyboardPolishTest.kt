@@ -179,9 +179,11 @@ class K24AKeyboardPolishTest {
         KeyboardSettingsController.setBackspaceRevertsAutocorrectEnabled(context, true)
         assertTrue(KeyboardSettingsController.isBackspaceRevertsAutocorrectEnabled(context))
 
-        // Frosted-glass alpha clamp 25..100
+        // Frosted-glass alpha clamp 0..100
+        KeyboardSettingsController.setFloatingAlphaPercent(context, -10)
+        assertEquals(0, KeyboardSettingsController.getFloatingAlphaPercent(context))
         KeyboardSettingsController.setFloatingAlphaPercent(context, 10)
-        assertEquals(25, KeyboardSettingsController.getFloatingAlphaPercent(context))
+        assertEquals(10, KeyboardSettingsController.getFloatingAlphaPercent(context))
         KeyboardSettingsController.setFloatingAlphaPercent(context, 150)
         assertEquals(100, KeyboardSettingsController.getFloatingAlphaPercent(context))
         KeyboardSettingsController.setFloatingAlphaPercent(context, 68)

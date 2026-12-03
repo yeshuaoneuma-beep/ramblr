@@ -22,6 +22,7 @@ import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardActionListener
@@ -116,7 +117,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val iconTint = colors.get(ColorType.TOOL_BAR_KEY)
 
         clipboardStrip.removeAllViews()
-        colors.setBackground(clipboardStrip, ColorType.STRIP_BACKGROUND)
+        if (colors.isGlassTransparencyActive() || colors.getTransparencyStyle() != KeyboardTransparencyStyle.FROSTED) {
+            clipboardStrip.setBackgroundColor(Color.TRANSPARENT)
+        } else {
+            colors.setBackground(clipboardStrip, ColorType.STRIP_BACKGROUND)
+        }
         clipboardStrip.gravity = Gravity.CENTER_VERTICAL
         clipboardStrip.setPadding((6f * density).roundToInt(), 0, (6f * density).roundToInt(), 0)
 
@@ -138,10 +143,15 @@ class ClipboardHistoryView @JvmOverloads constructor(
         }
         clipboardStrip.addView(backBtn)
 
+        val titleColor = colors.get(ColorType.KEY_TEXT)
         val titleView = TextView(context).apply {
             text = context.getString(R.string.kb_clipboard_title)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(colors.get(ColorType.KEY_TEXT))
+            setTextColor(titleColor)
+            if (colors.needsAdaptiveContrastShadow()) {
+                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(titleColor, 0xFF)) >= 0.45
+                setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+            }
             KeyboardTypeface.applyToTextView(this)
             layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = (4f * density).roundToInt()
@@ -302,8 +312,17 @@ class ClipboardHistoryView @JvmOverloads constructor(
         placeholderView.apply {
             text = context.getString(R.string.kb_clipboard_empty)
             KeyboardTypeface.applyToTextView(this)
-            setTextColor(ColorUtils.setAlphaComponent(params.mTextColor, 170))
+            val emptyColor = ColorUtils.setAlphaComponent(params.mTextColor, 170)
+            setTextColor(emptyColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            val colors = Settings.getValues().mColors
+            if (colors.needsAdaptiveContrastShadow()) {
+                val density = context.resources.displayMetrics.density
+                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(params.mTextColor, 0xFF)) >= 0.45
+                setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+            } else {
+                setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
         }
         clipboardRecyclerView.apply {
             adapter = clipboardAdapter
@@ -332,6 +351,24 @@ class ClipboardHistoryView @JvmOverloads constructor(
             keyboardAttr.recycle()
             setPadding(leftPadding, paddingTop, rightPadding, paddingBottom)
         }
+    }
+
+    fun refreshThemeColors() {
+        if (!this::clipboardAdapter.isInitialized) return
+        val sv = Settings.getValues() ?: return
+        val colors = sv.mColors ?: return
+        populateClipboardHeader()
+        val textColor = colors.get(ColorType.KEY_TEXT)
+        clipboardAdapter.itemTextColor = textColor
+        placeholderView.setTextColor(ColorUtils.setAlphaComponent(textColor, 170))
+        if (colors.needsAdaptiveContrastShadow()) {
+            val density = context.resources.displayMetrics.density
+            val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(textColor, 0xFF)) >= 0.45
+            placeholderView.setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+        } else {
+            placeholderView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
+        clipboardAdapter.notifyDataSetChanged()
     }
 
     fun stopClipboardHistory() {

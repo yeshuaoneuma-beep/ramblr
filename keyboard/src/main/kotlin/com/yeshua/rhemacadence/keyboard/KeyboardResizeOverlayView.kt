@@ -43,6 +43,7 @@ import helium314.keyboard.latin.settings.readDockedBottomOffsetDp
 import helium314.keyboard.latin.settings.readFloatingAlphaPercent
 import helium314.keyboard.latin.settings.readFloatingHeight
 import helium314.keyboard.latin.settings.readFloatingWidth
+import helium314.keyboard.latin.settings.readTransparencyStyle
 import helium314.keyboard.latin.settings.resetFloatingGeometry
 import helium314.keyboard.latin.settings.setFloatingSize
 import helium314.keyboard.latin.settings.writeDockedBottomOffsetDp
@@ -118,10 +119,16 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
     val floatingHeaderRow: LinearLayout
     val floatingBackButton: ImageButton
     val transparencyCard: LinearLayout
+    val transparencyStyleRow: LinearLayout
+    val frostedStylePill: TextView
+    val outlinedStylePill: TextView
+    val minimalStylePill: TextView
     val transparencyValueText: TextView
     val transparencySeekBar: SeekBar
-    private val transparencyHcNote: TextView
+    private val transparencyModeNote: TextView
     private val buttonRow: LinearLayout
+    private val contentColumn: LinearLayout
+    private var currentTransparencyStyle: KeyboardTransparencyStyle = KeyboardTransparencyStyle.FROSTED
 
     init {
         setWillNotDraw(false)
@@ -129,7 +136,18 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         isFocusable = true
         setBackgroundColor(COLOR_SCRIM)
 
-        // Floating-mode top header (< Keyboard size)
+        // Single clean vertical layout inside FrameLayout to eliminate any sibling overlap.
+        contentColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dpPx(16f), dpPx(16f), dpPx(16f), dpPx(10f))
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        // Top: Floating-mode compact header (< Keyboard size)
         floatingHeaderRow = LinearLayout(context).apply {
             id = R.id.kb_resize_floating_header
             orientation = LinearLayout.HORIZONTAL
@@ -142,21 +160,18 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
             }
             visibility = GONE
-            layoutParams = LayoutParams(
-                LayoutParams.WRAP_CONTENT,
-                LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            ).apply {
-                topMargin = dpPx(12f)
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
         floatingBackButton = ImageButton(context, null, 0).apply {
             id = R.id.kb_resize_floating_back_btn
-            layoutParams = LinearLayout.LayoutParams(dpPx(30f), dpPx(30f)).apply {
+            layoutParams = LinearLayout.LayoutParams(dpPx(28f), dpPx(28f)).apply {
                 marginEnd = dpPx(6f)
             }
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dpPx(5f), dpPx(5f), dpPx(5f), dpPx(5f))
+            setPadding(dpPx(4f), dpPx(4f), dpPx(4f), dpPx(4f))
             background = buildCircleRippleDrawable()
             val icon = ContextCompat.getDrawable(context, R.drawable.kb_ic_chevron_left)?.mutate()
             icon?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
@@ -173,31 +188,29 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         val floatingTitle = TextView(context).apply {
             text = context.getString(R.string.kb_resize_floating_title)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         floatingHeaderRow.addView(floatingBackButton)
         floatingHeaderRow.addView(floatingTitle)
-        addView(floatingHeaderRow)
+        contentColumn.addView(floatingHeaderRow)
 
-        // Centered interactive controls column
-        val centerColumn = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = LayoutParams(
-                LayoutParams.WRAP_CONTENT,
-                LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
+        // Flexible upper spacer
+        contentColumn.addView(View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
             )
-        }
+        })
 
-        // Compact inline "Transparency" card (25%..100%) shown in BOTH Docked and Floating/Full Float modes.
+        // Center: Compact inline 3-mode Transparency Studio card (Frosted | Outlined | Minimal + 0%..100% slider)
         transparencyCard = LinearLayout(context).apply {
             id = R.id.kb_resize_transparency_card
             orientation = LinearLayout.VERTICAL
-            setPadding(dpPx(14f), dpPx(8f), dpPx(14f), dpPx(8f))
+            setPadding(dpPx(12f), dpPx(8f), dpPx(12f), dpPx(8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16f)
@@ -205,10 +218,48 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
             }
             visibility = VISIBLE
-            layoutParams = LinearLayout.LayoutParams(dpPx(224f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dpPx(10f)
+            layoutParams = LinearLayout.LayoutParams(dpPx(248f), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        // Row 1: Compact 3-way segmented pill selector (Frosted | Outlined | Minimal)
+        transparencyStyleRow = LinearLayout(context).apply {
+            id = R.id.kb_resize_style_selector
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dpPx(2f), dpPx(2f), dpPx(2f), dpPx(2f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(11f)
+                setColor(COLOR_SEGMENT_TRACK)
+                setStroke(dpPx(1f).coerceAtLeast(1), COLOR_PILL_STROKE)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dpPx(6f)
             }
         }
+        frostedStylePill = createStyleSegmentPill(
+            id = R.id.kb_resize_style_frosted,
+            label = context.getString(R.string.kb_transparency_style_frosted),
+            style = KeyboardTransparencyStyle.FROSTED,
+        )
+        outlinedStylePill = createStyleSegmentPill(
+            id = R.id.kb_resize_style_outlined,
+            label = context.getString(R.string.kb_transparency_style_outlined),
+            style = KeyboardTransparencyStyle.OUTLINED,
+        )
+        minimalStylePill = createStyleSegmentPill(
+            id = R.id.kb_resize_style_minimal,
+            label = context.getString(R.string.kb_transparency_style_minimal),
+            style = KeyboardTransparencyStyle.MINIMAL,
+        )
+        transparencyStyleRow.addView(frostedStylePill)
+        transparencyStyleRow.addView(outlinedStylePill)
+        transparencyStyleRow.addView(minimalStylePill)
+        transparencyCard.addView(transparencyStyleRow)
+
+        // Row 2: Transparency label + live percentage value
         val transparencyLabelRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -216,7 +267,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         val transparencyLabel = TextView(context).apply {
             text = context.getString(R.string.kb_resize_transparency_label)
             setTextColor(0xFFE5E7EB.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -224,13 +275,14 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             id = R.id.kb_resize_transparency_value
             text = "100%"
             setTextColor(0xFF60A5FA.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
         }
         transparencyLabelRow.addView(transparencyLabel)
         transparencyLabelRow.addView(transparencyValueText)
         transparencyCard.addView(transparencyLabelRow)
 
+        // Row 3: 0%..100% SeekBar with live-scrub scrim reveal
         transparencySeekBar = SeekBar(context).apply {
             id = R.id.kb_resize_transparency_seekbar
             max = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
@@ -242,7 +294,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dpPx(3f)
+                topMargin = dpPx(2f)
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -254,19 +306,23 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
                     triggerPressHaptic(this@KeyboardResizeOverlayView)
+                    setLiveScrubReveal(active = true)
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    setLiveScrubReveal(active = false)
                     triggerLimitTickHaptic()
                 }
             })
         }
         transparencyCard.addView(transparencySeekBar)
 
-        transparencyHcNote = TextView(context).apply {
+        transparencyModeNote = TextView(context).apply {
             text = context.getString(R.string.kb_resize_transparency_hc_note)
             setTextColor(0xFF9CA3AF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             visibility = GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -275,11 +331,19 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 topMargin = dpPx(2f)
             }
         }
-        transparencyCard.addView(transparencyHcNote)
-        centerColumn.addView(transparencyCard)
+        transparencyCard.addView(transparencyModeNote)
+        contentColumn.addView(transparencyCard)
 
-        // Single horizontal action row: [Reset] [40dp Cobalt 4-Way Move Puck] [Done] in Docked mode;
-        // [Reset] [Done] in Floating / Full Float modes (prevents any collision on short 80% keyboards).
+        // Flexible lower spacer
+        contentColumn.addView(View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        })
+
+        // Bottom: Single horizontal action row: [Reset] [40dp Cobalt 4-Way Move Puck in docked] [Done]
         buttonRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -342,8 +406,116 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         buttonRow.addView(resetButton)
         buttonRow.addView(movePuckButton)
         buttonRow.addView(doneButton)
-        centerColumn.addView(buttonRow)
-        addView(centerColumn)
+        contentColumn.addView(buttonRow)
+        addView(contentColumn)
+    }
+
+    private fun createStyleSegmentPill(
+        id: Int,
+        label: String,
+        style: KeyboardTransparencyStyle,
+    ): TextView = TextView(context).apply {
+        this.id = id
+        text = label
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        setPadding(dpPx(4f), dpPx(5f), dpPx(4f), dpPx(5f))
+        isClickable = true
+        isFocusable = true
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        setOnClickListener {
+            triggerPressHaptic(it)
+            selectTransparencyStyleInPlace(style)
+        }
+    }
+
+    private fun selectTransparencyStyleInPlace(style: KeyboardTransparencyStyle) {
+        currentTransparencyStyle = style
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit { putString(Settings.PREF_TRANSPARENCY_STYLE, style.key) }
+        val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        syncTransparencyControls(style = style, isHighContrast = isHighContrast)
+        onFloatingAlphaChanged?.invoke(readFloatingAlphaPercent(context))
+    }
+
+    private fun setLiveScrubReveal(active: Boolean) {
+        if (active) {
+            setBackgroundColor(Color.TRANSPARENT)
+            floatingHeaderRow.alpha = 0.12f
+            buttonRow.alpha = 0.12f
+        } else {
+            setBackgroundColor(COLOR_SCRIM)
+            floatingHeaderRow.alpha = 1.0f
+            buttonRow.alpha = 1.0f
+        }
+    }
+
+    private fun syncStyleSelectorPills(selected: KeyboardTransparencyStyle) {
+        val pills = listOf(
+            KeyboardTransparencyStyle.FROSTED to frostedStylePill,
+            KeyboardTransparencyStyle.OUTLINED to outlinedStylePill,
+            KeyboardTransparencyStyle.MINIMAL to minimalStylePill,
+        )
+        for ((style, pill) in pills) {
+            val isSelected = style == selected
+            pill.isSelected = isSelected
+            pill.setTextColor(if (isSelected) Color.WHITE else 0xFFB8C0CC.toInt())
+            pill.setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+            pill.background = if (isSelected) {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(9f)
+                    setColor(COLOR_COBALT)
+                }
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun syncTransparencyControls(style: KeyboardTransparencyStyle, isHighContrast: Boolean) {
+        currentTransparencyStyle = style
+        syncStyleSelectorPills(style)
+
+        val sliderEnabled = (style == KeyboardTransparencyStyle.FROSTED) && !isHighContrast
+        val displayedPercent = when {
+            style != KeyboardTransparencyStyle.FROSTED -> 0
+            isHighContrast -> MAX_ALPHA_PERCENT
+            else -> readFloatingAlphaPercent(context)
+        }
+
+        suppressSeekBarCallbacks = true
+        transparencySeekBar.isEnabled = sliderEnabled
+        transparencySeekBar.alpha = if (sliderEnabled) 1.0f else 0.38f
+        transparencySeekBar.progress = (displayedPercent - MIN_ALPHA_PERCENT).coerceIn(0, MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT)
+        transparencyValueText.text = "$displayedPercent%"
+        suppressSeekBarCallbacks = false
+
+        when {
+            style == KeyboardTransparencyStyle.OUTLINED -> {
+                transparencyModeNote.text = context.getString(
+                    R.string.kb_resize_transparency_mode_note,
+                    context.getString(R.string.kb_transparency_style_outlined),
+                )
+                transparencyModeNote.isVisible = true
+            }
+            style == KeyboardTransparencyStyle.MINIMAL -> {
+                transparencyModeNote.text = context.getString(
+                    R.string.kb_resize_transparency_mode_note,
+                    context.getString(R.string.kb_transparency_style_minimal),
+                )
+                transparencyModeNote.isVisible = true
+            }
+            isHighContrast -> {
+                transparencyModeNote.text = context.getString(R.string.kb_resize_transparency_hc_note)
+                transparencyModeNote.isVisible = true
+            }
+            else -> {
+                transparencyModeNote.isVisible = false
+            }
+        }
     }
 
     private fun attachMovePuckDragListener() {
@@ -444,9 +616,11 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         isDraggingPuck = false
         atLimit = false
         lastLimitHapticTriggered = false
+        setLiveScrubReveal(active = false)
         val landscape = isLandscape()
         val sv = Settings.getValues()
         floatingModeActive = sv?.mIsFloatingKeyboard == true
+        val compactFloating = sv?.isCompactWidthMode() == true
         val isHighContrast = (sv?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
 
         lastAppliedHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
@@ -459,21 +633,24 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         transparencyCard.isVisible = true
         movePuckButton.isVisible = !floatingModeActive
 
-        // Sync unified frosted-glass transparency slider in BOTH Docked and Floating/Full Float modes.
-        val alphaPercent = if (isHighContrast) MAX_ALPHA_PERCENT else readFloatingAlphaPercent(context)
-        suppressSeekBarCallbacks = true
-        transparencySeekBar.isEnabled = !isHighContrast
-        transparencySeekBar.progress = (alphaPercent - MIN_ALPHA_PERCENT).coerceIn(0, MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT)
-        transparencyValueText.text = "$alphaPercent%"
-        transparencyHcNote.isVisible = isHighContrast
-        suppressSeekBarCallbacks = false
+        // Responsive card width (~248dp docked/full-float, ~212dp compact-floating).
+        (transparencyCard.layoutParams as? LinearLayout.LayoutParams)?.let { cardLp ->
+            val targetW = dpPx(if (compactFloating) 212f else 248f)
+            if (cardLp.width != targetW) {
+                cardLp.width = targetW
+                transparencyCard.layoutParams = cardLp
+            }
+        }
+
+        val activeStyle = readTransparencyStyle(context)
+        syncTransparencyControls(style = activeStyle, isHighContrast = isHighContrast)
 
         val resetLp = resetButton.layoutParams as? LinearLayout.LayoutParams
         val doneLp = doneButton.layoutParams as? LinearLayout.LayoutParams
         if (floatingModeActive) {
-            resetButton.minWidth = dpPx(96f)
+            resetButton.minWidth = dpPx(if (compactFloating) 84f else 96f)
             resetButton.minHeight = dpPx(36f)
-            doneButton.minWidth = dpPx(96f)
+            doneButton.minWidth = dpPx(if (compactFloating) 84f else 96f)
             doneButton.minHeight = dpPx(36f)
             resetLp?.marginEnd = dpPx(6f)
             doneLp?.marginStart = dpPx(6f)
@@ -495,14 +672,14 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         val isFloating = floatingModeActive || Settings.getValues()?.mIsFloatingKeyboard == true
         val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
         resetFloatingGeometry(context)
-        if (!isHighContrast) {
-            val prefs = DeviceProtectedUtils.getSharedPreferences(context)
-            prefs.edit { putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT) }
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit {
+            putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.FROSTED.key)
+            if (!isHighContrast) {
+                putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
+            }
         }
-        suppressSeekBarCallbacks = true
-        transparencySeekBar.progress = MAX_ALPHA_PERCENT - MIN_ALPHA_PERCENT
-        transparencyValueText.text = "$MAX_ALPHA_PERCENT%"
-        suppressSeekBarCallbacks = false
+        syncTransparencyControls(style = KeyboardTransparencyStyle.FROSTED, isHighContrast = isHighContrast)
         onFloatingAlphaChanged?.invoke(MAX_ALPHA_PERCENT)
 
         if (isFloating) {
@@ -804,14 +981,15 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         const val DEFAULT_SIDE_PADDING_SCALE = 0.0f
         const val MIN_DOCKED_OFFSET_DP = 0
         const val MAX_DOCKED_OFFSET_DP = 80
-        const val MIN_ALPHA_PERCENT = 25
+        const val MIN_ALPHA_PERCENT = 0
         const val MAX_ALPHA_PERCENT = 100
 
-        private const val COLOR_SCRIM = 0x7A000000.toInt()
+        private const val COLOR_SCRIM = 0xDC10131A.toInt()
         private const val COLOR_COBALT = 0xFF2563EB.toInt()
         private const val COLOR_LIMIT_ALERT = 0xFFEF4444.toInt()
-        private const val COLOR_CARD_DARK = 0xE81C1E24.toInt()
-        private const val COLOR_PILL_MATTE = 0xF0252830.toInt()
+        private const val COLOR_CARD_DARK = 0xFF1C1E24.toInt()
+        private const val COLOR_SEGMENT_TRACK = 0xFF12141A.toInt()
+        private const val COLOR_PILL_MATTE = 0xFF252830.toInt()
         private const val COLOR_PILL_MATTE_PRESSED = 0xFF343844.toInt()
         private const val COLOR_PILL_STROKE = 0x33FFFFFF
     }

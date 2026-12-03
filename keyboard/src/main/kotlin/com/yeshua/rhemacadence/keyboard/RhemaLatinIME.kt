@@ -42,13 +42,6 @@ class RhemaLatinIME : LatinIME() {
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        // Ironclad auto-reset: switching to any other app/package immediately cancels preview lift.
-        if (previewLiftActive.get()) {
-            val hostPkg = previewLiftHostPackage.get()
-            if (hostPkg.isNullOrBlank() || attribute?.packageName != hostPkg) {
-                clearSizePreviewLift(notifyListener = true)
-            }
-        }
         super.onStartInput(attribute, restarting)
         RhemaKeyboardBridgeRegistry.get().onEditorChanged(
             packageName = attribute?.packageName,
@@ -62,20 +55,12 @@ class RhemaLatinIME : LatinIME() {
         if (consumePendingResizeMode()) {
             mHandler.post { mKeyboardSwitcher.showResizeOverlay() }
         }
-        if (isPreviewLiftActiveForPackage(editorInfo?.packageName)) {
-            mHandler.post { mKeyboardSwitcher.applySizePreviewLiftState() }
-        } else if (previewLiftActive.get()) {
-            clearSizePreviewLift(notifyListener = true)
-        }
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
         if (isInputViewShown && consumePendingResizeMode()) {
             mKeyboardSwitcher.showResizeOverlay()
-        }
-        if (isInputViewShown && isPreviewLiftActiveForCurrentHost()) {
-            mKeyboardSwitcher.applySizePreviewLiftState()
         }
     }
 
@@ -217,63 +202,33 @@ class RhemaLatinIME : LatinIME() {
 
         @JvmStatic
         fun requestSizePreviewLift(active: Boolean, targetTopPx: Int, hostPackage: String?) {
-            if (active) {
-                previewLiftTargetTopPx.set(targetTopPx.coerceAtLeast(0))
-                previewLiftHostPackage.set(hostPackage)
-                previewLiftActive.set(true)
-                val ime = activeInstance?.get()
-                if (ime != null && ime.isInputViewShown) {
-                    ime.mHandler.post { ime.mKeyboardSwitcher.applySizePreviewLiftState() }
-                }
-            } else {
-                clearSizePreviewLift(notifyListener = false)
-            }
+            // Forced preview-lift Y-lock is removed in K2.5B so Floating & Full Float drag freely.
+            previewLiftActive.set(false)
+            previewLiftTargetTopPx.set(0)
+            previewLiftHostPackage.set(null)
         }
 
         @JvmStatic
         fun clearSizePreviewLift(notifyListener: Boolean = true) {
-            val wasActive = previewLiftActive.getAndSet(false)
+            previewLiftActive.set(false)
             previewLiftTargetTopPx.set(0)
             previewLiftHostPackage.set(null)
-            val ime = activeInstance?.get()
-            if (ime != null) {
-                ime.mHandler.post { ime.mKeyboardSwitcher.applySizePreviewLiftState() }
-            }
-            if (wasActive && notifyListener) {
-                val listener = sizePreviewLiftListenerRef?.get()
-                if (listener != null) {
-                    val mainLooper = Looper.getMainLooper()
-                    if (Looper.myLooper() == mainLooper) {
-                        listener.invoke(false)
-                    } else {
-                        Handler(mainLooper).post { listener.invoke(false) }
-                    }
-                }
-            }
         }
 
         @JvmStatic
-        fun isSizePreviewLiftActive(): Boolean = previewLiftActive.get()
+        fun isSizePreviewLiftActive(): Boolean = false
 
         @JvmStatic
-        fun getPreviewLiftTargetTopPx(): Int = previewLiftTargetTopPx.get()
+        fun getPreviewLiftTargetTopPx(): Int = 0
 
         @JvmStatic
-        fun getPreviewLiftHostPackage(): String? = previewLiftHostPackage.get()
+        fun getPreviewLiftHostPackage(): String? = null
 
         @JvmStatic
-        fun isPreviewLiftActiveForPackage(packageName: String?): Boolean {
-            if (!previewLiftActive.get()) return false
-            val host = previewLiftHostPackage.get()
-            return !host.isNullOrBlank() && host == packageName
-        }
+        fun isPreviewLiftActiveForPackage(packageName: String?): Boolean = false
 
         @JvmStatic
-        fun isPreviewLiftActiveForCurrentHost(): Boolean {
-            if (!previewLiftActive.get()) return false
-            val pkg = activeInstance?.get()?.currentInputEditorInfo?.packageName
-            return isPreviewLiftActiveForPackage(pkg)
-        }
+        fun isPreviewLiftActiveForCurrentHost(): Boolean = false
 
         @JvmStatic
         fun requestLiveReload() {

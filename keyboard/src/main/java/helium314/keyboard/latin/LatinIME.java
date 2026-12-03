@@ -1322,10 +1322,9 @@ public class LatinIME extends InputMethodService implements
         final int stripHeight = mKeyboardSwitcher.isShowingStripContainer() ? mKeyboardSwitcher.getStripContainer().getHeight() : 0;
         final int bottomSpacerHeight = mKeyboardSwitcher.getDockedBottomSpacerHeight();
         final int emojiSearchHeight = mKeyboardSwitcher.getEmojiSearchPanelHeight();
-        final boolean liftActive = com.yeshua.rhemacadence.keyboard.RhemaLatinIME.isPreviewLiftActiveForCurrentHost();
         final int screenHeight = getResources().getDisplayMetrics().heightPixels;
         int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - stripHeight - bottomSpacerHeight - emojiSearchHeight;
-        if (Settings.getValues().mIsFloatingKeyboard || liftActive)
+        if (Settings.getValues().mIsFloatingKeyboard)
             visibleTopY = screenHeight;
 
         if (hasSuggestionStripView()) {
@@ -1339,32 +1338,23 @@ public class LatinIME extends InputMethodService implements
             int touchRight = Math.max(visibleKeyboardView.getWidth(), mKeyboardSwitcher.getMainKeyboardFrameWidth());
             int touchBottom = inputHeight + EXTENDED_TOUCHABLE_REGION_HEIGHT; // Extend touchable region below the keyboard.
             if (mSettings.getCurrent().mIsFloatingKeyboard) {
-                final int maxFloatX = Math.max(0, getResources().getDisplayMetrics().widthPixels - mSettings.getCurrent().mFloatingWidth);
-                final int maxFloatY = Math.max(0, screenHeight - mSettings.getCurrent().mFloatingHeight);
-                var xy = FloatingKeyboardUtils.readPosition(this, maxFloatX, maxFloatY);
-                touchLeft = xy.component1();
-                touchTop = liftActive
-                        ? Math.max(0, Math.min(com.yeshua.rhemacadence.keyboard.RhemaLatinIME.getPreviewLiftTargetTopPx(), maxFloatY))
-                        : xy.component2();
-                if (liftActive && mSettings.getCurrent().mIsFullFloatKeyboard) {
-                    touchLeft = maxFloatX / 2;
-                }
-                touchRight = touchLeft + mSettings.getCurrent().mFloatingWidth;
                 final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
                 final int cardHeight = (mainFrame != null && mainFrame.getHeight() > 0)
                         ? mainFrame.getHeight()
                         : (mSettings.getCurrent().mFloatingHeight + stripHeight + (int) FloatingKeyboardUtils.getFloatingHandleHeight(getResources()));
+                final int maxFloatX = Math.max(0, getResources().getDisplayMetrics().widthPixels - mSettings.getCurrent().mFloatingWidth);
+                final int maxFloatY = Math.max(0, screenHeight - cardHeight);
+                final android.view.ViewGroup.LayoutParams rawInputLp = mInputView.getLayoutParams();
+                if (rawInputLp instanceof android.view.ViewGroup.MarginLayoutParams mlp && mainFrame != null && mainFrame.getHeight() > 0) {
+                    touchLeft = Math.max(0, Math.min(mlp.leftMargin, maxFloatX));
+                    touchTop = Math.max(0, Math.min(mlp.topMargin, maxFloatY));
+                } else {
+                    var xy = FloatingKeyboardUtils.readPosition(this, maxFloatX, maxFloatY);
+                    touchLeft = xy.component1();
+                    touchTop = xy.component2();
+                }
+                touchRight = touchLeft + mSettings.getCurrent().mFloatingWidth;
                 touchBottom = touchTop + cardHeight;
-            } else if (liftActive) {
-                final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
-                final int frameHeight = (mainFrame != null && mainFrame.getHeight() > 0)
-                        ? mainFrame.getHeight()
-                        : (visibleKeyboardView.getHeight() + stripHeight + bottomSpacerHeight);
-                final int maxLiftTop = Math.max(0, screenHeight - frameHeight);
-                touchLeft = 0;
-                touchTop = Math.max(0, Math.min(com.yeshua.rhemacadence.keyboard.RhemaLatinIME.getPreviewLiftTargetTopPx(), maxLiftTop));
-                touchRight = getResources().getDisplayMetrics().widthPixels;
-                touchBottom = touchTop + frameHeight;
             }
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchLeft, touchTop, touchRight, touchBottom);

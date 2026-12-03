@@ -18,6 +18,8 @@ import android.view.inputmethod.InputMethodSubtype;
 import androidx.annotation.NonNull;
 import androidx.core.util.TypedValueCompat;
 
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle;
+
 import helium314.keyboard.compat.ConfigurationCompatKt;
 import helium314.keyboard.compat.IsLockedCompatKt;
 import helium314.keyboard.keyboard.KeyboardActionListener;
@@ -150,6 +152,7 @@ public class SettingsValues {
     public final int mFloatingWidth;
     public final int mFloatingHeight;
     public final int mFloatingAlphaPercent;
+    public final KeyboardTransparencyStyle mTransparencyStyle;
     public final int mDockedBottomOffsetDp;
     public final int mKeypressVibrationDuration;
     public final float mKeypressSoundVolume;
@@ -253,6 +256,7 @@ public class SettingsValues {
         mFloatingHeight = mIsFloatingKeyboard && mHasHardwareKeyboard && prefs.getBoolean(Settings.PREF_SHOW_ONLY_TOOLBAR_WITH_HARDWARE_KEYBOARD, Defaults.PREF_SHOW_ONLY_TOOLBAR_WITH_HARDWARE_KEYBOARD)
                           ? 0 : SettingsKt.readFloatingHeight(context);
         mFloatingAlphaPercent = SettingsKt.readFloatingAlphaPercent(context);
+        mTransparencyStyle = SettingsKt.readTransparencyStyle(context);
         mDockedBottomOffsetDp = mIsFloatingKeyboard ? 0 : SettingsKt.readDockedBottomOffsetDp(context, isLandscape);
         mIsSplitKeyboardEnabled = !mIsFloatingKeyboard
                 && ResourceUtils.isSplitLayoutSupported(res)

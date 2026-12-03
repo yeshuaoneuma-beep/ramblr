@@ -20,6 +20,7 @@ import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
 import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
@@ -261,7 +262,7 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `size and transparency renders minimal lift-to-test screen with green Activate toggle, TEST strip, and zero settings SeekBars`() {
+    fun `size and transparency renders 3-way style selector, TEST strip, Show keyboard pill, zero locking Activate toggle, and zero SeekBars`() {
         val controller = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
         val activity = controller.get()
         activity.window.decorView.findClickableRow("Size and transparency").performClick()
@@ -270,9 +271,43 @@ class KeyboardSettingsPolicyTest {
         val rendersBeforeActions = activity.renderCount
         val decor = activity.window.decorView
 
-        // Minimal screen: zero SeekBars on settings page (Transparency slider now lives on keyboard overlay)
+        // Minimal screen: zero SeekBars on settings page (Transparency slider lives on keyboard overlay)
         val seekBars = decor.allViews().filterIsInstance<SeekBar>().toList()
         assertTrue("Size and transparency settings page must have zero SeekBars", seekBars.isEmpty())
+
+        // Zero locking Activate toggle on Size & Transparency screen
+        assertTrue(
+            "Locking Activate toggle must be removed",
+            decor.allViews().filterIsInstance<TextView>().none { it.text.toString() == "Activate" },
+        )
+        assertFalse("Forced preview lift must never activate", RhemaLatinIME.isSizePreviewLiftActive())
+
+        // In-place 3-way Transparency style pill selector (Frosted | Outlined | Minimal)
+        val selector = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_TRANSPARENCY_STYLE_SELECTOR)
+        assertNotNull(selector)
+        val frostedPill = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_STYLE_FROSTED)
+        val outlinedPill = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_STYLE_OUTLINED)
+        val minimalPill = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_STYLE_MINIMAL)
+        assertNotNull(frostedPill)
+        assertNotNull(outlinedPill)
+        assertNotNull(minimalPill)
+        assertTrue(frostedPill.isSelected)
+
+        outlinedPill.performClick()
+        assertEquals("Style pill selection must update in-place without calling renderPage()", rendersBeforeActions, activity.renderCount)
+        assertEquals(KeyboardTransparencyStyle.OUTLINED, KeyboardSettingsController.getTransparencyStyle(app))
+        assertTrue(outlinedPill.isSelected)
+        assertFalse(frostedPill.isSelected)
+
+        minimalPill.performClick()
+        assertEquals(rendersBeforeActions, activity.renderCount)
+        assertEquals(KeyboardTransparencyStyle.MINIMAL, KeyboardSettingsController.getTransparencyStyle(app))
+        assertTrue(minimalPill.isSelected)
+
+        frostedPill.performClick()
+        assertEquals(rendersBeforeActions, activity.renderCount)
+        assertEquals(KeyboardTransparencyStyle.FROSTED, KeyboardSettingsController.getTransparencyStyle(app))
+        assertTrue(frostedPill.isSelected)
 
         // TEST strip and Show keyboard bottom pill are mounted
         val testStrip = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SIZE_TEST_STRIP)
@@ -285,33 +320,8 @@ class KeyboardSettingsPolicyTest {
         assertTrue("Show keyboard must queue live resize overlay mode", RhemaLatinIME.isPendingResizeMode())
         RhemaLatinIME.clearPendingResizeMode()
 
-        // Green concentric Activate ring toggle updates in-place without rebuilding page
-        val activateToggle = decor.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
-            KeyboardSettingsActivity.TAG_SIZE_ACTIVATE_TOGGLE,
-        )
-        assertNotNull(activateToggle)
-        assertEquals(R.color.oneui_locked_green, activateToggle.activeColorResId)
-        assertFalse(activateToggle.isChecked)
-
-        (activateToggle.parent as View).performClick()
-        assertEquals("Activate toggle must update in-place without calling renderPage()", rendersBeforeActions, activity.renderCount)
-        assertTrue(activateToggle.isChecked)
-        assertTrue(RhemaLatinIME.isSizePreviewLiftActive())
-        assertEquals(app.packageName, RhemaLatinIME.getPreviewLiftHostPackage())
-        assertTrue(RhemaLatinIME.isPendingResizeMode())
-
-        // External IME reset (e.g. Done tapped or window hidden) syncs Activate back OFF
-        RhemaLatinIME.clearSizePreviewLift(notifyListener = true)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(RhemaLatinIME.isSizePreviewLiftActive())
-        assertFalse(activateToggle.isChecked)
-
-        // Turning Activate ON then navigating Back clears preview lift cleanly
-        (activateToggle.parent as View).performClick()
-        assertTrue(RhemaLatinIME.isSizePreviewLiftActive())
         activity.navigateBack()
         assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
-        assertFalse("Navigating back must clear ephemeral preview lift", RhemaLatinIME.isSizePreviewLiftActive())
     }
 
     @Test
@@ -422,10 +432,25 @@ class KeyboardSettingsPolicyTest {
         assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
         assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_STICKY_TEST_BAR))
 
-        // Tapping Auto-balance contrast auto-activates CUSTOM and highlights Custom Studio tile
-        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_AUTO_BALANCE_CONTRAST).performClick()
+        // Auto-balance contrast renders CobaltRingToggleView, toggles ON/OFF, and auto-activates CUSTOM when turned ON
+        val autoBalanceRow = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_AUTO_BALANCE_CONTRAST)
+        val autoBalanceToggle = activity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_AUTO_BALANCE_CONTRAST_TOGGLE,
+        )
+        assertNotNull(autoBalanceRow)
+        assertNotNull(autoBalanceToggle)
+        assertFalse(autoBalanceToggle.isChecked)
+        assertFalse(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
+
+        autoBalanceRow.performClick()
+        assertTrue(autoBalanceToggle.isChecked)
+        assertTrue(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
         assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
         assertTrue(activity.window.decorView.findViewWithTag<View>("theme_tile_custom").isSelected)
+
+        autoBalanceRow.performClick()
+        assertFalse(autoBalanceToggle.isChecked)
+        assertFalse(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
 
         // Switch back to Titanium Light, then switch to Key Style tab and pick Glass -> auto-activates CUSTOM
         activity.window.decorView.findViewWithTag<View>("theme_tile_light").performClick()
@@ -572,25 +597,15 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `size preview lift clears on activity pause and only matches host package`() {
-        val controller = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
-        val activity = controller.get()
-        activity.window.decorView.findClickableRow("Size and transparency").performClick()
-
-        val activateToggle = activity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
-            KeyboardSettingsActivity.TAG_SIZE_ACTIVATE_TOGGLE,
-        )
-        (activateToggle.parent as View).performClick()
-        assertTrue(RhemaLatinIME.isPreviewLiftActiveForPackage(app.packageName))
-        assertFalse(RhemaLatinIME.isPreviewLiftActiveForPackage("com.whatsapp"))
-
-        controller.pause()
-        assertFalse("Activity pause must immediately clear preview lift", RhemaLatinIME.isSizePreviewLiftActive())
-        assertFalse(activateToggle.isChecked)
+    fun `preview lift never locks floating or full float keyboard positioning`() {
+        RhemaLatinIME.requestSizePreviewLift(true, 320, app.packageName)
+        assertFalse(RhemaLatinIME.isSizePreviewLiftActive())
+        assertFalse(RhemaLatinIME.isPreviewLiftActiveForPackage(app.packageName))
+        assertFalse(RhemaLatinIME.isPreviewLiftActiveForCurrentHost())
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 67 are wired`() {
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 68 are wired`() {
         assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
@@ -624,6 +639,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(67L, pkgInfo.longVersionCode)
+        assertEquals(68L, pkgInfo.longVersionCode)
     }
 }

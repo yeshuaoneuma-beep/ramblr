@@ -6,6 +6,10 @@
     <item name="kb_resize_floating_header" type="id" />
     <item name="kb_resize_floating_back_btn" type="id" />
     <item name="kb_resize_transparency_card" type="id" />
+    <item name="kb_resize_style_selector" type="id" />
+    <item name="kb_resize_style_frosted" type="id" />
+    <item name="kb_resize_style_outlined" type="id" />
+    <item name="kb_resize_style_minimal" type="id" />
     <item name="kb_resize_transparency_value" type="id" />
     <item name="kb_resize_transparency_seekbar" type="id" />
     <item name="kb_emoji_back_to_alpha_btn" type="id" />

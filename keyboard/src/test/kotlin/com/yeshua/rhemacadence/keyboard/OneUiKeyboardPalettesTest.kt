@@ -223,7 +223,10 @@ class OneUiKeyboardPalettesTest {
         val spec = roundTrip.toPaletteSpec()
         assertEquals(custom.functionalKey, spec.actionFill)
         assertEquals(custom.functionalKey, spec.activeShiftFill)
-        assertEquals(custom.accent, spec.activeShiftIcon)
+        assertEquals(
+            OneUiKeyboardPalettes.liftAccentForSurface(custom.accent, custom.functionalKey, 4.5),
+            spec.activeShiftIcon,
+        )
         assertEquals(custom.surfaceEndColor, spec.canvasGradientEnd)
         assertEquals(custom.keyFillEndColor, spec.keyFillGradientEnd)
 

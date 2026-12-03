@@ -37,6 +37,7 @@ import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.LandscapeKeyboardMode
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
@@ -178,6 +179,12 @@ object KeyboardSettingsPolicy {
         OneUiKeyCapStyle.OUTLINE -> "Outline"
         OneUiKeyCapStyle.PILL_FILLED -> "Rounded pill"
         OneUiKeyCapStyle.PILL_OUTLINE -> "Outlined pill"
+    }
+
+    fun transparencyStyleLabel(style: KeyboardTransparencyStyle): String = when (style) {
+        KeyboardTransparencyStyle.FROSTED -> "Frosted"
+        KeyboardTransparencyStyle.OUTLINED -> "Outlined"
+        KeyboardTransparencyStyle.MINIMAL -> "Minimal"
     }
 
     fun autoCorrectConfidenceLabel(tier: AutoCorrectConfidenceTier): String = when (tier) {
@@ -1854,6 +1861,74 @@ object KeyboardSettingsPickers {
                 }
             })
         }
+        return container
+    }
+
+    fun buildThreePillStyleSelector(
+        context: Context,
+        selected: KeyboardTransparencyStyle,
+        onSelect: (KeyboardTransparencyStyle) -> Unit,
+    ): LinearLayout {
+        val container = LinearLayout(context).apply {
+            tag = KeyboardSettingsActivity.TAG_SIZE_TRANSPARENCY_STYLE_SELECTOR
+            orientation = LinearLayout.HORIZONTAL
+            background = OneUiComponents.roundedBg(
+                fillColor = ContextCompat.getColor(context, R.color.oneui_pill_surface),
+                radiusPx = dp(context, 22).toFloat(),
+                strokeWidthPx = 1,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                marginStart = dp(context, 24)
+                marginEnd = dp(context, 24)
+                topMargin = dp(context, 4)
+                bottomMargin = dp(context, 12)
+            }
+        }
+        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val options = listOf(
+            Triple(KeyboardTransparencyStyle.FROSTED, "Frosted", KeyboardSettingsActivity.TAG_SIZE_STYLE_FROSTED),
+            Triple(KeyboardTransparencyStyle.OUTLINED, "Outlined", KeyboardSettingsActivity.TAG_SIZE_STYLE_OUTLINED),
+            Triple(KeyboardTransparencyStyle.MINIMAL, "Minimal", KeyboardSettingsActivity.TAG_SIZE_STYLE_MINIMAL),
+        )
+        val pillViews = linkedMapOf<KeyboardTransparencyStyle, TextView>()
+
+        fun applySelection(activeStyle: KeyboardTransparencyStyle) {
+            pillViews.forEach { (style, tv) ->
+                val isSelected = style == activeStyle
+                tv.isSelected = isSelected
+                tv.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                tv.setTextColor(if (isSelected) Color.WHITE else primaryText)
+                tv.background = if (isSelected) {
+                    OneUiComponents.roundedBg(accent, dp(context, 18).toFloat())
+                } else {
+                    null
+                }
+            }
+        }
+
+        options.forEach { (style, label, viewTag) ->
+            val tv = TextView(context).apply {
+                tag = viewTag
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 10), dp(context, 9), dp(context, 10), dp(context, 9))
+                layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    UiTapHaptics.tick(this)
+                    applySelection(style)
+                    onSelect(style)
+                }
+            }
+            pillViews[style] = tv
+            container.addView(tv)
+        }
+        applySelection(selected)
         return container
     }
 

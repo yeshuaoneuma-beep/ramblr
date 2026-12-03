@@ -42,6 +42,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
@@ -111,7 +112,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         moreSuggestionsContainer = inflater.inflate(R.layout.more_suggestions, null)
 
         val colors = Settings.getValues().mColors
-        colors.setBackground(this, ColorType.STRIP_BACKGROUND)
+        applyStripContainerSurface(colors)
         repeat(SuggestedWords.MAX_SUGGESTIONS) {
             val word = TextView(context, null, R.attr.suggestionWordStyle)
             word.contentDescription = resources.getString(R.string.spoken_empty_suggestion)
@@ -287,9 +288,30 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
     }
 
+    private fun applyStripContainerSurface(colors: Colors) {
+        if (colors.isGlassTransparencyActive() || colors.getTransparencyStyle() != KeyboardTransparencyStyle.FROSTED) {
+            setBackgroundColor(Color.TRANSPARENT)
+        } else {
+            colors.setBackground(this, ColorType.STRIP_BACKGROUND)
+        }
+    }
+
     fun refreshThemeColors() {
         val colors = Settings.getValues()?.mColors ?: return
-        colors.setBackground(this, ColorType.STRIP_BACKGROUND)
+        applyStripContainerSurface(colors)
+        layoutHelper.refreshColors(colors)
+        val density = resources.displayMetrics.density
+        val needsShadow = colors.needsAdaptiveContrastShadow()
+        for (word in wordViews) {
+            colors.setBackground(word, ColorType.STRIP_BACKGROUND)
+            if (needsShadow) {
+                val tc = word.currentTextColor
+                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(tc, 0xFF)) >= 0.45
+                word.setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+            } else {
+                word.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
+        }
         applyToolsPillVisual(open = isToolsPanelOpen, colors = colors)
         applyToolbarKeyVisual(collapseSuggestionsButton, colors)
         for (i in 0 until toolbar.childCount) {
@@ -1116,7 +1138,11 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             if (open) R.string.kb_overflow_close else R.string.kb_tools_pill_desc,
         )
 
-        val isHighContrast = (colors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val oneUiColors = colors as? OneUiKeyboardColors
+        val isHighContrast = oneUiColors?.spec?.isHighContrast == true
+        val transparencyStyle = colors.getTransparencyStyle()
+        val effectiveGlassAlpha = oneUiColors?.effectiveSurfaceGlassAlphaPercent ?: 100
+        val density = resources.displayMetrics.density
         val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
         val iconBase = colors.get(ColorType.TOOL_BAR_KEY)
         val badgeBase = colors.getToolbarIconBadgeColor() ?: colors.get(ColorType.TOOL_BAR_EXPAND_KEY_BACKGROUND)
@@ -1126,38 +1152,67 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val strokeColor: Int
         val strokeWidthPx: Int
         val iconTint: Int
-        if (open) {
-            // Calm matte active highlight pill (no solid blue fill).
-            normalBg = if (isHighContrast) badgeBase else ColorUtils.setAlphaComponent(iconBase, 34)
-            pressedBg = if (isHighContrast) {
-                ColorUtils.blendARGB(badgeBase, iconBase, 0.20f)
-            } else {
-                ColorUtils.setAlphaComponent(iconBase, 58)
+
+        when (transparencyStyle) {
+            KeyboardTransparencyStyle.OUTLINED -> {
+                val wireframeColor = oneUiColors?.resolveWireframeOutlineColor(OneUiKeyboardColors.KeySlot.NORMAL) ?: iconBase
+                normalBg = Color.TRANSPARENT
+                pressedBg = ColorUtils.setAlphaComponent(accentColor, 58)
+                strokeColor = if (open) accentColor else wireframeColor
+                strokeWidthPx = (1.25f * density).toInt().coerceAtLeast(1)
+                iconTint = if (open && !isHighContrast) accentColor else iconBase
             }
-            strokeColor = if (isHighContrast) iconBase else accentColor
-            strokeWidthPx = (1.2f * resources.displayMetrics.density).toInt().coerceAtLeast(1)
-            iconTint = if (isHighContrast) {
-                if (ColorUtils.calculateContrast(accentColor, ColorUtils.setAlphaComponent(normalBg, 0xFF)) >= 4.5) {
-                    accentColor
+            KeyboardTransparencyStyle.MINIMAL -> {
+                normalBg = Color.TRANSPARENT
+                pressedBg = ColorUtils.setAlphaComponent(accentColor, 56)
+                strokeColor = if (open) accentColor else Color.TRANSPARENT
+                strokeWidthPx = if (open) (1.25f * density).toInt().coerceAtLeast(1) else 0
+                iconTint = if (open && !isHighContrast) accentColor else iconBase
+            }
+            KeyboardTransparencyStyle.FROSTED -> {
+                if (open) {
+                    normalBg = when {
+                        isHighContrast -> badgeBase
+                        effectiveGlassAlpha <= 0 -> Color.TRANSPARENT
+                        effectiveGlassAlpha < 98 -> ColorUtils.setAlphaComponent(iconBase, ((34f * effectiveGlassAlpha) / 100f).toInt().coerceIn(8, 34))
+                        else -> ColorUtils.setAlphaComponent(iconBase, 34)
+                    }
+                    pressedBg = if (isHighContrast) {
+                        ColorUtils.blendARGB(badgeBase, iconBase, 0.20f)
+                    } else {
+                        ColorUtils.setAlphaComponent(iconBase, 58)
+                    }
+                    strokeColor = if (isHighContrast) iconBase else accentColor
+                    strokeWidthPx = (1.2f * density).toInt().coerceAtLeast(1)
+                    iconTint = if (isHighContrast) {
+                        if (ColorUtils.calculateContrast(accentColor, ColorUtils.setAlphaComponent(normalBg, 0xFF)) >= 4.5) {
+                            accentColor
+                        } else {
+                            iconBase
+                        }
+                    } else {
+                        accentColor
+                    }
                 } else {
-                    iconBase
+                    normalBg = when {
+                        isHighContrast -> badgeBase
+                        effectiveGlassAlpha <= 0 -> Color.TRANSPARENT
+                        effectiveGlassAlpha < 98 -> ColorUtils.setAlphaComponent(iconBase, ((24f * effectiveGlassAlpha) / 100f).toInt().coerceIn(4, 24))
+                        else -> ColorUtils.setAlphaComponent(iconBase, 24)
+                    }
+                    pressedBg = if (isHighContrast) {
+                        ColorUtils.blendARGB(badgeBase, iconBase, 0.2f)
+                    } else {
+                        ColorUtils.setAlphaComponent(iconBase, 48)
+                    }
+                    strokeColor = iconBase
+                    strokeWidthPx = if (isHighContrast) 1.dpToPx(resources).coerceAtLeast(1) else 0
+                    iconTint = iconBase
                 }
-            } else {
-                accentColor
             }
-        } else {
-            normalBg = if (isHighContrast) badgeBase else ColorUtils.setAlphaComponent(iconBase, 24)
-            pressedBg = if (isHighContrast) {
-                ColorUtils.blendARGB(badgeBase, iconBase, 0.2f)
-            } else {
-                ColorUtils.setAlphaComponent(iconBase, 48)
-            }
-            strokeColor = iconBase
-            strokeWidthPx = if (isHighContrast) 1.dpToPx(resources).coerceAtLeast(1) else 0
-            iconTint = iconBase
         }
 
-        val radius = 15f * resources.displayMetrics.density
+        val radius = 15f * density
         val normalShape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
@@ -1170,7 +1225,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(pressedBg)
-            if (open && strokeWidthPx > 0) {
+            if (strokeWidthPx > 0) {
                 setStroke(strokeWidthPx, strokeColor)
             }
         }

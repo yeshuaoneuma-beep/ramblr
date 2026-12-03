@@ -57,6 +57,21 @@ enum class HighContrastPalette(val key: String) {
 }
 
 /**
+ * Three transparency presentation modes for the keyboard surface and key caps.
+ */
+enum class KeyboardTransparencyStyle(val key: String) {
+    FROSTED("frosted"),
+    OUTLINED("outlined"),
+    MINIMAL("minimal");
+
+    companion object {
+        @JvmStatic
+        fun fromKey(key: String?): KeyboardTransparencyStyle =
+            entries.firstOrNull { it.key == key } ?: FROSTED
+    }
+}
+
+/**
  * Complete resolved color & geometry specification for a One UI or High-Contrast keyboard theme.
  */
 data class OneUiPaletteSpec(
@@ -102,6 +117,7 @@ data class OneUiPaletteSpec(
     @ColorInt val popupKeyFill: Int,
     @ColorInt val popupKeyText: Int,
     val isHighContrast: Boolean = false,
+    val isCustomTheme: Boolean = false,
     val forceBorders: Boolean = false,
     val punctuationUsesNormalKeyStyle: Boolean = false,
     val keyCapStyle: OneUiKeyCapStyle = OneUiKeyCapStyle.DEFAULT,
@@ -209,16 +225,25 @@ data class CustomThemeColors(
             activeShiftPressedFill = pressedFunc,
             activeShiftBorder = norm.border,
             activeShiftBorderWidthDp = 1f,
-            activeShiftIcon = norm.accent,
+            activeShiftIcon = OneUiKeyboardPalettes.liftAccentForSurface(
+                accent = norm.accent,
+                surface = norm.functionalKey,
+                minContrast = 4.5,
+            ),
             accent = norm.accent,
             suggestionText = toolbarIconColor,
-            suggestionAutoCorrectText = norm.accent,
+            suggestionAutoCorrectText = OneUiKeyboardPalettes.liftAccentForSurface(
+                accent = norm.accent,
+                surface = stripBg,
+                minContrast = 4.5,
+            ),
             keyPreviewBackground = pressedKey,
             keyPreviewText = norm.label,
             popupBackground = popupBg,
             popupKeyFill = norm.keyFill,
             popupKeyText = norm.label,
             isHighContrast = false,
+            isCustomTheme = true,
             forceBorders = false,
             punctuationUsesNormalKeyStyle = false,
             keyCapStyle = norm.keyCapStyle,
@@ -694,6 +719,43 @@ object OneUiKeyboardPalettes {
         HighContrastPalette.WHITE_ON_BLACK -> WhiteOnBlackSpec
         HighContrastPalette.YELLOW_ON_BLACK -> YellowOnBlackSpec
         HighContrastPalette.WHITE_ON_BLUE -> WhiteOnBlueSpec
+    }
+
+    /**
+     * Lifts or deepens [accent] along HSL lightness (preserving hue) so it achieves at least
+     * [minContrast] WCAG contrast ratio against [surface].
+     */
+    @JvmStatic
+    @ColorInt
+    fun liftAccentForSurface(
+        @ColorInt accent: Int,
+        @ColorInt surface: Int,
+        minContrast: Double = 4.5,
+    ): Int {
+        val opaqueAccent = ColorUtils.setAlphaComponent(accent, 0xFF)
+        val opaqueSurface = ColorUtils.setAlphaComponent(surface, 0xFF)
+        if (ColorUtils.calculateContrast(opaqueAccent, opaqueSurface) >= minContrast) {
+            return opaqueAccent
+        }
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(opaqueAccent, hsl)
+        val surfaceIsDark = ColorUtils.calculateLuminance(opaqueSurface) < 0.45
+        val step = if (surfaceIsDark) 0.02f else -0.02f
+        var lightness = hsl[2]
+        for (i in 0 until 60) {
+            lightness = (lightness + step).coerceIn(0f, 1f)
+            hsl[2] = lightness
+            val candidate = ColorUtils.HSLToColor(hsl)
+            if (ColorUtils.calculateContrast(candidate, opaqueSurface) >= minContrast) {
+                return candidate
+            }
+            if ((surfaceIsDark && lightness >= 1f) || (!surfaceIsDark && lightness <= 0f)) {
+                break
+            }
+        }
+        val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, opaqueSurface)
+        val blackContrast = ColorUtils.calculateContrast(Color.BLACK, opaqueSurface)
+        return if (whiteContrast >= blackContrast) Color.WHITE else Color.BLACK
     }
 
     fun oneUiSpec(

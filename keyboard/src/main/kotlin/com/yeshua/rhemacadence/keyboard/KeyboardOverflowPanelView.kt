@@ -225,6 +225,10 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         @ColorInt val iconColor: Int,
         @ColorInt val badgeColor: Int,
         @ColorInt val activeRingColor: Int,
+        @ColorInt val wireframeOutlineColor: Int,
+        val transparencyStyle: KeyboardTransparencyStyle,
+        val effectiveGlassAlphaPercent: Int,
+        val needsAdaptiveShadow: Boolean,
         val isHighContrast: Boolean,
         val compact: Boolean,
     )
@@ -324,28 +328,40 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val iconsSet = KeyboardIconsSet.instance
         iconsSet.loadIcons(context)
 
-        val isHighContrast = (colors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val oneUiColors = colors as? OneUiKeyboardColors
+        val isHighContrast = oneUiColors?.spec?.isHighContrast == true
+        val transparencyStyle = colors.getTransparencyStyle()
+        val effectiveGlassAlpha = oneUiColors?.effectiveSurfaceGlassAlphaPercent ?: 100
+        val needsAdaptiveShadow = colors.needsAdaptiveContrastShadow()
         val compact = sv?.isCompactWidthMode() == true
-        val surfaceColor = colors.get(ColorType.MAIN_BACKGROUND)
+        val surfaceColor = oneUiColors?.spec?.canvasBackground ?: colors.get(ColorType.MAIN_BACKGROUND)
         val textColor = resolveContrastSafeTextColor(
             preferred = colors.get(ColorType.SUGGESTED_WORD),
             surfaceColor = surfaceColor,
         )
         val badgeColor = colors.getToolbarIconBadgeColor() ?: colors.get(ColorType.TOOL_BAR_EXPAND_KEY_BACKGROUND)
+        val iconSurface = if (transparencyStyle == KeyboardTransparencyStyle.FROSTED && effectiveGlassAlpha >= 45) {
+            badgeColor
+        } else {
+            surfaceColor
+        }
         val iconColor = resolveContrastSafeTextColor(
             preferred = colors.get(ColorType.TOOL_BAR_KEY),
-            surfaceColor = badgeColor,
+            surfaceColor = iconSurface,
         )
         val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
         val activeAccentColor = if (isHighContrast) {
-            resolveContrastSafeTextColor(preferred = accentColor, surfaceColor = badgeColor)
+            resolveContrastSafeTextColor(preferred = accentColor, surfaceColor = iconSurface)
         } else {
             accentColor
         }
+        val wireframeOutlineColor = oneUiColors?.resolveWireframeOutlineColor(OneUiKeyboardColors.KeySlot.NORMAL)
+            ?: iconColor
         activeDotColor = activeAccentColor
         inactiveDotColor = ColorUtils.setAlphaComponent(textColor, 90)
 
-        colors.setBackground(this, ColorType.MAIN_BACKGROUND)
+        // Never double-paint MAIN_BACKGROUND over mMainKeyboardFrame; keep drawer container transparent.
+        setBackgroundColor(Color.TRANSPARENT)
 
         val pages = KeyboardOverflowToolsRegistry.getAllTools().chunked(TOOLS_PER_PAGE)
         pagesData = pages
@@ -355,6 +371,10 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             iconColor = iconColor,
             badgeColor = badgeColor,
             activeRingColor = activeAccentColor,
+            wireframeOutlineColor = wireframeOutlineColor,
+            transparencyStyle = transparencyStyle,
+            effectiveGlassAlphaPercent = effectiveGlassAlpha,
+            needsAdaptiveShadow = needsAdaptiveShadow,
             isHighContrast = isHighContrast,
             compact = compact,
         )
@@ -445,6 +465,13 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val cellPadH = dp(if (cfg.compact) 2 else 4)
         val cellPadV = dp(if (cfg.compact) 4 else 5)
 
+        val density = resources.displayMetrics.density
+        val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
+            pressedTint(cfg.badgeColor)
+        } else {
+            ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
+        }
+
         val cell = LinearLayout(context).apply {
             tag = item.id
             orientation = LinearLayout.VERTICAL
@@ -456,23 +483,60 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             setPadding(cellPadH, cellPadV, cellPadH, cellPadV)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (toolEnabled) {
-                background = buildRoundedOverlay(Color.TRANSPARENT, pressedTint(cfg.badgeColor), 12f)
+                background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
             }
         }
 
-        // Calm dark matte circular icon badge for ALL tiles; active state uses crisp 1.5dp ring + accent tint.
+        val badgeNormalFill: Int
+        val badgePressedFill: Int
+        val badgeStrokePx: Int
+        val badgeStrokeColor: Int
+        when (cfg.transparencyStyle) {
+            KeyboardTransparencyStyle.OUTLINED -> {
+                badgeNormalFill = Color.TRANSPARENT
+                badgePressedFill = ColorUtils.setAlphaComponent(cfg.activeRingColor, 58)
+                badgeStrokePx = ((if (active) 1.5f else 1.25f) * density).toInt().coerceAtLeast(1)
+                badgeStrokeColor = if (active) cfg.activeRingColor else cfg.wireframeOutlineColor
+            }
+            KeyboardTransparencyStyle.MINIMAL -> {
+                badgeNormalFill = Color.TRANSPARENT
+                badgePressedFill = ColorUtils.setAlphaComponent(cfg.activeRingColor, 56)
+                badgeStrokePx = if (active) (1.5f * density).toInt().coerceAtLeast(1) else 0
+                badgeStrokeColor = if (active) cfg.activeRingColor else Color.TRANSPARENT
+            }
+            KeyboardTransparencyStyle.FROSTED -> {
+                if (cfg.isHighContrast || cfg.effectiveGlassAlphaPercent >= 98) {
+                    badgeNormalFill = cfg.badgeColor
+                    badgePressedFill = pressedTint(cfg.badgeColor)
+                    badgeStrokePx = if (active) (1.5f * density).toInt().coerceAtLeast(1) else if (cfg.isHighContrast) 1 else 0
+                    badgeStrokeColor = if (active) cfg.activeRingColor else cfg.iconColor
+                } else if (cfg.effectiveGlassAlphaPercent <= 0) {
+                    badgeNormalFill = Color.TRANSPARENT
+                    badgePressedFill = ColorUtils.setAlphaComponent(cfg.activeRingColor, 56)
+                    badgeStrokePx = if (active) (1.5f * density).toInt().coerceAtLeast(1) else 0
+                    badgeStrokeColor = if (active) cfg.activeRingColor else Color.TRANSPARENT
+                } else {
+                    val scaledAlpha = ((Color.alpha(cfg.badgeColor) * cfg.effectiveGlassAlphaPercent) / 100f)
+                        .toInt().coerceIn(0, 255)
+                    badgeNormalFill = ColorUtils.setAlphaComponent(cfg.badgeColor, scaledAlpha)
+                    badgePressedFill = ColorUtils.setAlphaComponent(pressedTint(cfg.badgeColor), (scaledAlpha + 48).coerceAtMost(255))
+                    val rimAlpha = ((cfg.effectiveGlassAlphaPercent / 25f).coerceIn(0f, 1f) * 140f).toInt()
+                    badgeStrokePx = if (active) (1.5f * density).toInt().coerceAtLeast(1) else if (rimAlpha > 0) (1f * density).toInt().coerceAtLeast(1) else 0
+                    badgeStrokeColor = if (active) cfg.activeRingColor else ColorUtils.setAlphaComponent(cfg.iconColor, rimAlpha)
+                }
+            }
+        }
+
         val iconFrame = FrameLayout(context).apply {
             tag = "tool_badge_${item.id}"
             layoutParams = LinearLayout.LayoutParams(dp(badgeSizeDp), dp(badgeSizeDp)).apply {
                 bottomMargin = dp(if (cfg.compact) 3 else 4)
             }
-            val strokePx = if (active) (1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1) else if (cfg.isHighContrast) 1 else 0
-            val strokeColor = if (active) cfg.activeRingColor else cfg.iconColor
             background = buildCircleBadgeDrawable(
-                normal = cfg.badgeColor,
-                pressed = pressedTint(cfg.badgeColor),
-                strokeWidthPx = strokePx,
-                strokeColor = strokeColor,
+                normal = badgeNormalFill,
+                pressed = badgePressedFill,
+                strokeWidthPx = badgeStrokePx,
+                strokeColor = badgeStrokeColor,
             )
         }
 
@@ -490,11 +554,16 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
         val labelText = runCatching { context.getString(item.labelRes) }
             .getOrElse { item.labelFallback }
+        val resolvedLabelColor = if (active && !cfg.isHighContrast) cfg.activeRingColor else cfg.textColor
         val labelView = TextView(context).apply {
             text = labelText
-            setTextColor(if (active && !cfg.isHighContrast) cfg.activeRingColor else cfg.textColor)
+            setTextColor(resolvedLabelColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
             setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            if (cfg.needsAdaptiveShadow) {
+                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(resolvedLabelColor, 0xFF)) >= 0.45
+                setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+            }
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
