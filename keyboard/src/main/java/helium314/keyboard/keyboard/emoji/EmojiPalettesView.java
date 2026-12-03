@@ -223,6 +223,7 @@ public final class EmojiPalettesView extends LinearLayout
     private int mLastBuiltWidth = -1;
     private int mLastBuiltHeight = -1;
     private boolean mLastBuiltCompact = false;
+    private float mLastBuiltEmojiScale = -1f;
     private final Handler mDeleteRepeatHandler = new Handler(Looper.getMainLooper());
     private boolean mDeleteRepeating = false;
     private final Runnable mDeleteRepeatRunnable = new Runnable() {
@@ -258,6 +259,7 @@ public final class EmojiPalettesView extends LinearLayout
             mLastBuiltWidth = ResourceUtils.getKeyboardWidth(context, initialSv);
             mLastBuiltHeight = ResourceUtils.getSecondaryKeyboardHeight(res, initialSv);
             mLastBuiltCompact = initialSv.isCompactWidthMode();
+            mLastBuiltEmojiScale = initialSv.mFontSizeMultiplierEmoji;
         }
         emojiPalettesViewAttr.recycle();
         setFitsSystemWindows(true);
@@ -782,12 +784,17 @@ public final class EmojiPalettesView extends LinearLayout
         final int activeWidth = ResourceUtils.getKeyboardWidth(getContext(), sv);
         final int activeHeight = ResourceUtils.getSecondaryKeyboardHeight(getResources(), sv);
         final boolean compact = sv.isCompactWidthMode();
+        final float activeEmojiScale = sv.mFontSizeMultiplierEmoji;
         final EmojiLayoutParams layoutParams = new EmojiLayoutParams(getResources());
 
-        if (activeWidth != mLastBuiltWidth || activeHeight != mLastBuiltHeight || compact != mLastBuiltCompact) {
+        if (activeWidth != mLastBuiltWidth
+                || activeHeight != mLastBuiltHeight
+                || compact != mLastBuiltCompact
+                || Math.abs(activeEmojiScale - mLastBuiltEmojiScale) > 0.001f) {
             mLastBuiltWidth = activeWidth;
             mLastBuiltHeight = activeHeight;
             mLastBuiltCompact = compact;
+            mLastBuiltEmojiScale = activeEmojiScale;
             final KeyboardLayoutSet.Builder builder = new KeyboardLayoutSet.Builder(getContext(), editorInfo, sv);
             builder.setSubtype(RichInputMethodSubtype.Companion.getEmojiSubtype());
             builder.setKeyboardGeometry(activeWidth, layoutParams.getEmojiKeyboardHeight());
@@ -928,6 +935,7 @@ public final class EmojiPalettesView extends LinearLayout
     }
 
     public void clearKeyboardCache() {
+        mLastBuiltEmojiScale = -1f;
         if (!initialized) {
             return;
         }

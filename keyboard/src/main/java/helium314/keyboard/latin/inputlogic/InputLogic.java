@@ -25,6 +25,8 @@ import android.view.inputmethod.EditorInfo;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.yeshua.rhemacadence.keyboard.SmartPunctuationAdvisor;
+
 import helium314.keyboard.compat.AppWorkarounds;
 import helium314.keyboard.event.Event;
 import helium314.keyboard.event.InputTransaction;
@@ -292,6 +294,40 @@ public final class InputLogic {
 
         SuggestedWords suggestedWords = mSuggestedWords;
         String suggestion = suggestionInfo.mWord;
+        // 1-tap smart punctuation chips ('?', '!', '.', ',') with preceding auto-space absorption.
+        if (SmartPunctuationAdvisor.isSmartPunctuationChip(suggestionInfo)) {
+            Event event = Event.createPunctuationSuggestionPickedEvent(suggestionInfo);
+            InputTransaction inputTransaction = new InputTransaction(settingsValues, event,
+                    SystemClock.uptimeMillis(), mSpaceState, keyboardCapsMode);
+            inputTransaction.setDidAffectContents();
+            mConnection.beginBatchEdit();
+            final int cpBefore = mConnection.getCodePointBeforeCursor();
+            final boolean hasTrailingSpace;
+            if (cpBefore == Constants.CODE_SPACE) {
+                hasTrailingSpace = true;
+            } else if (cpBefore == Constants.NOT_A_CODE) {
+                final CharSequence lastChar = mConnection.getTextBeforeCursor(1, 0);
+                hasTrailingSpace = lastChar != null && lastChar.length() == 1 && lastChar.charAt(0) == ' ';
+            } else {
+                hasTrailingSpace = false;
+            }
+            if (hasTrailingSpace) {
+                mConnection.deleteTextBeforeCursor(1);
+            }
+            mConnection.commitText(suggestion, 1);
+            mConnection.endBatchEdit();
+            resetComposingState(true /* alsoResetLastComposedWord */);
+            mLastComposedWord.deactivate();
+            mJustRevertedACommit = false;
+            mLastSpaceWasAutoInsertedAfterSuggestion = false;
+            mSpaceState = SpaceState.PHANTOM;
+            mSuggestedWords = SuggestedWords.getEmptyInstance();
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
+            setInlineEmojiSearchAction(false);
+            StatsUtils.onPickSuggestionManually(suggestedWords, suggestionInfo, mDictionaryFacilitator);
+            return inputTransaction;
+        }
         // If this is a punctuation picked from the suggestion strip, pass it to onCodeInput
         if (suggestion.length() == 1 && suggestedWords.isPunctuationSuggestions()) {
             // We still want to log a suggestion click.
@@ -1765,8 +1801,22 @@ public final class InputLogic {
             return;
         }
 
-        if (!mWordComposer.isComposingWord()
-                && (!settingsValues.mBigramPredictionEnabled || isEditorBlankBeforeCursor())) {
+        if (!mWordComposer.isComposingWord() && isEditorBlankBeforeCursor()) {
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            return;
+        }
+        if (!mWordComposer.isComposingWord() && !settingsValues.mBigramPredictionEnabled) {
+            final EditorInfo editorInfo = mLatinIME.getCurrentInputEditorInfo();
+            if (settingsValues.mSuggestionsEnabled && SmartPunctuationAdvisor.isAllowedForEditor(editorInfo)) {
+                final CharSequence beforeCursor = mConnection.getTextBeforeCursor(
+                        SmartPunctuationAdvisor.MAX_CLAUSE_LOOKBACK_CHARS, 0);
+                final SuggestedWords smartWords = SmartPunctuationAdvisor.injectSmartQuestionChip(
+                        null, beforeCursor, editorInfo);
+                if (smartWords != null && !smartWords.isEmpty()) {
+                    mSuggestionStripViewAccessor.setSuggestions(smartWords);
+                    return;
+                }
+            }
             mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
             return;
         }
@@ -2591,6 +2641,15 @@ public final class InputLogic {
                     settingsValues.mSettingsValuesForSuggestion,
                     settingsValues.mAutoCorrectEnabled,
                     inputStyle, sequenceNumber);
+            if (!mWordComposer.isComposingWord() && settingsValues.mSuggestionsEnabled) {
+                final EditorInfo editorInfo = mLatinIME.getCurrentInputEditorInfo();
+                if (SmartPunctuationAdvisor.isAllowedForEditor(editorInfo)) {
+                    final CharSequence beforeCursor = mConnection.getTextBeforeCursor(
+                            SmartPunctuationAdvisor.MAX_CLAUSE_LOOKBACK_CHARS, 0);
+                    suggestedWords = SmartPunctuationAdvisor.injectSmartQuestionChip(
+                            suggestedWords, beforeCursor, editorInfo);
+                }
+            }
             callback.onGetSuggestedWords(suggestedWords);
         } catch (Exception e) {
             // better go without suggestions than have the keyboard crash

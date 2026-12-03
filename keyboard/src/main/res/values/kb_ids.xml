@@ -27,6 +27,15 @@
     <item name="kb_clipboard_confirm_delete_btn" type="id" />
     <item name="kb_overflow_page_dots" type="id" />
     <item name="kb_overflow_pager" type="id" />
+    <item name="kb_overflow_add_tile" type="id" />
+    <item name="kb_overflow_edit_container" type="id" />
+    <item name="kb_overflow_edit_active_scroll" type="id" />
+    <item name="kb_overflow_edit_active_grid" type="id" />
+    <item name="kb_overflow_edit_available_header" type="id" />
+    <item name="kb_overflow_edit_available_scroll" type="id" />
+    <item name="kb_overflow_edit_available_row" type="id" />
+    <item name="kb_overflow_edit_reset_btn" type="id" />
+    <item name="kb_overflow_edit_done_btn" type="id" />
     <item name="kb_preview_theme_tag" type="id" />
     <item name="kb_inline_removal_bar" type="id" />
     <item name="kb_inline_removal_label" type="id" />

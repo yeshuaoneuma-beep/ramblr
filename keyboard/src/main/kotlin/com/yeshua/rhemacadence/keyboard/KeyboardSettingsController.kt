@@ -59,6 +59,22 @@ enum class AutoCorrectConfidenceTier(val prefValue: Float) {
     }
 }
 
+enum class EmojiSizeTier(val scale: Float, val label: String) {
+    SMALL(0.85f, "Small"),
+    DEFAULT(1.0f, "Default"),
+    LARGE(1.20f, "Large"),
+    XL(1.38f, "XL");
+
+    companion object {
+        fun fromScale(scale: Float): EmojiSizeTier = when {
+            scale < 0.925f -> SMALL
+            scale < 1.10f -> DEFAULT
+            scale < 1.29f -> LARGE
+            else -> XL
+        }
+    }
+}
+
 /**
  * Clean Kotlin settings facade over HeliBoard's DeviceProtected SharedPreferences for `:app`.
  * Every mutator triggers [RhemaLatinIME.requestLiveReload].
@@ -668,6 +684,16 @@ object KeyboardSettingsController {
     fun setFontSizeScale(context: Context, scale: Float) {
         val clamped = scale.coerceIn(MIN_SCALE, MAX_SCALE)
         prefs(context).edit { putFloat(Settings.PREF_FONT_SCALE, clamped) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getEmojiSizeTier(context: Context): EmojiSizeTier {
+        val raw = prefs(context).getFloat(Settings.PREF_EMOJI_FONT_SCALE, Defaults.PREF_EMOJI_FONT_SCALE)
+        return EmojiSizeTier.fromScale(raw)
+    }
+
+    fun setEmojiSizeTier(context: Context, tier: EmojiSizeTier) {
+        prefs(context).edit { putFloat(Settings.PREF_EMOJI_FONT_SCALE, tier.scale) }
         RhemaLatinIME.requestLiveReload()
     }
 

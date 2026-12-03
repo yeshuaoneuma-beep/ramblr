@@ -75,9 +75,13 @@ final class DynamicGridKeyboard extends Keyboard {
         final int horizontalGap = Math.abs(key1.getX() - key0.getX()) - key0.getWidth();
         final float widthScale = determineWidthScale(key0.getWidth() + horizontalGap);
         mHorizontalGap = (int) (horizontalGap * widthScale);
-        mHorizontalStep = (int) ((key0.getWidth() + horizontalGap) * widthScale);
-        mVerticalStep = (int) ((key0.getHeight() + mVerticalGap) / Math.sqrt(Settings.getValues().mKeyboardHeightScale));
-        mColumnsNum = mBaseWidth / mHorizontalStep;
+        mHorizontalStep = Math.max(1, (int) ((key0.getWidth() + horizontalGap) * widthScale));
+        // Template key0 height already incorporates secondary keyboard height & emoji scale;
+        // never shrink mVerticalStep below key height so emoji glyphs never clip vertically.
+        final int rawVerticalStep = Math.max(1, key0.getHeight() + Math.max(0, mVerticalGap));
+        final int heightAdjustedStep = (int) (rawVerticalStep / Math.sqrt(Settings.getValues().mKeyboardHeightScale));
+        mVerticalStep = Math.max(rawVerticalStep, heightAdjustedStep);
+        mColumnsNum = Math.max(1, mBaseWidth / mHorizontalStep);
         if (spacerWidth > 0)
             setSpacerColumns(spacerWidth);
         mMaxKeyCount = fixedRowCount? maxCount * getOccupiedColumnCount() : maxCount;
@@ -106,10 +110,11 @@ final class DynamicGridKeyboard extends Keyboard {
         }
     }
 
-    // determine a width scale so emojis evenly fill the entire width
+    // determine a width scale so emojis evenly fill the entire width (with at least 4 columns)
     private float determineWidthScale(final float horizontalStep) {
+        if (horizontalStep <= 0f || mBaseWidth <= 0) return 1f;
         final float columnsNumRaw = mBaseWidth / horizontalStep;
-        final float columnsNum = Math.round(columnsNumRaw);
+        final float columnsNum = Math.max(4f, Math.round(columnsNumRaw));
         return columnsNumRaw / columnsNum;
     }
 

@@ -35,6 +35,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
+import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
@@ -599,6 +600,11 @@ object KeyboardSettingsPickers {
     data class StyleSelectorHandle(
         val container: LinearLayout,
         val setSelectedSilently: (KeyboardTransparencyStyle) -> Unit,
+    )
+
+    data class EmojiSizeSelectorHandle(
+        val container: LinearLayout,
+        val setSelectedSilently: (EmojiSizeTier) -> Unit,
     )
 
     private fun leadingIconView(context: Context, @DrawableRes iconRes: Int): ImageView =
@@ -1957,6 +1963,79 @@ object KeyboardSettingsPickers {
         selected = selected,
         onSelect = onSelect,
     ).container
+
+    fun buildFourPillEmojiSizeSelectorWithHandle(
+        context: Context,
+        selected: EmojiSizeTier,
+        onSelect: (EmojiSizeTier) -> Unit,
+    ): EmojiSizeSelectorHandle {
+        val container = LinearLayout(context).apply {
+            tag = KeyboardSettingsActivity.TAG_EMOJI_SIZE_SELECTOR
+            orientation = LinearLayout.HORIZONTAL
+            background = OneUiComponents.roundedBg(
+                fillColor = ContextCompat.getColor(context, R.color.oneui_pill_surface),
+                radiusPx = dp(context, 22).toFloat(),
+                strokeWidthPx = 1,
+                strokeColor = OneUiComponents.hairlineColor(context),
+            )
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(LP_MATCH, LP_WRAP).apply {
+                marginStart = dp(context, 24)
+                marginEnd = dp(context, 24)
+                topMargin = dp(context, 6)
+                bottomMargin = dp(context, 12)
+            }
+        }
+        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val options = listOf(
+            Triple(EmojiSizeTier.SMALL, EmojiSizeTier.SMALL.label, KeyboardSettingsActivity.TAG_EMOJI_SIZE_SMALL),
+            Triple(EmojiSizeTier.DEFAULT, EmojiSizeTier.DEFAULT.label, KeyboardSettingsActivity.TAG_EMOJI_SIZE_DEFAULT),
+            Triple(EmojiSizeTier.LARGE, EmojiSizeTier.LARGE.label, KeyboardSettingsActivity.TAG_EMOJI_SIZE_LARGE),
+            Triple(EmojiSizeTier.XL, EmojiSizeTier.XL.label, KeyboardSettingsActivity.TAG_EMOJI_SIZE_XL),
+        )
+        val pillViews = linkedMapOf<EmojiSizeTier, TextView>()
+
+        fun applySelection(activeTier: EmojiSizeTier) {
+            pillViews.forEach { (tier, tv) ->
+                val isSelected = tier == activeTier
+                tv.isSelected = isSelected
+                tv.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                tv.setTextColor(if (isSelected) Color.WHITE else primaryText)
+                tv.background = if (isSelected) {
+                    OneUiComponents.roundedBg(accent, dp(context, 18).toFloat())
+                } else {
+                    null
+                }
+            }
+        }
+
+        options.forEach { (tier, label, viewTag) ->
+            val tv = TextView(context).apply {
+                tag = viewTag
+                text = label
+                textSize = 13.5f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(dp(context, 6), dp(context, 9), dp(context, 6), dp(context, 9))
+                layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    UiTapHaptics.tick(this)
+                    applySelection(tier)
+                    onSelect(tier)
+                }
+            }
+            pillViews[tier] = tv
+            container.addView(tv)
+        }
+        applySelection(selected)
+        return EmojiSizeSelectorHandle(
+            container = container,
+            setSelectedSilently = ::applySelection,
+        )
+    }
 
     fun buildKeyCapStyleChip(
         context: Context,

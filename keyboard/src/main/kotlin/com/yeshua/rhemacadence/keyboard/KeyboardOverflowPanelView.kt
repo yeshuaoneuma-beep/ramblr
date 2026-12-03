@@ -18,12 +18,15 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
 import androidx.core.graphics.ColorUtils
@@ -191,8 +194,9 @@ object KeyboardOverflowToolsRegistry {
  * Responsive One UI overflow tools drawer hosted inside `KeyboardWrapperView`:
  * - Unified 4 cols x 2 rows (8 tools/page) across ALL modes (Docked, One-Handed, Compact Floating, Full Float)
  * - Native ViewPager2 horizontal paging with smooth fling velocity, snapping, and visible page indicator dots
+ * - Trailing '+' tile opening inline Edit Tools mode (remove, add back from Available buttons, reorder, Reset, Done)
  * - Proportional badge/icon/label sizing in compact width modes (One-Handed & Compact Floating)
- * - 350ms long-press drag-to-swap onto the right-side toolbar, immediately yielding to ViewPager2 on horizontal swipe
+ * - 350ms long-press drag-to-swap onto the right-side toolbar or drag-to-reorder inside Edit Tools mode
  */
 @SuppressLint("ClickableViewAccessibility")
 class KeyboardOverflowPanelView @JvmOverloads constructor(
@@ -202,15 +206,20 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     fun interface DrawerDragHandler {
-        fun onDrawerToolDragStart(key: ToolbarKey, item: OverflowToolItem, sourceView: View, rawX: Float, rawY: Float)
+        fun onDrawerToolDragStart(key: ToolbarKey?, item: OverflowToolItem, sourceView: View, rawX: Float, rawY: Float)
     }
 
     var onToolSelected: ((OverflowToolItem) -> Unit)? = null
     var onDismissRequested: (() -> Unit)? = null
     var toolbarDragHandler: DrawerDragHandler? = null
 
+    var isToolsEditMode: Boolean = false
+        private set
+
+    private val normalContainer: LinearLayout
     private val viewPager: ViewPager2
     private val pageDotsRow: LinearLayout
+    private val editContainer: LinearLayout
     private val dragHandler = Handler(Looper.getMainLooper())
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
@@ -218,6 +227,15 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     private var totalPages = 1
     private var activeDotColor = 0xFF2563EB.toInt()
     private var inactiveDotColor = 0x669CA3AF
+
+    private var editActiveCellViews: MutableList<View> = ArrayList()
+    private var editActiveTools: List<OverflowToolItem> = emptyList()
+    private var highlightedReorderIndex: Int = -1
+
+    private sealed interface DrawerTile {
+        data class Tool(val item: OverflowToolItem) : DrawerTile
+        data object AddTile : DrawerTile
+    }
 
     private data class RenderConfig(
         val iconsSet: KeyboardIconsSet,
@@ -233,7 +251,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val compact: Boolean,
     )
 
-    private var pagesData: List<List<OverflowToolItem>> = emptyList()
+    private var pagesData: List<List<DrawerTile>> = emptyList()
     private var renderConfig: RenderConfig? = null
 
     private inner class PageViewHolder(val pageGrid: LinearLayout) : RecyclerView.ViewHolder(pageGrid)
@@ -252,9 +270,9 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
 
         override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
-            val pageTools = pagesData.getOrNull(position) ?: return
+            val pageTiles = pagesData.getOrNull(position) ?: return
             val cfg = renderConfig ?: return
-            bindPageGrid(holder.pageGrid, pageTools, cfg)
+            bindPageGrid(holder.pageGrid, pageTiles, cfg)
         }
 
         override fun getItemCount(): Int = pagesData.size
@@ -273,7 +291,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         isClickable = true
         isFocusable = true
 
-        val container = LinearLayout(context).apply {
+        normalContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LayoutParams(
                 LayoutParams.MATCH_PARENT,
@@ -306,14 +324,53 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
-        container.addView(viewPager)
-        container.addView(pageDotsRow)
-        addView(container)
+        normalContainer.addView(viewPager)
+        normalContainer.addView(pageDotsRow)
+
+        editContainer = LinearLayout(context).apply {
+            id = R.id.kb_overflow_edit_container
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = GONE
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        addView(normalContainer)
+        addView(editContainer)
+    }
+
+    override fun setVisibility(visibility: Int) {
+        super.setVisibility(visibility)
+        if (visibility != VISIBLE) {
+            resetEditModeOnHide()
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (changedView === this && visibility != VISIBLE) {
+            resetEditModeOnHide()
+        }
+    }
+
+    private fun resetEditModeOnHide() {
+        dragHandler.removeCallbacksAndMessages(null)
+        if (isToolsEditMode) {
+            isToolsEditMode = false
+            highlightedReorderIndex = -1
+            editContainer.visibility = GONE
+            normalContainer.visibility = VISIBLE
+        }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         dragHandler.removeCallbacksAndMessages(null)
+        isToolsEditMode = false
+        highlightedReorderIndex = -1
     }
 
     fun getPageCount(): Int = totalPages
@@ -321,6 +378,95 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     fun getCurrentPageIndex(): Int = currentPageIndex
 
     fun resolveColumnCount(): Int = UNIFIED_COLUMN_COUNT
+
+    fun enterEditMode() {
+        if (!isToolsEditMode) {
+            isToolsEditMode = true
+            refreshTools()
+        }
+    }
+
+    fun exitEditMode(refresh: Boolean = true) {
+        highlightedReorderIndex = -1
+        if (isToolsEditMode) {
+            isToolsEditMode = false
+            if (refresh) {
+                refreshTools()
+            } else {
+                editContainer.visibility = GONE
+                normalContainer.visibility = VISIBLE
+            }
+        }
+    }
+
+    fun indexOfActiveTool(toolId: String): Int =
+        editActiveTools.indexOfFirst { it.id == toolId }
+
+    fun resolveReorderDropIndex(rawX: Float, rawY: Float): Int {
+        if (editActiveCellViews.isEmpty()) return -1
+        val loc = IntArray(2)
+        var bestIndex = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in editActiveCellViews.indices) {
+            val cell = editActiveCellViews[i]
+            if (cell.width <= 0 || cell.height <= 0) continue
+            cell.getLocationOnScreen(loc)
+            val left = loc[0].toFloat()
+            val top = loc[1].toFloat()
+            val right = left + cell.width
+            val bottom = top + cell.height
+            if (rawX in left..right && rawY in top..bottom) {
+                return i
+            }
+            val cx = (left + right) * 0.5f
+            val cy = (top + bottom) * 0.5f
+            val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIndex = i
+            }
+        }
+        return bestIndex
+    }
+
+    fun highlightReorderDropSlot(rawX: Float, rawY: Float): Int {
+        if (!isToolsEditMode) return -1
+        val targetIndex = resolveReorderDropIndex(rawX, rawY)
+        if (targetIndex == highlightedReorderIndex) return targetIndex
+        clearReorderDropHighlight()
+        highlightedReorderIndex = targetIndex
+        val cfg = renderConfig ?: return targetIndex
+        if (targetIndex in editActiveCellViews.indices) {
+            val cell = editActiveCellViews[targetIndex]
+            val density = resources.displayMetrics.density
+            cell.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * density
+                setColor(ColorUtils.setAlphaComponent(cfg.activeRingColor, 42))
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), cfg.activeRingColor)
+            }
+        }
+        return targetIndex
+    }
+
+    fun clearReorderDropHighlight() {
+        val prev = highlightedReorderIndex
+        highlightedReorderIndex = -1
+        if (prev in editActiveCellViews.indices) {
+            val cfg = renderConfig
+            val cell = editActiveCellViews[prev]
+            if (cfg != null) {
+                val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
+                    pressedTint(cfg.badgeColor)
+                } else {
+                    ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
+                }
+                cell.background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
+            } else {
+                cell.background = null
+            }
+        }
+    }
 
     fun refreshTools() {
         val sv = Settings.getValues()
@@ -363,9 +509,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         // Never double-paint MAIN_BACKGROUND over mMainKeyboardFrame; keep drawer container transparent.
         setBackgroundColor(Color.TRANSPARENT)
 
-        val pages = KeyboardOverflowToolsRegistry.getAllTools().chunked(TOOLS_PER_PAGE)
-        pagesData = pages
-        renderConfig = RenderConfig(
+        val cfg = RenderConfig(
             iconsSet = iconsSet,
             textColor = textColor,
             iconColor = iconColor,
@@ -378,18 +522,514 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             isHighContrast = isHighContrast,
             compact = compact,
         )
+        renderConfig = cfg
+
+        val resolved = OverflowToolsLayoutStore.resolve(context)
+        editActiveTools = resolved.activeTools
+
+        val normalTiles: List<DrawerTile> = resolved.activeTools.map { DrawerTile.Tool(it) } + DrawerTile.AddTile
+        val pages = normalTiles.chunked(TOOLS_PER_PAGE)
+        pagesData = pages
         totalPages = pages.size.coerceAtLeast(1)
         currentPageIndex = currentPageIndex.coerceIn(0, totalPages - 1)
 
-        // Reset adapter state cleanly so updated sizing/active rings render immediately.
-        pagesAdapter.notifyDataSetChanged()
-        viewPager.setCurrentItem(currentPageIndex, false)
-        rebuildPageDots()
+        if (isToolsEditMode) {
+            normalContainer.visibility = GONE
+            editContainer.visibility = VISIBLE
+            renderEditModeView(resolved, cfg)
+        } else {
+            editContainer.visibility = GONE
+            normalContainer.visibility = VISIBLE
+            pagesAdapter.notifyDataSetChanged()
+            viewPager.setCurrentItem(currentPageIndex, false)
+            rebuildPageDots()
+        }
+    }
+
+    private fun renderEditModeView(
+        resolved: OverflowToolsLayoutStore.ResolvedDrawerTools,
+        cfg: RenderConfig,
+    ) {
+        editContainer.removeAllViews()
+        editContainer.setBackgroundColor(Color.TRANSPARENT)
+        editActiveCellViews = ArrayList(resolved.activeTools.size)
+        highlightedReorderIndex = -1
+
+        val padH = dp(if (cfg.compact) 6 else 10)
+        val padTop = dp(if (cfg.compact) 4 else 6)
+        val padBottom = dp(if (cfg.compact) 4 else 6)
+        editContainer.setPadding(padH, padTop, padH, padBottom)
+
+        // 1. Active drawer grid (scrollable 4-column grid with red "-" badges & long-press reorder/toolbar swap)
+        val activeScroll = ScrollView(context).apply {
+            id = R.id.kb_overflow_edit_active_scroll
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+        val activeGrid = LinearLayout(context).apply {
+            id = R.id.kb_overflow_edit_active_grid
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val rowGap = dp(if (cfg.compact) 2 else 4)
+        var idx = 0
+        while (idx < resolved.activeTools.size) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = rowGap
+                }
+            }
+            for (col in 0 until UNIFIED_COLUMN_COUNT) {
+                if (idx < resolved.activeTools.size) {
+                    val item = resolved.activeTools[idx]
+                    val cell = buildEditActiveToolCell(item, cfg)
+                    editActiveCellViews.add(cell)
+                    row.addView(cell)
+                    idx++
+                } else {
+                    row.addView(Space(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                }
+            }
+            activeGrid.addView(row)
+        }
+        activeScroll.addView(activeGrid)
+        editContainer.addView(activeScroll)
+
+        // Subtle divider between active drawer and Available buttons tray
+        editContainer.addView(View(context).apply {
+            setBackgroundColor(ColorUtils.setAlphaComponent(cfg.textColor, 40))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1,
+            ).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(3)
+            }
+        })
+
+        // 2. Middle tray: "Available buttons" header + horizontal scrollable row of hidden tools
+        val availHeader = TextView(context).apply {
+            id = R.id.kb_overflow_edit_available_header
+            text = runCatching { context.getString(R.string.kb_overflow_edit_available) }
+                .getOrElse { "Available buttons" }
+            setTextColor(ColorUtils.setAlphaComponent(cfg.textColor, 210))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10f else 11f)
+            setTypeface(null, Typeface.BOLD)
+            applyAdaptiveShadow(this, cfg.textColor, cfg)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dp(4)
+                bottomMargin = dp(2)
+            }
+        }
+        editContainer.addView(availHeader)
+
+        val availScroll = HorizontalScrollView(context).apply {
+            id = R.id.kb_overflow_edit_available_scroll
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val availRow = LinearLayout(context).apply {
+            id = R.id.kb_overflow_edit_available_row
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LayoutParams(
+                LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT,
+            )
+        }
+        if (resolved.hiddenTools.isEmpty()) {
+            availRow.addView(TextView(context).apply {
+                text = runCatching { context.getString(R.string.kb_overflow_edit_available_empty) }
+                    .getOrElse { "All buttons are in the drawer" }
+                setTextColor(ColorUtils.setAlphaComponent(cfg.textColor, 150))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10.5f else 11.5f)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                applyAdaptiveShadow(this, cfg.textColor, cfg)
+            })
+        } else {
+            for (hiddenItem in resolved.hiddenTools) {
+                availRow.addView(buildAvailableToolChip(hiddenItem, cfg))
+            }
+        }
+        availScroll.addView(availRow)
+        editContainer.addView(availScroll)
+
+        // 3. Bottom action bar: "Reset" and "Done"
+        val actionBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(dp(2), dp(4), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val resetBtn = buildEditActionButton(
+            id = R.id.kb_overflow_edit_reset_btn,
+            label = runCatching { context.getString(R.string.kb_overflow_edit_reset) }.getOrElse { "Reset" },
+            primary = false,
+            cfg = cfg,
+        ) {
+            runCatching {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            }
+            OverflowToolsLayoutStore.resetToDefaults(context)
+            runCatching { KeyboardSwitcher.getInstance().refreshToolbarKeysInPlace() }
+            refreshTools()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+        }
+        val doneBtn = buildEditActionButton(
+            id = R.id.kb_overflow_edit_done_btn,
+            label = runCatching { context.getString(R.string.kb_overflow_edit_done) }.getOrElse { "Done" },
+            primary = true,
+            cfg = cfg,
+        ) {
+            runCatching {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            }
+            exitEditMode(refresh = true)
+        }
+
+        actionBar.addView(resetBtn)
+        actionBar.addView(doneBtn)
+        editContainer.addView(actionBar)
+    }
+
+    private fun buildEditActiveToolCell(item: OverflowToolItem, cfg: RenderConfig): View {
+        val removable = OverflowToolsLayoutStore.isRemovable(item.id)
+        val badgeSizeDp = if (cfg.compact) 30 else 34
+        val iconSizeDp = if (cfg.compact) 15 else 18
+        val minusSizeDp = if (cfg.compact) 15 else 17
+        val labelSp = if (cfg.compact) 9.5f else 10.5f
+        val density = resources.displayMetrics.density
+
+        val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
+            pressedTint(cfg.badgeColor)
+        } else {
+            ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
+        }
+
+        val cell = LinearLayout(context).apply {
+            tag = "edit_active_${item.id}"
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
+        }
+
+        val badgeHostSize = dp(badgeSizeDp + 10)
+        val badgeHostHeight = dp(badgeSizeDp + 4)
+        val badgeHost = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(badgeHostSize, badgeHostHeight).apply {
+                bottomMargin = dp(2)
+            }
+        }
+
+        val iconFrame = createIconBadgeFrame(
+            itemIconName = item.iconName,
+            fallbackDrawableRes = null,
+            badgeTag = "tool_badge_${item.id}",
+            badgeSizeDp = badgeSizeDp,
+            iconSizeDp = iconSizeDp,
+            active = false,
+            cfg = cfg,
+        ).apply {
+            layoutParams = LayoutParams(dp(badgeSizeDp), dp(badgeSizeDp), Gravity.CENTER)
+        }
+        badgeHost.addView(iconFrame)
+
+        if (removable) {
+            val removeBadge = TextView(context).apply {
+                tag = "edit_remove_${item.id}"
+                text = "\u2212"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10f else 11f)
+                setTypeface(null, Typeface.BOLD)
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                contentDescription = runCatching {
+                    val toolLabel = context.getString(item.labelRes)
+                    context.getString(R.string.kb_overflow_edit_remove_desc, toolLabel)
+                }.getOrElse { "Remove ${item.labelFallback}" }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(REMOVE_BADGE_RED)
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.WHITE)
+                }
+                layoutParams = LayoutParams(dp(minusSizeDp), dp(minusSizeDp), Gravity.TOP or Gravity.END)
+            }
+            badgeHost.addView(removeBadge)
+        }
+
+        val labelText = runCatching { context.getString(item.labelRes) }
+            .getOrElse { item.labelFallback }
+        val labelView = TextView(context).apply {
+            text = labelText
+            setTextColor(cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
+            applyAdaptiveShadow(this, cfg.textColor, cfg)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        cell.contentDescription = labelText
+        cell.addView(badgeHost)
+        cell.addView(labelView)
+
+        if (removable) {
+            cell.setOnClickListener {
+                runCatching {
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                }
+                if (OverflowToolsLayoutStore.removeTool(context, item.id)) {
+                    refreshTools()
+                }
+            }
+        }
+
+        val toolbarKey = ToolbarDragSwapHelper.toolbarKeyForToolId(item.id)
+        attachDrawerTileDragSupport(cell, toolbarKey, item)
+        return cell
+    }
+
+    private fun buildAvailableToolChip(item: OverflowToolItem, cfg: RenderConfig): View {
+        val density = resources.displayMetrics.density
+        val labelText = runCatching { context.getString(item.labelRes) }
+            .getOrElse { item.labelFallback }
+
+        val chipFill: Int
+        val chipPressed: Int
+        val strokePx: Int
+        val strokeColor: Int
+        when (cfg.transparencyStyle) {
+            KeyboardTransparencyStyle.OUTLINED -> {
+                chipFill = Color.TRANSPARENT
+                chipPressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 58)
+                strokePx = (1.25f * density).toInt().coerceAtLeast(1)
+                strokeColor = cfg.wireframeOutlineColor
+            }
+            KeyboardTransparencyStyle.MINIMAL -> {
+                chipFill = Color.TRANSPARENT
+                chipPressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 56)
+                strokePx = (1f * density).toInt().coerceAtLeast(1)
+                strokeColor = ColorUtils.setAlphaComponent(cfg.iconColor, 110)
+            }
+            KeyboardTransparencyStyle.FROSTED -> {
+                if (cfg.isHighContrast || cfg.effectiveGlassAlphaPercent >= 98) {
+                    chipFill = cfg.badgeColor
+                    chipPressed = pressedTint(cfg.badgeColor)
+                    strokePx = if (cfg.isHighContrast) (1.2f * density).toInt().coerceAtLeast(1) else 0
+                    strokeColor = cfg.iconColor
+                } else if (cfg.effectiveGlassAlphaPercent <= 0) {
+                    chipFill = Color.TRANSPARENT
+                    chipPressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 56)
+                    strokePx = (1f * density).toInt().coerceAtLeast(1)
+                    strokeColor = ColorUtils.setAlphaComponent(cfg.iconColor, 120)
+                } else {
+                    val scaledAlpha = ((Color.alpha(cfg.badgeColor) * cfg.effectiveGlassAlphaPercent) / 100f)
+                        .toInt().coerceIn(0, 255)
+                    chipFill = ColorUtils.setAlphaComponent(cfg.badgeColor, scaledAlpha)
+                    chipPressed = ColorUtils.setAlphaComponent(pressedTint(cfg.badgeColor), (scaledAlpha + 48).coerceAtMost(255))
+                    strokePx = (1f * density).toInt().coerceAtLeast(1)
+                    strokeColor = ColorUtils.setAlphaComponent(cfg.iconColor, 120)
+                }
+            }
+        }
+
+        val chip = LinearLayout(context).apply {
+            tag = "edit_available_${item.id}"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(8), dp(5), dp(10), dp(5))
+            background = buildPillStateDrawable(chipFill, chipPressed, strokePx, strokeColor, 16f)
+            contentDescription = runCatching {
+                context.getString(R.string.kb_overflow_edit_add_desc, labelText)
+            }.getOrElse { "Add $labelText" }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dp(6)
+            }
+        }
+
+        val iconView = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val iconPx = dp(if (cfg.compact) 14 else 16)
+            layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply {
+                marginEnd = dp(5)
+            }
+            val drawable = cfg.iconsSet.getNewDrawable(item.iconName, context)
+            drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                cfg.iconColor,
+                BlendModeCompat.SRC_IN,
+            )
+            setImageDrawable(drawable)
+        }
+
+        val textView = TextView(context).apply {
+            text = "+ $labelText"
+            setTextColor(cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10.5f else 11.5f)
+            applyAdaptiveShadow(this, cfg.textColor, cfg)
+            maxLines = 1
+        }
+
+        chip.addView(iconView)
+        chip.addView(textView)
+        chip.setOnClickListener {
+            runCatching {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            }
+            if (OverflowToolsLayoutStore.addTool(context, item.id)) {
+                refreshTools()
+            }
+        }
+        return chip
+    }
+
+    private fun buildEditActionButton(
+        id: Int,
+        label: String,
+        primary: Boolean,
+        cfg: RenderConfig,
+        onClick: (View) -> Unit,
+    ): TextView {
+        val density = resources.displayMetrics.density
+        val fill: Int
+        val pressed: Int
+        val strokePx: Int
+        val strokeColor: Int
+        val labelColor: Int
+
+        if (primary) {
+            if (cfg.isHighContrast) {
+                fill = cfg.badgeColor
+                pressed = pressedTint(cfg.badgeColor)
+                strokePx = (1.5f * density).toInt().coerceAtLeast(1)
+                strokeColor = cfg.activeRingColor
+                labelColor = resolveContrastSafeTextColor(cfg.activeRingColor, fill)
+            } else {
+                fill = ColorUtils.setAlphaComponent(cfg.activeRingColor, 0xFF)
+                pressed = pressedTint(fill)
+                strokePx = 0
+                strokeColor = Color.TRANSPARENT
+                labelColor = bestBlackOrWhiteOn(fill)
+            }
+        } else {
+            when (cfg.transparencyStyle) {
+                KeyboardTransparencyStyle.OUTLINED -> {
+                    fill = Color.TRANSPARENT
+                    pressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 54)
+                    strokePx = (1.25f * density).toInt().coerceAtLeast(1)
+                    strokeColor = cfg.wireframeOutlineColor
+                    labelColor = cfg.textColor
+                }
+                KeyboardTransparencyStyle.MINIMAL -> {
+                    fill = Color.TRANSPARENT
+                    pressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 54)
+                    strokePx = (1f * density).toInt().coerceAtLeast(1)
+                    strokeColor = ColorUtils.setAlphaComponent(cfg.textColor, 110)
+                    labelColor = cfg.textColor
+                }
+                KeyboardTransparencyStyle.FROSTED -> {
+                    if (cfg.isHighContrast || cfg.effectiveGlassAlphaPercent >= 98) {
+                        fill = cfg.badgeColor
+                        pressed = pressedTint(cfg.badgeColor)
+                        strokePx = if (cfg.isHighContrast) (1.2f * density).toInt().coerceAtLeast(1) else 0
+                        strokeColor = cfg.iconColor
+                        labelColor = resolveContrastSafeTextColor(cfg.textColor, fill)
+                    } else if (cfg.effectiveGlassAlphaPercent <= 0) {
+                        fill = Color.TRANSPARENT
+                        pressed = ColorUtils.setAlphaComponent(cfg.activeRingColor, 54)
+                        strokePx = (1f * density).toInt().coerceAtLeast(1)
+                        strokeColor = ColorUtils.setAlphaComponent(cfg.textColor, 120)
+                        labelColor = cfg.textColor
+                    } else {
+                        val scaledAlpha = ((Color.alpha(cfg.badgeColor) * cfg.effectiveGlassAlphaPercent) / 100f)
+                            .toInt().coerceIn(0, 255)
+                        fill = ColorUtils.setAlphaComponent(cfg.badgeColor, scaledAlpha)
+                        pressed = ColorUtils.setAlphaComponent(pressedTint(cfg.badgeColor), (scaledAlpha + 48).coerceAtMost(255))
+                        strokePx = (1f * density).toInt().coerceAtLeast(1)
+                        strokeColor = ColorUtils.setAlphaComponent(cfg.iconColor, 120)
+                        labelColor = cfg.textColor
+                    }
+                }
+            }
+        }
+
+        return TextView(context).apply {
+            this.id = id
+            text = label
+            setTextColor(labelColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 11.5f else 12.5f)
+            setTypeface(null, if (primary) Typeface.BOLD else Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = buildPillStateDrawable(fill, pressed, strokePx, strokeColor, 14f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setOnClickListener { onClick(it) }
+        }
     }
 
     private fun bindPageGrid(
         pageGrid: LinearLayout,
-        pageTools: List<OverflowToolItem>,
+        pageTiles: List<DrawerTile>,
         cfg: RenderConfig,
     ) {
         pageGrid.removeAllViews()
@@ -399,7 +1039,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
         val rowGap = dp(if (cfg.compact) 4 else 6)
         var index = 0
-        while (index < pageTools.size) {
+        while (index < pageTiles.size) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -410,9 +1050,14 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                 }
             }
             for (col in 0 until UNIFIED_COLUMN_COUNT) {
-                if (index < pageTools.size) {
-                    val item = pageTools[index]
-                    row.addView(buildToolCell(item = item, cfg = cfg))
+                if (index < pageTiles.size) {
+                    val tile = pageTiles[index]
+                    row.addView(
+                        when (tile) {
+                            is DrawerTile.Tool -> buildToolCell(item = tile.item, cfg = cfg)
+                            DrawerTile.AddTile -> buildAddTileCell(cfg = cfg)
+                        },
+                    )
                     index++
                 } else {
                     val spacer = Space(context).apply {
@@ -423,6 +1068,70 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             }
             pageGrid.addView(row)
         }
+    }
+
+    private fun buildAddTileCell(cfg: RenderConfig): View {
+        val badgeSizeDp = if (cfg.compact) 35 else 42
+        val iconSizeDp = if (cfg.compact) 18 else 22
+        val labelSp = if (cfg.compact) 10.5f else 11.5f
+        val cellPadH = dp(if (cfg.compact) 2 else 4)
+        val cellPadV = dp(if (cfg.compact) 4 else 5)
+
+        val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
+            pressedTint(cfg.badgeColor)
+        } else {
+            ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
+        }
+
+        val cell = LinearLayout(context).apply {
+            id = R.id.kb_overflow_add_tile
+            tag = ADD_TILE_TAG
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setPadding(cellPadH, cellPadV, cellPadH, cellPadV)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
+        }
+
+        val iconFrame = createIconBadgeFrame(
+            itemIconName = KeyboardIconsSet.NAME_ADD,
+            fallbackDrawableRes = R.drawable.kb_ic_add,
+            badgeTag = "tool_badge_$ADD_TILE_TAG",
+            badgeSizeDp = badgeSizeDp,
+            iconSizeDp = iconSizeDp,
+            active = false,
+            cfg = cfg,
+        )
+
+        val labelText = runCatching { context.getString(R.string.kb_overflow_add_tool) }
+            .getOrElse { "Edit" }
+        val labelView = TextView(context).apply {
+            text = labelText
+            setTextColor(cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
+            applyAdaptiveShadow(this, cfg.textColor, cfg)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        cell.contentDescription = labelText
+        cell.addView(iconFrame)
+        cell.addView(labelView)
+        cell.setOnClickListener {
+            runCatching {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            }
+            enterEditMode()
+        }
+        return cell
     }
 
     private fun rebuildPageDots() {
@@ -455,38 +1164,16 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
     }
 
-    private fun buildToolCell(item: OverflowToolItem, cfg: RenderConfig): View {
-        val toolEnabled = item.isEnabledProvider?.invoke(context) ?: true
-        val active = toolEnabled && (item.isActiveProvider?.invoke(context) == true)
-
-        val badgeSizeDp = if (cfg.compact) 35 else 42
-        val iconSizeDp = if (cfg.compact) 18 else 22
-        val labelSp = if (cfg.compact) 10.5f else 11.5f
-        val cellPadH = dp(if (cfg.compact) 2 else 4)
-        val cellPadV = dp(if (cfg.compact) 4 else 5)
-
+    private fun createIconBadgeFrame(
+        itemIconName: String,
+        fallbackDrawableRes: Int?,
+        badgeTag: String,
+        badgeSizeDp: Int,
+        iconSizeDp: Int,
+        active: Boolean,
+        cfg: RenderConfig,
+    ): FrameLayout {
         val density = resources.displayMetrics.density
-        val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
-            pressedTint(cfg.badgeColor)
-        } else {
-            ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
-        }
-
-        val cell = LinearLayout(context).apply {
-            tag = item.id
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            isEnabled = toolEnabled
-            isClickable = toolEnabled
-            isFocusable = toolEnabled
-            alpha = if (toolEnabled) 1.0f else DISABLED_ALPHA
-            setPadding(cellPadH, cellPadV, cellPadH, cellPadV)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            if (toolEnabled) {
-                background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
-            }
-        }
-
         val badgeNormalFill: Int
         val badgePressedFill: Int
         val badgeStrokePx: Int
@@ -528,7 +1215,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
 
         val iconFrame = FrameLayout(context).apply {
-            tag = "tool_badge_${item.id}"
+            tag = badgeTag
             layoutParams = LinearLayout.LayoutParams(dp(badgeSizeDp), dp(badgeSizeDp)).apply {
                 bottomMargin = dp(if (cfg.compact) 3 else 4)
             }
@@ -543,7 +1230,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val iconView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             layoutParams = LayoutParams(dp(iconSizeDp), dp(iconSizeDp), Gravity.CENTER)
-            val drawable = cfg.iconsSet.getNewDrawable(item.iconName, context)
+            val drawable = cfg.iconsSet.getNewDrawable(itemIconName, context)
+                ?: fallbackDrawableRes?.let { ContextCompat.getDrawable(context, it)?.mutate() }
             drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
                 if (active) cfg.activeRingColor else cfg.iconColor,
                 BlendModeCompat.SRC_IN,
@@ -551,6 +1239,49 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             setImageDrawable(drawable)
         }
         iconFrame.addView(iconView)
+        return iconFrame
+    }
+
+    private fun buildToolCell(item: OverflowToolItem, cfg: RenderConfig): View {
+        val toolEnabled = item.isEnabledProvider?.invoke(context) ?: true
+        val active = toolEnabled && (item.isActiveProvider?.invoke(context) == true)
+
+        val badgeSizeDp = if (cfg.compact) 35 else 42
+        val iconSizeDp = if (cfg.compact) 18 else 22
+        val labelSp = if (cfg.compact) 10.5f else 11.5f
+        val cellPadH = dp(if (cfg.compact) 2 else 4)
+        val cellPadV = dp(if (cfg.compact) 4 else 5)
+
+        val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
+            pressedTint(cfg.badgeColor)
+        } else {
+            ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
+        }
+
+        val cell = LinearLayout(context).apply {
+            tag = item.id
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isEnabled = toolEnabled
+            isClickable = toolEnabled
+            isFocusable = toolEnabled
+            alpha = if (toolEnabled) 1.0f else DISABLED_ALPHA
+            setPadding(cellPadH, cellPadV, cellPadH, cellPadV)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            if (toolEnabled) {
+                background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
+            }
+        }
+
+        val iconFrame = createIconBadgeFrame(
+            itemIconName = item.iconName,
+            fallbackDrawableRes = null,
+            badgeTag = "tool_badge_${item.id}",
+            badgeSizeDp = badgeSizeDp,
+            iconSizeDp = iconSizeDp,
+            active = active,
+            cfg = cfg,
+        )
 
         val labelText = runCatching { context.getString(item.labelRes) }
             .getOrElse { item.labelFallback }
@@ -560,10 +1291,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             setTextColor(resolvedLabelColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
             setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            if (cfg.needsAdaptiveShadow) {
-                val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(resolvedLabelColor, 0xFF)) >= 0.45
-                setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
-            }
+            applyAdaptiveShadow(this, resolvedLabelColor, cfg)
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -592,9 +1320,17 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         return cell
     }
 
+    private fun applyAdaptiveShadow(view: TextView, @ColorInt resolvedLabelColor: Int, cfg: RenderConfig) {
+        if (cfg.needsAdaptiveShadow) {
+            val density = resources.displayMetrics.density
+            val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(resolvedLabelColor, 0xFF)) >= 0.45
+            view.setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+        }
+    }
+
     private fun attachDrawerTileDragSupport(
         cell: View,
-        toolbarKey: ToolbarKey,
+        toolbarKey: ToolbarKey?,
         item: OverflowToolItem,
     ) {
         var downRawX = 0f
@@ -667,6 +1403,32 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
     }
 
+    private fun buildPillStateDrawable(
+        @ColorInt normal: Int,
+        @ColorInt pressed: Int,
+        strokeWidthPx: Int,
+        @ColorInt strokeColor: Int,
+        cornerDp: Float,
+    ): StateListDrawable {
+        val radius = cornerDp * resources.displayMetrics.density
+        val normalShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(normal)
+            if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+        }
+        val pressedShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(pressed)
+            if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
+            addState(intArrayOf(), normalShape)
+        }
+    }
+
     private fun buildRoundedOverlay(@ColorInt normal: Int, @ColorInt pressed: Int, cornerDp: Float): StateListDrawable {
         val radius = cornerDp * resources.displayMetrics.density
         val normalDrawable = GradientDrawable().apply {
@@ -700,6 +1462,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         private const val TOOLS_PER_PAGE = 8
         private const val DISABLED_ALPHA = 0.35f
         private const val DRAG_HOLD_TIMEOUT_MS = 350L
+        private const val REMOVE_BADGE_RED = 0xFFEF4444.toInt()
+        const val ADD_TILE_TAG = "kb_overflow_add_tile"
         const val MIN_CONTRAST_RATIO = 4.5
 
         @ColorInt

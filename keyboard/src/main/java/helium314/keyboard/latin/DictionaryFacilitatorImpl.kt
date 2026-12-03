@@ -10,6 +10,7 @@ import android.content.Context
 import android.provider.UserDictionary
 import android.util.LruCache
 import com.yeshua.rhemacadence.keyboard.ContractionRanker
+import com.yeshua.rhemacadence.keyboard.EmojiWordSuggestionMap
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import com.yeshua.rhemacadence.keyboard.PredictionQualityRanker
 import helium314.keyboard.keyboard.Keyboard
@@ -641,8 +642,46 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         includeAtLeastTwoWordSuggestions(suggestionResults, suggestionsArray, composedData.mTypedWord)
         promoteContractionIfEligible(suggestionResults, composedData)
         refineSuggestionQuality(suggestionResults, composedData)
+        injectMappedEmojiSuggestions(suggestionResults, composedData)
 
         return suggestionResults
+    }
+
+    private fun injectMappedEmojiSuggestions(
+        suggestionResults: SuggestionResults,
+        composedData: ComposedData,
+    ) {
+        if (Settings.getValues()?.mSuggestEmojis != true) return
+        if (composedData.mIsBatchMode) return
+        val typedWord = composedData.mTypedWord
+        if (typedWord.isEmpty()) return
+        if (!mainLocale.language.equals("en", ignoreCase = true)) return
+
+        val mappedEmojis = EmojiWordSuggestionMap.lookup(typedWord)
+        if (mappedEmojis.isEmpty()) return
+
+        val topNonEmojiScore = suggestionResults
+            .filterNot { it.isEmoji }
+            .maxOfOrNull { it.mScore }
+            ?: 100_000
+        var nextScore = (topNonEmojiScore - 10).coerceAtLeast(1000)
+
+        for (emoji in mappedEmojis) {
+            if (isBlacklisted(emoji) || SupportedEmojis.isUnsupported(emoji)) continue
+            if (suggestionResults.any { it.mWord == emoji }) continue
+            val info = SuggestedWordInfo(
+                emoji,
+                "",
+                nextScore,
+                SuggestedWordInfo.KIND_CORRECTION,
+                EmojiWordSuggestionMap.DICTIONARY,
+                SuggestedWordInfo.NOT_AN_INDEX,
+                SuggestedWordInfo.NOT_A_CONFIDENCE,
+            )
+            suggestionResults.add(info)
+            suggestionResults.mRawSuggestions?.add(info)
+            nextScore = (nextScore - 1).coerceAtLeast(1)
+        }
     }
 
     private fun isTypedValidNonAcronymWord(typedWord: String, suggestionResults: SuggestionResults): Boolean {

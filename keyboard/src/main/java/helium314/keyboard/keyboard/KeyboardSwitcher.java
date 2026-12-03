@@ -1394,6 +1394,9 @@ public final class KeyboardSwitcher {
     }
 
     public void dismissOverflowToolsPanel() {
+        if (mOverflowToolsView != null) {
+            mOverflowToolsView.exitEditMode(false);
+        }
         animateOverflowToolsOut();
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setToolsPanelOpen(false);
@@ -1403,6 +1406,7 @@ public final class KeyboardSwitcher {
     public void dismissOverflowToolsPanelImmediate() {
         mIsOverflowToolsClosing = false;
         if (mOverflowToolsView != null) {
+            mOverflowToolsView.exitEditMode(false);
             cancelPanelAnimator(mOverflowToolsView);
             if (mOverflowToolsView.getVisibility() != View.GONE) {
                 mOverflowToolsView.setVisibility(View.GONE);

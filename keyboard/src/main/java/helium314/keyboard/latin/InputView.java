@@ -67,7 +67,7 @@ public final class InputView extends FrameLayout {
         }
         if (overflowPanelView != null) {
             overflowPanelView.setToolbarDragHandler(
-                    (key, item, sourceView, rawX, rawY) -> mToolbarDragSwapController.beginDrawerDrag(key, sourceView, rawX, rawY));
+                    (key, item, sourceView, rawX, rawY) -> mToolbarDragSwapController.beginDrawerDrag(key, item, sourceView, rawX, rawY));
         }
         ViewKt.doOnNextLayout(this, this::onNextLayout);
     }

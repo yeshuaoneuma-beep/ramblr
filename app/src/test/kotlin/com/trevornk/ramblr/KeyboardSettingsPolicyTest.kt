@@ -17,6 +17,7 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
+import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
 import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
@@ -374,15 +375,62 @@ class KeyboardSettingsPolicyTest {
         activity.navigateBack()
         KeyboardSettingsController.setHighContrastEnabled(app, false)
 
-        // Font size: sticky test bar mounted & inline Reset does NOT rebuild page
+        // Font size: root subtitle shows active Emoji size, sticky test bar mounted, 4-pill Emoji size
+        // updates in-place without calling renderPage(), and inline Reset resets both Font size & Emoji size.
         KeyboardSettingsController.setFontSizeScale(app, 1.25f)
-        activity.window.decorView.findClickableRow("Font size").performClick()
+        KeyboardSettingsController.setEmojiSizeTier(app, EmojiSizeTier.DEFAULT)
+        val fontSizeRootRow = activity.window.decorView.findClickableRow("Font size")
+        assertTrue(
+            "Font size root subtitle must display active Emoji size",
+            fontSizeRootRow.findViewWithTag<TextView>("subtitle").text.toString().contains("Emoji: Default"),
+        )
+        fontSizeRootRow.performClick()
         assertEquals(KeyboardSettingsActivity.Page.FONT_SIZE, activity.currentPage)
         assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_STICKY_TEST_BAR))
+        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_SELECTOR))
         val fontRendersBefore = activity.renderCount
+
+        val smallPill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_SMALL)
+        val defaultPill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_DEFAULT)
+        val largePill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_LARGE)
+        val xlPill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_XL)
+        assertNotNull(smallPill)
+        assertNotNull(defaultPill)
+        assertNotNull(largePill)
+        assertNotNull(xlPill)
+        assertTrue(defaultPill.isSelected)
+
+        xlPill.performClick()
+        assertEquals("Emoji size pill selection must update in-place without closing test keyboard", fontRendersBefore, activity.renderCount)
+        assertEquals(EmojiSizeTier.XL, KeyboardSettingsController.getEmojiSizeTier(app))
+        assertTrue(xlPill.isSelected)
+        assertFalse(defaultPill.isSelected)
+
+        smallPill.performClick()
+        assertEquals(fontRendersBefore, activity.renderCount)
+        assertEquals(EmojiSizeTier.SMALL, KeyboardSettingsController.getEmojiSizeTier(app))
+        assertTrue(smallPill.isSelected)
+
+        largePill.performClick()
+        assertEquals(fontRendersBefore, activity.renderCount)
+        assertEquals(EmojiSizeTier.LARGE, KeyboardSettingsController.getEmojiSizeTier(app))
+        assertTrue(largePill.isSelected)
+
         activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_FONT_SIZE_RESET_BTN).performClick()
         assertEquals("Font size Reset must update in-place", fontRendersBefore, activity.renderCount)
         assertEquals(1.0f, KeyboardSettingsController.getFontSizeScale(app), 0.001f)
+        assertEquals(EmojiSizeTier.DEFAULT, KeyboardSettingsController.getEmojiSizeTier(app))
+        assertTrue(defaultPill.isSelected)
+        assertFalse(largePill.isSelected)
+
+        // Confirm returning to ROOT reflects updated Emoji size in subtitle
+        xlPill.performClick()
+        activity.navigateBack()
+        assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
+        assertTrue(
+            activity.window.decorView.findClickableRow("Font size")
+                .findViewWithTag<TextView>("subtitle").text.toString().contains("Emoji: XL"),
+        )
     }
 
     @Test

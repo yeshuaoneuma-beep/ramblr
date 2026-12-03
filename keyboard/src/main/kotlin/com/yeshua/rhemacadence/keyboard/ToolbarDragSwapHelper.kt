@@ -97,19 +97,26 @@ class ToolbarDragSwapController(
         private set
 
     private var activeKey: ToolbarKey? = null
+    private var activeDrawerItem: OverflowToolItem? = null
+    private var activeDrawerFromIndex: Int = -1
     private var sourceZone: SourceZone = SourceZone.DRAWER
     private var ghostView: FrameLayout? = null
 
     fun beginDrawerDrag(key: ToolbarKey, sourceView: View, rawX: Float, rawY: Float) {
-        beginDrag(key, SourceZone.DRAWER, sourceView, rawX, rawY)
+        beginDrag(key, null, SourceZone.DRAWER, sourceView, rawX, rawY)
+    }
+
+    fun beginDrawerDrag(key: ToolbarKey?, item: OverflowToolItem, sourceView: View, rawX: Float, rawY: Float) {
+        beginDrag(key, item, SourceZone.DRAWER, sourceView, rawX, rawY)
     }
 
     fun beginToolbarDrag(key: ToolbarKey, sourceView: View, rawX: Float, rawY: Float) {
-        beginDrag(key, SourceZone.TOOLBAR, sourceView, rawX, rawY)
+        beginDrag(key, null, SourceZone.TOOLBAR, sourceView, rawX, rawY)
     }
 
     private fun beginDrag(
-        key: ToolbarKey,
+        key: ToolbarKey?,
+        drawerItem: OverflowToolItem?,
         origin: SourceZone,
         sourceView: View,
         rawX: Float,
@@ -117,9 +124,16 @@ class ToolbarDragSwapController(
     ) {
         cancelDrag()
         activeKey = key
+        activeDrawerItem = drawerItem
+        activeDrawerFromIndex = if (origin == SourceZone.DRAWER && drawerItem != null) {
+            drawerView?.indexOfActiveTool(drawerItem.id) ?: -1
+        } else {
+            -1
+        }
         sourceZone = origin
         isDragging = true
-        val ghost = buildGhostBadge(hostRoot.context, key)
+        val iconName = key?.name ?: drawerItem?.iconName ?: return
+        val ghost = buildGhostBadge(hostRoot.context, iconName)
         ghostView = ghost
         val sizePx = (44f * hostRoot.resources.displayMetrics.density).toInt()
         hostRoot.addView(ghost, FrameLayout.LayoutParams(sizePx, sizePx))
@@ -153,24 +167,45 @@ class ToolbarDragSwapController(
 
     private fun updateHoverFeedback(rawX: Float, rawY: Float) {
         if (sourceZone == SourceZone.DRAWER) {
-            stripView?.highlightToolbarDropSlot(rawX, rawY)
+            if (activeKey != null && stripView?.isPointInsideToolbarDropZone(rawX, rawY) == true) {
+                drawerView?.clearReorderDropHighlight()
+                stripView.highlightToolbarDropSlot(rawX, rawY)
+            } else if (drawerView?.isToolsEditMode == true && isPointInsideView(drawerView, rawX, rawY)) {
+                stripView?.clearToolbarDropHighlight()
+                drawerView.highlightReorderDropSlot(rawX, rawY)
+            } else {
+                stripView?.clearToolbarDropHighlight()
+                drawerView?.clearReorderDropHighlight()
+            }
         } else {
             stripView?.clearToolbarDropHighlight()
+            drawerView?.clearReorderDropHighlight()
         }
     }
 
     private fun handleDrop(rawX: Float, rawY: Float) {
-        val key = activeKey ?: return
         val ctx = hostRoot.context
-        val current = KeyboardSettingsController.getToolbarKeys(ctx)
-        if (sourceZone == SourceZone.DRAWER && stripView?.isPointInsideToolbarDropZone(rawX, rawY) == true) {
+        val key = activeKey
+        if (sourceZone == SourceZone.DRAWER && key != null && stripView?.isPointInsideToolbarDropZone(rawX, rawY) == true) {
+            val current = KeyboardSettingsController.getToolbarKeys(ctx)
             val targetSlot = stripView.resolveToolbarDropSlotIndex(rawX)
             val updated = ToolbarDragSwapHelper.swapOrAppendToToolbar(current, key, targetSlot)
             KeyboardSettingsController.setToolbarKeys(ctx, updated)
             runCatching { KeyboardSwitcher.getInstance().refreshToolbarKeysInPlace() }
             AudioAndHapticFeedbackManager.getInstance()
                 .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, hostRoot, HapticEvent.KEY_PRESS)
-        } else if (sourceZone == SourceZone.TOOLBAR && isPointInsideView(drawerView, rawX, rawY)) {
+        } else if (sourceZone == SourceZone.DRAWER && drawerView?.isToolsEditMode == true && isPointInsideView(drawerView, rawX, rawY)) {
+            val fromIndex = activeDrawerFromIndex
+            val targetIndex = drawerView.resolveReorderDropIndex(rawX, rawY)
+            if (fromIndex >= 0 && targetIndex >= 0 && targetIndex != fromIndex) {
+                if (OverflowToolsLayoutStore.reorderTool(ctx, fromIndex, targetIndex)) {
+                    drawerView.refreshTools()
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, hostRoot, HapticEvent.KEY_PRESS)
+                }
+            }
+        } else if (sourceZone == SourceZone.TOOLBAR && key != null && isPointInsideView(drawerView, rawX, rawY)) {
+            val current = KeyboardSettingsController.getToolbarKeys(ctx)
             val updated = ToolbarDragSwapHelper.removeFromToolbar(current, key)
             KeyboardSettingsController.setToolbarKeys(ctx, updated)
             runCatching { KeyboardSwitcher.getInstance().refreshToolbarKeysInPlace() }
@@ -182,7 +217,10 @@ class ToolbarDragSwapController(
     fun cancelDrag() {
         isDragging = false
         activeKey = null
+        activeDrawerItem = null
+        activeDrawerFromIndex = -1
         stripView?.clearToolbarDropHighlight()
+        drawerView?.clearReorderDropHighlight()
         ghostView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         ghostView = null
     }
@@ -203,7 +241,7 @@ class ToolbarDragSwapController(
             rawY >= loc[1] && rawY <= loc[1] + view.height
     }
 
-    private fun buildGhostBadge(context: Context, key: ToolbarKey): FrameLayout {
+    private fun buildGhostBadge(context: Context, iconName: String): FrameLayout {
         val density = context.resources.displayMetrics.density
         val colors = Settings.getValues()?.mColors
         val accent = colors?.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) ?: 0xFF2563EB.toInt()
@@ -222,7 +260,7 @@ class ToolbarDragSwapController(
             val size = (22f * density).toInt()
             layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val drawable = KeyboardIconsSet.instance.getNewDrawable(key.name, context)
+            val drawable = KeyboardIconsSet.instance.getNewDrawable(iconName, context)
             drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
                 iconColor,
                 BlendModeCompat.SRC_IN,

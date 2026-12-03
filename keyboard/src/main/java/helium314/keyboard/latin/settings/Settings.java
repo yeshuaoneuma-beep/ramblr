@@ -198,6 +198,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_QUICK_PIN_TOOLBAR_KEYS = "quick_pin_toolbar_keys";
     public static final String PREF_PINNED_TOOLBAR_KEYS = "pinned_toolbar_keys";
     public static final String PREF_TOOLBAR_KEYS = "toolbar_keys";
+    public static final String PREF_OVERFLOW_TOOLS_ORDER = "kb_overflow_tools_order";
     public static final String PREF_AUTO_SHOW_TOOLBAR = "auto_show_toolbar";
     public static final String PREF_AUTO_HIDE_TOOLBAR = "auto_hide_toolbar";
     public static final String PREF_CLIPBOARD_TOOLBAR_KEYS = "clipboard_toolbar_keys";
@@ -240,7 +241,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
                  PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION,
-                 PREF_AUTO_BALANCE_CONTRAST -> false;
+                 PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER -> false;
             default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX)
                     && !key.startsWith("floating_pos")
                     && !key.startsWith("full_float_pos");

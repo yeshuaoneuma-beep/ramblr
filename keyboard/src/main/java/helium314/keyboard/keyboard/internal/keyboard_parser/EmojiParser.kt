@@ -102,20 +102,36 @@ fun getEmojiKeyDimensions(params: KeyboardParams, context: Context): Pair<Float,
     } else {
         ResourceUtils.getDefaultKeyboardWidth(context).toFloat()
     }
-    var keyWidth = (activeWidth / 8f).coerceAtLeast(32f * density)
+    val compact = sv?.isCompactWidthMode() == true
+    val emojiScale = (sv?.mFontSizeMultiplierEmoji ?: Defaults.PREF_EMOJI_FONT_SCALE).coerceIn(0.75f, 1.50f)
+
+    val baseWidth = (activeWidth / 8f).coerceAtLeast(32f * density)
+    val minKeyWidth = 26f * density
+    // Guarantee at least 4-5 columns fit even in compact width modes (One-Handed / Compact Floating) at XL.
+    val maxKeyWidth = (activeWidth / if (compact) 4.6f else 5.0f).coerceAtLeast(minKeyWidth)
 
     val activeSecondaryHeight = if (sv != null) {
         ResourceUtils.getSecondaryKeyboardHeight(context.resources, sv).toFloat()
     } else {
         ResourceUtils.getDefaultKeyboardHeight(context.resources, false).toFloat()
     }
-    val categoryBarHeight = (if (sv?.isCompactWidthMode() == true) 34f else 38f) * density
+    val categoryBarHeight = (if (compact) 34f else 38f) * density
     val availableGridHeight = (activeSecondaryHeight - categoryBarHeight).coerceAtLeast(120f * density)
-    var keyHeight = (availableGridHeight / 4.2f).coerceAtLeast(36f * density)
+    val baseHeight = (availableGridHeight / 4.2f).coerceAtLeast(36f * density)
+    val minKeyHeight = 30f * density
+    // Guarantee rows never clip vertically even on short landscape or compact floating keyboards at XL.
+    val maxKeyHeight = (availableGridHeight / 2.6f).coerceAtLeast(minKeyHeight)
 
-    if (sv != null && sv.mEmojiKeyFit) {
-        keyWidth *= sv.mFontSizeMultiplierEmoji
-        keyHeight *= sv.mFontSizeMultiplierEmoji
+    val applyKeyFit = sv == null || sv.mEmojiKeyFit
+    val keyWidth = if (applyKeyFit) {
+        (baseWidth * emojiScale).coerceIn(minKeyWidth, maxKeyWidth)
+    } else {
+        baseWidth.coerceIn(minKeyWidth, maxKeyWidth)
+    }
+    val keyHeight = if (applyKeyFit) {
+        (baseHeight * emojiScale).coerceIn(minKeyHeight, maxKeyHeight)
+    } else {
+        baseHeight.coerceIn(minKeyHeight, maxKeyHeight)
     }
     return keyWidth to keyHeight
 }

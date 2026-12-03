@@ -20,6 +20,7 @@ import androidx.activity.OnBackPressedCallback
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
+import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
 import com.yeshua.rhemacadence.keyboard.KeyboardPrefsMigration
 import com.yeshua.rhemacadence.keyboard.KeyboardRuntimeInit
@@ -543,9 +544,10 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         }
 
         val fontPct = (KeyboardSettingsController.getFontSizeScale(this) * 100f).roundToInt()
+        val emojiTier = KeyboardSettingsController.getEmojiSizeTier(this)
         val fontSizeRow = settingsRow(
             title = "Font size",
-            subtitle = "$fontPct%",
+            subtitle = "$fontPct% \u00b7 Emoji: ${emojiTier.label}",
             icon = R.drawable.ic_kb_settings_font_size,
         ) {
             navigateTo(Page.FONT_SIZE)
@@ -1481,6 +1483,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private fun buildFontSizeContent(): LinearLayout {
         val root = vertical(0, 0)
         val fontPct = (KeyboardSettingsController.getFontSizeScale(this) * 100f).roundToInt()
+        val initialEmojiTier = KeyboardSettingsController.getEmojiSizeTier(this)
 
         val sampleText = TextView(this).apply {
             text = "Aa Bb Cc 123"
@@ -1509,7 +1512,27 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         root.addView(fontSliderHandle.container)
         root.addView(hairlineDivider(24, 24))
 
-        // Inline non-closing Reset: updates slider & sampleText IN-PLACE so open IME never dismisses.
+        root.addView(sectionHeader("Emoji size"))
+        val emojiSampleText = TextView(this).apply {
+            tag = TAG_EMOJI_SIZE_PREVIEW
+            text = "\uD83D\uDE00  \uD83C\uDF89  \u2764\uFE0F  \uD83D\uDD25"
+            textSize = 22f * initialEmojiTier.scale
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        root.addView(emojiSampleText)
+
+        val emojiSizeHandle = KeyboardSettingsPickers.buildFourPillEmojiSizeSelectorWithHandle(
+            context = this,
+            selected = initialEmojiTier,
+        ) { tier ->
+            emojiSampleText.textSize = 22f * tier.scale
+            KeyboardSettingsController.setEmojiSizeTier(this, tier)
+        }
+        root.addView(emojiSizeHandle.container)
+        root.addView(hairlineDivider(24, 24))
+
+        // Inline non-closing Reset: updates slider, emoji pills, and previews IN-PLACE so open IME never dismisses.
         val resetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -1518,8 +1541,11 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         resetRow.addView(
             KeyboardSettingsPickers.buildPillButton(this, "Reset") {
                 KeyboardSettingsController.setFontSizeScale(this, 1.0f)
+                KeyboardSettingsController.setEmojiSizeTier(this, EmojiSizeTier.DEFAULT)
                 sampleText.textSize = 18f
                 fontSliderHandle.setValueSilently(100)
+                emojiSampleText.textSize = 22f * EmojiSizeTier.DEFAULT.scale
+                emojiSizeHandle.setSelectedSilently(EmojiSizeTier.DEFAULT)
             }.apply {
                 tag = TAG_FONT_SIZE_RESET_BTN
             },
@@ -1623,6 +1649,12 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_SIZE_TEST_STRIP = "keyboard_size_test_strip"
         const val TAG_SIZE_RESET_BTN = "keyboard_size_reset_btn"
         const val TAG_FONT_SIZE_RESET_BTN = "keyboard_font_size_reset_btn"
+        const val TAG_EMOJI_SIZE_SELECTOR = "keyboard_emoji_size_selector"
+        const val TAG_EMOJI_SIZE_PREVIEW = "keyboard_emoji_size_preview"
+        const val TAG_EMOJI_SIZE_SMALL = "keyboard_emoji_size_small"
+        const val TAG_EMOJI_SIZE_DEFAULT = "keyboard_emoji_size_default"
+        const val TAG_EMOJI_SIZE_LARGE = "keyboard_emoji_size_large"
+        const val TAG_EMOJI_SIZE_XL = "keyboard_emoji_size_xl"
         const val TAG_STICKY_TEST_BAR = "keyboard_sticky_test_bar"
         const val TAG_STICKY_TEST_INPUT = "keyboard_sticky_test_input"
         const val TAG_AUTO_BALANCE_CONTRAST = "keyboard_auto_balance_contrast"

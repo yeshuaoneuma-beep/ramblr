@@ -470,7 +470,14 @@ public class KeyboardView extends View {
             paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
             float textSize = key.selectTextSize(params) * mFontSizeMultiplier;
             if (this instanceof EmojiPageKeyboardView) {
-                final float maxEmojiSize = Math.min(keyWidth, keyHeight) * 0.68f;
+                final float emojiMultiplier = Settings.getValues() != null
+                        ? Settings.getValues().mFontSizeMultiplierEmoji
+                        : 1.0f;
+                if (Settings.getValues() != null && Settings.getValues().mEmojiKeyFit && emojiMultiplier > 1.0f) {
+                    // Gently boost glyph size toward user's tier even if cell height was clamped on short keyboards.
+                    textSize *= (float) Math.pow(emojiMultiplier, 0.25);
+                }
+                final float maxEmojiSize = Math.min(keyWidth * 0.76f, keyHeight * 0.74f);
                 if (maxEmojiSize > 0f && textSize > maxEmojiSize) {
                     textSize = maxEmojiSize;
                 }
