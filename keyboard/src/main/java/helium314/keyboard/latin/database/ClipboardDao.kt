@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Collections
+import java.util.Locale
+import java.util.UUID
 
 /** Class providing cached, thread-safe access to the clipboard table with serialized async IO. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -105,25 +107,53 @@ class ClipboardDao private constructor(private val db: Database) {
 
     fun addClipUri(timestamp: Long, pinned: Boolean, uri: Uri, description: ClipDescription, context: Context) = synchronized(this) {
         clearOldClips()
-        val extension = if (description.mimeTypeCount == 0) ""
-            else ".${MimeTypeMap.getSingleton().getExtensionFromMimeType(description.getMimeType(0))}"
-        val tempFile = File(context.filesDir, "temp_clip")
+        val (matchedMime, extension) = resolveSafeImageMimeAndExtension(description) ?: return@synchronized
+        val filesDir = clipFilesDirOrNull() ?: File(context.filesDir, "clipboard").also { clipFilesDir = it }
+        if (!filesDir.exists() && !filesDir.mkdirs()) return@synchronized
+        val maxSizeMb = context.prefs()
+            .getInt(Settings.PREF_CLIPBOARD_FILES_SIZE_LIMIT, Defaults.PREF_CLIPBOARD_FILES_SIZE_LIMIT)
+            .coerceAtLeast(1)
+        val maxBytes = maxSizeMb * 1_000_000L
+        val tempFile = File(filesDir, ".temp_clip_${UUID.randomUUID()}")
         tempFile.delete()
-        runCatching { FileUtils.copyContentUriToNewFile(uri, context, tempFile) }.onFailure { return@synchronized }
+        try {
+            runCatching { FileUtils.copyContentUriToNewFile(uri, context, tempFile, maxBytes) }
+                .onFailure {
+                    tempFile.delete()
+                    return@synchronized
+                }
+            if (!tempFile.exists() || tempFile.length() <= 0L || tempFile.length() > maxBytes) {
+                tempFile.delete()
+                return@synchronized
+            }
 
-        // we set the file name to the sha256 of the content to have virtually unique names and an easy way to find duplicates
-        val sha256 = ChecksumCalculator.checksum(tempFile)
-        val file = File(clipFilesDir, sha256 + extension)
+            // we set the file name to the sha256 of the content to have virtually unique names and an easy way to find duplicates
+            val sha256 = ChecksumCalculator.checksum(tempFile)
+            val file = File(filesDir, sha256 + extension)
+            val canonicalDir = filesDir.canonicalFile
+            val canonicalTarget = file.canonicalFile
+            if (canonicalTarget.parentFile != canonicalDir) {
+                tempFile.delete()
+                return@synchronized
+            }
 
-        val existingIndex = cache.indexOfFirst { it.filename == file.name }
-        if (existingIndex >= 0) {
-            if (cache[existingIndex].timeStamp != timestamp)
-                updateTimestampAt(existingIndex, timestamp)
+            val existingIndex = cache.indexOfFirst { it.filename == file.name }
+            if (existingIndex >= 0) {
+                if (cache[existingIndex].timeStamp != timestamp)
+                    updateTimestampAt(existingIndex, timestamp)
+                tempFile.delete()
+                return@synchronized
+            }
+            if (!tempFile.renameTo(file)) {
+                tempFile.delete()
+                return@synchronized
+            }
+            val safeMimes = description.getMimeTypes().filter { it.startsWith("image/", ignoreCase = true) }
+                .ifEmpty { listOf(matchedMime) }
+            insertNewEntry(timestamp, pinned, description.label?.toString(), file.name, safeMimes, context)
+        } catch (_: Exception) {
             tempFile.delete()
-            return@synchronized
         }
-        tempFile.renameTo(file)
-        insertNewEntry(timestamp, pinned, description.label?.toString(), file.name, description.getMimeTypes(), context)
     }
 
     // keep pinned and the first non-pinned, others can be deleted
@@ -360,6 +390,35 @@ class ClipboardDao private constructor(private val db: Database) {
     companion object {
         private const val TAG = "ClipboardDao"
         const val MAX_UNPINNED_TEXT_CLIPS = 200
+        private val SAFE_EXT_REGEX = Regex("^[a-z0-9]{1,8}$")
+
+        /**
+         * Allowlists image MIME types (prefix `image/`) and derives a safe `[a-z0-9]` extension (never `".null"`).
+         * Returns `null` when [description] does not declare an image MIME type.
+         */
+        internal fun resolveSafeImageMimeAndExtension(description: ClipDescription?): Pair<String, String>? {
+            if (description == null || description.mimeTypeCount == 0) return null
+            var matchedMime: String? = null
+            for (i in 0 until description.mimeTypeCount) {
+                val mime = description.getMimeType(i)?.trim()?.lowercase(Locale.ROOT) ?: continue
+                if (mime.startsWith("image/")) {
+                    matchedMime = mime
+                    if (mime != "image/*") break
+                }
+            }
+            val mime = matchedMime ?: return null
+            val mappedExt = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mime)
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { SAFE_EXT_REGEX.matches(it) }
+            val subtypeFallback = mime.substringAfter("image/", "")
+                .substringBefore('+')
+                .lowercase(Locale.ROOT)
+                .takeIf { SAFE_EXT_REGEX.matches(it) }
+            val safeExt = mappedExt ?: subtypeFallback ?: "img"
+            return mime to ".$safeExt"
+        }
 
         private const val TABLE = "CLIPBOARD"
         // it's possible timestamp is not unique, so we use a separate ID

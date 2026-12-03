@@ -112,6 +112,7 @@ Everything else is excluded by omission, notably:
   originating device, so restoring their ciphertext elsewhere could not decrypt them anyway. You
   re-enter your key(s) once on a new device, which is the correct behavior.
 - **Your dictation history.**
+- **Your keyboard clipboard history and local dictionary learning data.**
 - The downloaded model files and the model-catalog network cache.
 
 The exact rules are readable in the repository at `app/src/main/res/xml/backup_rules.xml`
@@ -213,6 +214,24 @@ capture starts: the mic is disabled and no audio or text is processed. Android's
 IME session suppresses dictation history, transcript-bearing quality diagnostics, and vocabulary
 suggestion collection. This policy affects only the IME session and does not change the existing
 accessibility-host behavior.
+
+## Rhema Cadence Keyboard
+
+The built-in **Rhema Cadence Keyboard** stores optional clipboard history strictly locally in the
+app's private storage; it is excluded from Android Auto Backup and device-to-device transfer
+(see `app/src/main/res/xml/backup_rules.xml` and `app/src/main/res/xml/data_extraction_rules.xml`).
+Clips flagged as sensitive by Android (`EXTRA_IS_SENSITIVE`), or copied while incognito mode or a
+sensitive field (password, PIN, OTP/2FA/CVV, or `IME_FLAG_NO_PERSONALIZED_LEARNING`) is active, are
+never persisted to clipboard history or shown in clipboard suggestion pills. Ephemeral screenshot
+paste never writes images to disk on passive detection; it stages a temporary copy in app-private
+cache (`ephemeral_paste/`) only when you explicitly tap Paste, grants read-only URI access to the
+target app, and sweeps temporary files after paste, when the keyboard hides, and on service startup
+and teardown.
+
+**Keyboard AI Polish** runs only when you explicitly tap AI Polish and choose a rewrite mode, using
+the same on-device or cloud cleanup providers you configured in Settings. It is blocked before
+reading any field text or warming up any model whenever the active field is a password, PIN,
+OTP/2FA/CVV, or no-personalized-learning field, or when manual Always Incognito mode is enabled.
 
 ## Text-selection menu ("Clean up with Ramblr")
 

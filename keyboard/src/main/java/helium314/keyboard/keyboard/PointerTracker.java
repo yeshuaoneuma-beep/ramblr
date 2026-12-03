@@ -287,9 +287,8 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         }
         final boolean ignoreModifierKey = mIsInDraggingFinger && key.isModifier();
         if (DEBUG_LISTENER) {
-            Log.d(TAG, String.format(Locale.US, "[%d] onPress    : %s%s%s%s", mPointerId,
-                Constants.printableCode(key.getCode()),
-                ignoreModifierKey ? " ignoreModifier" : "",
+            Log.d(TAG, String.format(Locale.US, "[%d] onPress    : %s%s%s", mPointerId,
+                ignoreModifierKey ? "ignoreModifier" : "",
                 key.isEnabled() ? "" : " disabled",
                 repeatCount > 0 ? " repeatCount=" + repeatCount : "")
             );
@@ -318,10 +317,8 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         final boolean altersCode = key.altCodeWhileTyping() && sTimerProxy.isTypingState() && !isClearlyInsideKey(key, x, y);
         final int code = altersCode ? key.getAltCode() : primaryCode;
         if (DEBUG_LISTENER) {
-            final String output = code == KeyCode.MULTIPLE_CODE_POINTS
-                    ? key.getOutputText() : Constants.printableCode(code);
-            Log.d(TAG, String.format(Locale.US, "[%d] onCodeInput: %4d %4d %s%s%s%s", mPointerId, x, y,
-                    output, ignoreModifierKey ? " ignoreModifier" : "",
+            Log.d(TAG, String.format(Locale.US, "[%d] onCodeInput: %4d %4d%s%s%s", mPointerId, x, y,
+                    ignoreModifierKey ? " ignoreModifier" : "",
                     altersCode ? " altersCode" : "", key.isEnabled() ? "" : " disabled"));
         }
         if (ignoreModifierKey) {
@@ -351,8 +348,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         }
         final boolean ignoreModifierKey = mIsInDraggingFinger && key.isModifier();
         if (DEBUG_LISTENER) {
-            Log.d(TAG, String.format(Locale.US, "[%d] onRelease  : %s%s%s%s", mPointerId,
-                    Constants.printableCode(primaryCode),
+            Log.d(TAG, String.format(Locale.US, "[%d] onRelease  :%s%s%s", mPointerId,
                     withSliding ? " sliding" : "", ignoreModifierKey ? " ignoreModifier" : "",
                     key.isEnabled() ?  "": " disabled"));
         }

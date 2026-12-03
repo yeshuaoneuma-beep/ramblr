@@ -109,6 +109,11 @@ class KeyboardAiPolishController @JvmOverloads constructor(
 
     fun currentSessionToken(): Long = sessionToken.get()
 
+    private fun isBlockedBySecurityOrIncognito(): Boolean {
+        if (Settings.getValues()?.mIncognitoModeEnabled == true) return true
+        return KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())
+    }
+
     /**
      * Triggered strictly by an explicit user tap on the AI Polish tool tile or toolbar icon.
      */
@@ -119,7 +124,7 @@ class KeyboardAiPolishController @JvmOverloads constructor(
         activeToken = token
 
         // Security guardrail: refuse BEFORE touching InputConnection or warming up any engine.
-        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())) {
+        if (isBlockedBySecurityOrIncognito()) {
             showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
             return
         }
@@ -145,8 +150,8 @@ class KeyboardAiPolishController @JvmOverloads constructor(
         clearPendingData()
         activeToken = token
 
-        // Defense-in-depth sensitive check before touching InputConnection.
-        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())) {
+        // Defense-in-depth sensitive & incognito check before touching InputConnection.
+        if (isBlockedBySecurityOrIncognito()) {
             showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
             return
         }
@@ -216,7 +221,7 @@ class KeyboardAiPolishController @JvmOverloads constructor(
             return
         }
 
-        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())) {
+        if (isBlockedBySecurityOrIncognito()) {
             showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
             return
         }
@@ -287,7 +292,7 @@ class KeyboardAiPolishController @JvmOverloads constructor(
             return
         }
 
-        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())) {
+        if (isBlockedBySecurityOrIncognito()) {
             showStatus(record.token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
             return
         }

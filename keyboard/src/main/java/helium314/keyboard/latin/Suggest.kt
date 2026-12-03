@@ -624,7 +624,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 else suggestionResults.add(insertIndex, modifiedFirst)
 
                 if (DebugFlags.DEBUG_ENABLED)
-                    Log.d(TAG, "reduced score of ${first.mWord} from ${first.mScore}, new first: ${suggestionResults.first().mWord} (${suggestionResults.first().mScore})")
+                    Log.d(TAG, "reduced score of single-char suggestion from ${first.mScore}, new first score=${suggestionResults.first().mScore}")
             }
         }
 
@@ -650,7 +650,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                     suggestionsContainer.remove(suggestion)
                     suggestionsContainer.add(0, suggestion)
                     if (DebugFlags.DEBUG_ENABLED)
-                        Log.d(TAG, "replaced batch word $pseudoTypedWordInfo with $suggestion")
+                        Log.d(TAG, "replaced batch word (score=${pseudoTypedWordInfo.mScore}) with next-word suggestion (score=${suggestion.mScore})")
                     return suggestion
                 }
             }

@@ -50,7 +50,6 @@ import helium314.keyboard.latin.utils.ToolbarKey
 import helium314.keyboard.latin.utils.prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -71,6 +70,7 @@ class ClipboardHistoryManager(
     private lateinit var clipboardManager: ClipboardManager
     private var clipboardSuggestionView: View? = null
     private var clipboardDao: ClipboardDao? = null
+    @Volatile
     private var tempPrimaryClip = false
     private var lastPrimaryClipTimestampMs: Long = 0L
     private var lastClipboardImageTimestampMs: Long = 0L
@@ -127,6 +127,10 @@ class ClipboardHistoryManager(
         sweepEphemeralPasteDir(latinIME)
     }
 
+    fun onWindowHidden() {
+        sweepEphemeralPasteDir(latinIME)
+    }
+
     private fun registerScreenshotObserver() {
         if (isScreenshotObserverRegistered) return
         val observer = object : ContentObserver(observerHandler) {
@@ -172,6 +176,8 @@ class ClipboardHistoryManager(
     private fun checkLatestMediaStoreScreenshot() {
         val currentSettings = latinIME.mSettings.current ?: return
         if (!currentSettings.mSuggestClipboardContent) return
+        if (currentSettings.mIncognitoModeEnabled) return
+        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(latinIME.currentInputEditorInfo)) return
         if (!latinIME.isInputViewShown) return
         val now = System.currentTimeMillis()
         if (lastClipboardImageTimestampMs > 0L && (now - lastClipboardImageTimestampMs) <= CLIPBOARD_IMAGE_PRIORITY_MS) {
@@ -265,6 +271,7 @@ class ClipboardHistoryManager(
     fun checkFreshClipboardImageOnInputStart(editorInfo: EditorInfo?) {
         val currentSettings = latinIME.mSettings.current ?: return
         if (!currentSettings.mSuggestClipboardContent) return
+        if (currentSettings.mIncognitoModeEnabled) return
         if (KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo)) return
         val now = System.currentTimeMillis()
 
@@ -274,7 +281,8 @@ class ClipboardHistoryManager(
         } else {
             null
         }
-        val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
+        val clipIsSensitive = ClipboardManagerCompat.getClipSensitivity(clipData?.description) == true
+        val clipItem = if (!clipIsSensitive && clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
         val clipUri = clipItem?.uri
         if (clipData != null && clipUri != null && clipData.description?.hasMimeType("image/*") == true) {
             val mime = resolvePrimaryImageMimeType(clipData.description)
@@ -311,10 +319,16 @@ class ClipboardHistoryManager(
     override fun onPrimaryClipChanged() {
         if (tempPrimaryClip) return
         val currentSettings = latinIME.mSettings.current ?: return
+        if (currentSettings.mIncognitoModeEnabled) return
+        val activeEditorInfo = latinIME.currentInputEditorInfo
+        if (activeEditorInfo != null && KeyboardSensitiveFieldGuard.isSensitiveEditor(activeEditorInfo)) return
         val clipData = if (::clipboardManager.isInitialized) {
             runCatching { clipboardManager.primaryClip }.getOrNull()
         } else {
             null
+        }
+        if (ClipboardManagerCompat.getClipSensitivity(clipData?.description) == true) {
+            return
         }
         if (clipData != null && isDeletedPrimaryClip(clipData)) {
             return
@@ -356,29 +370,35 @@ class ClipboardHistoryManager(
     private fun pushLiveClipboardSuggestionNow() {
         val currentSettings = latinIME.mSettings.current ?: return
         if (!currentSettings.mSuggestClipboardContent) return
+        if (currentSettings.mIncognitoModeEnabled) return
+        val activeEditorInfo = latinIME.currentInputEditorInfo
+        if (activeEditorInfo != null && KeyboardSensitiveFieldGuard.isSensitiveEditor(activeEditorInfo)) return
         if (!latinIME.isInputViewShown || !latinIME.hasSuggestionStripView()) return
         if (latinIME.mInputLogic.composingLength > 0) return
         latinIME.onLiveClipboardSuggestionAvailable()
     }
 
-    // todo for later
-    //  setting whether to store sensitive clip data?
-    //  care about other clip items than first?
-    private fun fetchPrimaryClip() {
+    // Never persist clips flagged sensitive, or copied in incognito / sensitive editors.
+    internal fun fetchPrimaryClip() {
         if (tempPrimaryClip) return // avoid updating history
-        if (latinIME.mSettings.current?.mClipboardHistoryEnabled != true) return
+        val currentSettings = latinIME.mSettings.current ?: return
+        if (!currentSettings.mClipboardHistoryEnabled) return
+        if (currentSettings.mIncognitoModeEnabled) return
+        val activeEditorInfo = latinIME.currentInputEditorInfo
+        if (activeEditorInfo != null && KeyboardSensitiveFieldGuard.isSensitiveEditor(activeEditorInfo)) return
         val clipData = clipboardManager.primaryClip ?: return
         if (clipData.itemCount == 0) return
         if (isDeletedPrimaryClip(clipData)) return
         val clipItem = clipData.getItemAt(0) ?: return
         val description = clipData.description ?: return
+        if (ClipboardManagerCompat.getClipSensitivity(description) == true) return
         val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
 
         if (description.hasMimeType("text/*")) {
             val content = clipItem.coerceToText(latinIME)
             if (TextUtils.isEmpty(content)) return
             clipboardDao?.addClip(timeStamp, false, content.toString())
-        } else if (maySaveFromUri(clipItem.uri, latinIME)) {
+        } else if (maySaveFromUri(clipItem.uri, description, latinIME)) {
             clipboardDao?.addClipUri(timeStamp, false, clipItem.uri, description, latinIME)
         }
     }
@@ -399,32 +419,43 @@ class ClipboardHistoryManager(
     fun pasteWithoutChangingClips(content: InputContentInfoCompat) {
         Log.d(TAG, "trying fallback pasting with system clipboard")
         val primaryClip = clipboardManager.primaryClip
+        val primaryClipIsSensitive = ClipboardManagerCompat.getClipSensitivity(primaryClip?.description) == true
         val tempClip = ClipData(content.description, ClipData.Item(content.contentUri))
         tempPrimaryClip = true
         clipboardManager.setPrimaryClip(tempClip)
         latinIME.onEvent(Event.createSoftwareKeypressEvent(KeyCode.CLIPBOARD_PASTE, 0,
             Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false))
-        tempPrimaryClip = false
-        if (primaryClip == null)
+        if (primaryClip == null) {
+            tempPrimaryClip = false
             return
-        // we need to wait a little before switching back to the original primary clip
-        GlobalScope.launch {
-            delay(500)
+        }
+        // Keep tempPrimaryClip = true across the delayed restore so self-restore never re-triggers
+        // onPrimaryClipChanged(), and never restore a sensitive clip back into history.
+        ephemeralIoScope.launch {
             try {
-                clipboardManager.setPrimaryClip(primaryClip)
-            } catch (e: Exception) {
-                Log.i(TAG, "could not go back to old primary clip", e)
-                val clip = clipboardDao?.getAll()?.firstOrNull { it.timeStamp == ClipboardManagerCompat.getClipTimestamp(primaryClip) }
-                if (clip?.filename != null)
-                    clipboardManager.setPrimaryClip(ClipData(
-                        ClipDescription(clip.text, clip.mimeTypes?.toTypedArray()),
-                        ClipData.Item(clip.getContentUri(latinIME))
-                    ))
-                else if (clip != null)
-                    clipboardManager.setPrimaryClip(ClipData(
-                        ClipDescription("", arrayOf("text/*")),
-                        ClipData.Item(clip.text)
-                    ))
+                delay(500)
+                if (primaryClipIsSensitive) {
+                    runCatching { ClipboardManagerCompat.clearPrimaryClip(clipboardManager) }
+                    return@launch
+                }
+                try {
+                    clipboardManager.setPrimaryClip(primaryClip)
+                } catch (e: Exception) {
+                    Log.i(TAG, "could not go back to old primary clip", e)
+                    val clip = clipboardDao?.getAll()?.firstOrNull { it.timeStamp == ClipboardManagerCompat.getClipTimestamp(primaryClip) }
+                    if (clip?.filename != null)
+                        clipboardManager.setPrimaryClip(ClipData(
+                            ClipDescription(clip.text, clip.mimeTypes?.toTypedArray()),
+                            ClipData.Item(clip.getContentUri(latinIME))
+                        ))
+                    else if (clip != null)
+                        clipboardManager.setPrimaryClip(ClipData(
+                            ClipDescription("", arrayOf("text/*")),
+                            ClipData.Item(clip.text)
+                        ))
+                }
+            } finally {
+                tempPrimaryClip = false
             }
         }
     }
@@ -586,16 +617,24 @@ class ClipboardHistoryManager(
         clipboardDao?.listener = listener
     }
 
-    private fun isClipSensitive(inputType: Int): Boolean {
-        ClipboardManagerCompat.getClipSensitivity(clipboardManager.primaryClip?.description)?.let { return it }
-        return InputTypeUtils.isPasswordInputType(inputType)
+    internal fun isClipSensitive(inputType: Int): Boolean {
+        val description = if (::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.primaryClip?.description }.getOrNull()
+        } else {
+            null
+        }
+        if (ClipboardManagerCompat.getClipSensitivity(description) == true) return true
+        return InputTypeUtils.isAnyPasswordInputType(inputType)
     }
 
     fun getClipboardSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
         clipboardSuggestionView = null
         activeSuggestedImageFingerprint = null
 
-        if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
+        val currentSettings = latinIME.mSettings.current ?: return null
+        if (!currentSettings.mSuggestClipboardContent) return null
+        if (currentSettings.mIncognitoModeEnabled) return null
+        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo)) return null
         if (dontShowCurrentSuggestion) return null
         if (parent == null) return null
 
@@ -603,10 +642,16 @@ class ClipboardHistoryManager(
         val now = System.currentTimeMillis()
 
         // Evaluate active primary clip first, then fall back to ephemeral MediaStore screenshot if fresh.
-        val clipData = if (::clipboardManager.isInitialized) {
+        val rawClipData = if (::clipboardManager.isInitialized) {
             runCatching { clipboardManager.primaryClip }.getOrNull()
         } else {
             null
+        }
+        // Suppress sensitive clips from suggestion pills completely (never reveal secret length or 1-tap paste into normal fields).
+        val clipData = if (ClipboardManagerCompat.getClipSensitivity(rawClipData?.description) == true) {
+            null
+        } else {
+            rawClipData
         }
         val clipItem = if (clipData != null && clipData.itemCount > 0) clipData.getItemAt(0) else null
         val clipUri = clipItem?.uri
@@ -689,7 +734,7 @@ class ClipboardHistoryManager(
             if (trimmed.isEmpty()) return null
             val shortenedContent = trimmed.take(200) // for display only
             KeyboardTypeface.applyToTextView(textView)
-            textView.text = if (isClipSensitive(inputType)) "*".repeat(shortenedContent.length) else shortenedContent
+            textView.text = if (isClipSensitive(inputType)) SENSITIVE_CLIP_MASK else shortenedContent
         }
 
         val onClickListener = View.OnClickListener {
@@ -779,7 +824,7 @@ class ClipboardHistoryManager(
 
             observerHandler.post {
                 val ic = latinIME.currentInputConnection
-                if (ic != null) {
+                val committed = if (ic != null) {
                     runCatching { latinIME.mInputLogic.finishComposingTextForExternalEdit() }
                     runCatching {
                         InputConnectionCompat.commitContent(
@@ -789,7 +834,12 @@ class ClipboardHistoryManager(
                             InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
                             null,
                         )
-                    }
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!committed) {
+                    runCatching { stagedFile.delete() }
                 }
             }
 
@@ -803,27 +853,34 @@ class ClipboardHistoryManager(
         job.invokeOnCompletion { pendingStagingJobs.remove(job) }
     }
 
-    private fun copyImageToEphemeralCache(sourceUri: Uri, mimeType: String): Pair<File, String>? {
+    internal fun copyImageToEphemeralCache(sourceUri: Uri, mimeType: String): Pair<File, String>? {
+        val normalizedMime = mimeType.trim().lowercase(Locale.ROOT)
+        if (!normalizedMime.startsWith("image/")) return null
         val dir = ephemeralPasteDir(latinIME)
         if (!dir.exists() && !dir.mkdirs()) return null
         val ext = MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(mimeType)
-            ?.takeIf { it.isNotBlank() }
+            .getExtensionFromMimeType(normalizedMime)
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { SAFE_EPHEMERAL_EXT_REGEX.matches(it) }
             ?: "png"
-        val tempFile = File(dir, "ephemeral_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$ext")
+        val tempFile = File(dir, "ephemeral_${System.currentTimeMillis()}_${UUID.randomUUID()}.$ext")
+        val canonicalDir = runCatching { dir.canonicalFile }.getOrNull() ?: return null
+        val canonicalTarget = runCatching { tempFile.canonicalFile }.getOrNull() ?: return null
+        if (canonicalTarget.parentFile != canonicalDir) return null
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
             val opened = latinIME.contentResolver.openInputStream(sourceUri) ?: return null
             opened.use { input ->
-                FileOutputStream(tempFile).use { output ->
+                FileOutputStream(canonicalTarget).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         totalBytes += read
                         if (totalBytes > MAX_EPHEMERAL_IMAGE_BYTES) {
-                            tempFile.delete()
+                            canonicalTarget.delete()
                             return null
                         }
                         digest.update(buffer, 0, read)
@@ -832,14 +889,14 @@ class ClipboardHistoryManager(
                 }
             }
             if (totalBytes <= 0L) {
-                tempFile.delete()
+                canonicalTarget.delete()
                 return null
             }
             val hexHash = digest.digest().joinToString("") { "%02x".format(it) }
-            tempFile to hexHash
+            canonicalTarget to hexHash
         } catch (e: Exception) {
             Log.w(TAG, "Failed staging ephemeral screenshot on tap", e)
-            tempFile.delete()
+            canonicalTarget.delete()
             null
         }
     }
@@ -951,6 +1008,8 @@ class ClipboardHistoryManager(
         private const val IMAGE_FLUSH_RECHECK_MS = 350L
         private const val MAX_FINGERPRINT_HISTORY = 64
         private const val MIN_VALID_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
+        private const val SENSITIVE_CLIP_MASK = "••••••"
+        private val SAFE_EPHEMERAL_EXT_REGEX = Regex("^[a-z0-9]{1,8}$")
 
         internal fun resetSuggestionDismissedForTest() {
             dontShowCurrentSuggestion = false
@@ -1003,16 +1062,24 @@ class ClipboardHistoryManager(
             }
         }
 
-        private fun maySaveFromUri(uri: Uri?, context: Context): Boolean {
-            val maxSize = context.prefs().getInt(Settings.PREF_CLIPBOARD_FILES_SIZE_LIMIT, Defaults.PREF_CLIPBOARD_FILES_SIZE_LIMIT)
+        private fun maySaveFromUri(uri: Uri?, description: ClipDescription?, context: Context): Boolean {
+            val maxSize = context.prefs()
+                .getInt(Settings.PREF_CLIPBOARD_FILES_SIZE_LIMIT, Defaults.PREF_CLIPBOARD_FILES_SIZE_LIMIT)
+                .coerceAtLeast(1)
+            val maxBytes = maxSize * 1_000_000L
             val saveUriData = context.prefs().getBoolean(Settings.PREF_CLIPBOARD_USE_FILES, Defaults.PREF_CLIPBOARD_USE_FILES)
             if (uri == null || !saveUriData) return false
+            if (ClipboardDao.resolveSafeImageMimeAndExtension(description) == null) return false
             try {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null).use {
-                    if (it?.moveToFirst() != true) return false
-                    val size = it.getLong(0)
-                    return size <= maxSize * 1000000 // maxSize is megabytes
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null).use { cursor ->
+                    if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                        val size = cursor.getLong(0)
+                        if (size > maxBytes) return false
+                    }
                 }
+                // Even if OpenableColumns.SIZE is null/0/unavailable, ClipboardDao.addClipUri enforces
+                // the real maxBytes cap during streaming copy.
+                return true
             } catch (e: Exception) {
                 Log.w(TAG, "error checking clip size", e) // happens with SecurityException: Permission Denial
                 return false

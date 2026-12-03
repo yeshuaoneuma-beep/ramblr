@@ -6,8 +6,10 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.os.Build;
+import android.os.PersistableBundle;
 
 public class ClipboardManagerCompat {
+    private static final String EXTRA_IS_SENSITIVE_LEGACY = "android.content.extra.IS_SENSITIVE";
 
     public static void clearPrimaryClip(ClipboardManager cm) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -37,10 +39,22 @@ public class ClipboardManagerCompat {
         return System.currentTimeMillis();
     }
 
+    private static boolean isSensitiveExtra(final PersistableBundle extras, final String key) {
+        return extras.getBoolean(key, false) || extras.getInt(key, 0) == 1;
+    }
+
     public static Boolean getClipSensitivity(final ClipDescription cd) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            return cd != null && cd.getExtras() != null && cd.getExtras().getBoolean("android.content.extra.IS_SENSITIVE");
+        if (cd == null) {
+            return false;
         }
-        return null; // can't determine
+        final PersistableBundle extras = cd.getExtras();
+        if (extras == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && isSensitiveExtra(extras, ClipDescription.EXTRA_IS_SENSITIVE)) {
+            return true;
+        }
+        return isSensitiveExtra(extras, EXTRA_IS_SENSITIVE_LEGACY);
     }
 }

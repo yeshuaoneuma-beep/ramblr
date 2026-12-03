@@ -58,12 +58,25 @@ public class FileUtils {
      *  still effectively blocking, as we only use small files which are mostly stored locally
      */
     public static void copyContentUriToNewFile(final Uri uri, final Context context, final File outfile) throws IOException {
+        copyContentUriToNewFile(uri, context, outfile, Long.MAX_VALUE);
+    }
+
+    /**
+     * Copies a content URI stream to [outfile] on a background thread while enforcing [maxBytes]
+     * during streaming so untrusted or missing OpenableColumns.SIZE metadata cannot bypass the cap.
+     */
+    public static void copyContentUriToNewFile(final Uri uri, final Context context, final File outfile, final long maxBytes) throws IOException {
         final boolean[] allOk = new boolean[] { true };
         final CountDownLatch wait = new CountDownLatch(1);
         ExecutorUtils.getBackgroundExecutor(ExecutorUtils.KEYBOARD).execute(() -> {
-            try {
-                copyStreamToNewFile(context.getContentResolver().openInputStream(uri), outfile);
-            } catch (IOException e) {
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    allOk[0] = false;
+                    return;
+                }
+                copyStreamToNewFile(in, outfile, maxBytes);
+            } catch (IOException | SecurityException e) {
+                outfile.delete();
                 allOk[0] = false;
             } finally {
                 wait.countDown();
@@ -72,26 +85,49 @@ public class FileUtils {
         try {
             wait.await();
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            outfile.delete();
             allOk[0] = false;
         }
-        if (!allOk[0])
+        if (!allOk[0]) {
+            outfile.delete();
             throw new IOException("could not copy from uri");
+        }
     }
 
     public static void copyStreamToNewFile(final InputStream in, final File outfile) throws IOException {
+        copyStreamToNewFile(in, outfile, Long.MAX_VALUE);
+    }
+
+    public static void copyStreamToNewFile(final InputStream in, final File outfile, final long maxBytes) throws IOException {
+        if (in == null) {
+            throw new IOException("input stream is null");
+        }
         File parentFile = outfile.getParentFile();
         if (parentFile == null || (!parentFile.exists() && !parentFile.mkdirs())) {
             throw new IOException("could not create parent folder");
         }
-        FileOutputStream out = new FileOutputStream(outfile);
-        copyStreamToOtherStream(in, out);
-        out.close();
+        try (FileOutputStream out = new FileOutputStream(outfile)) {
+            copyStreamToOtherStream(in, out, maxBytes);
+        } catch (IOException e) {
+            outfile.delete();
+            throw e;
+        }
     }
 
     public static void copyStreamToOtherStream(final InputStream in, final OutputStream out) throws IOException {
-        byte[] buf = new byte[1024];
+        copyStreamToOtherStream(in, out, Long.MAX_VALUE);
+    }
+
+    public static void copyStreamToOtherStream(final InputStream in, final OutputStream out, final long maxBytes) throws IOException {
+        byte[] buf = new byte[8192];
         int len;
+        long total = 0L;
         while ((len = in.read(buf)) > 0) {
+            total += len;
+            if (maxBytes > 0L && total > maxBytes) {
+                throw new IOException("stream exceeds maximum allowed size");
+            }
             out.write(buf, 0, len);
         }
         out.flush();

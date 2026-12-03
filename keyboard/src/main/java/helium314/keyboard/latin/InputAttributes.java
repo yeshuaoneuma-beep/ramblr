@@ -14,6 +14,7 @@ import helium314.keyboard.latin.common.StringUtilsKt;
 import helium314.keyboard.compat.AppWorkarounds;
 import helium314.keyboard.latin.utils.Log;
 import helium314.keyboard.latin.utils.InputTypeUtils;
+import com.yeshua.rhemacadence.keyboard.KeyboardSensitiveFieldGuard;
 import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry;
 
 import java.util.ArrayList;
@@ -39,6 +40,7 @@ public final class InputAttributes {
     final public boolean mShouldInsertSpacesAutomatically;
     final public boolean mShouldShowVoiceInputKey;
     final public boolean mNoLearning;
+    final public boolean mIsSensitiveField;
     /**
      * Whether the floating gesture preview should be disabled. If true, this should override the
      * corresponding keyboard settings preference, always suppressing the floating preview text.
@@ -59,6 +61,7 @@ public final class InputAttributes {
         final int inputClass = mInputType & InputType.TYPE_MASK_CLASS;
         mIsPasswordField = InputTypeUtils.isPasswordInputType(mInputType)
                 || InputTypeUtils.isVisiblePasswordInputType(mInputType);
+        mIsSensitiveField = editorInfo != null && KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo);
         final boolean noPersonalizedLearning = editorInfo != null
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && (editorInfo.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
@@ -85,7 +88,7 @@ public final class InputAttributes {
             mShouldShowVoiceInputKey = false;
             mDisableGestureFloatingPreviewText = false;
             mIsGeneralTextInput = false;
-            mNoLearning = noPersonalizedLearning || mIsPasswordField;
+            mNoLearning = noPersonalizedLearning || mIsPasswordField || mIsSensitiveField;
             return;
         }
 
@@ -145,7 +148,11 @@ public final class InputAttributes {
                 && InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD != variation;
 
 
-        mNoLearning = noPersonalizedLearning || mIsPasswordField;
+        mNoLearning = noPersonalizedLearning || mIsPasswordField || mIsSensitiveField;
+    }
+
+    public EditorInfo getEditorInfo() {
+        return mEditorInfo;
     }
 
     public boolean isTypeNull() {
@@ -153,8 +160,11 @@ public final class InputAttributes {
     }
 
     public boolean isSameInputType(final EditorInfo editorInfo) {
-        return editorInfo.inputType == mInputType && mEditorInfo != null
-                && (mEditorInfo.imeOptions & EditorInfo.IME_FLAG_FORCE_ASCII) == (editorInfo.imeOptions & EditorInfo.IME_FLAG_FORCE_ASCII);
+        if (editorInfo == null || mEditorInfo == null) return false;
+        return editorInfo.inputType == mInputType
+                && (mEditorInfo.imeOptions & EditorInfo.IME_FLAG_FORCE_ASCII) == (editorInfo.imeOptions & EditorInfo.IME_FLAG_FORCE_ASCII)
+                && (mEditorInfo.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == (editorInfo.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+                && mIsSensitiveField == KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo);
     }
 
     private boolean hasNoMicrophoneKeyOption() {

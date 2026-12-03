@@ -626,12 +626,13 @@ public class LatinIME extends InputMethodService implements
 
         final IntentFilter newDictFilter = new IntentFilter();
         newDictFilter.addAction(DictionaryPackConstants.NEW_DICTIONARY_INTENT_ACTION);
-        // RECEIVER_EXPORTED is necessary because apparently Android 15 (and others?) don't recognize if the sender and receiver are the same app, see https://github.com/HeliBorg/HeliBoard/pull/1756
-        ContextCompat.registerReceiver(this, mDictionaryPackInstallReceiver, newDictFilter, ContextCompat.RECEIVER_EXPORTED);
+        ContextCompat.registerReceiver(this, mDictionaryPackInstallReceiver, newDictFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
 
-        final IntentFilter dictDumpFilter = new IntentFilter();
-        dictDumpFilter.addAction(DictionaryDumpBroadcastReceiver.DICTIONARY_DUMP_INTENT_ACTION);
-        ContextCompat.registerReceiver(this, mDictionaryDumpBroadcastReceiver, dictDumpFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (BuildConfig.DEBUG) {
+            final IntentFilter dictDumpFilter = new IntentFilter();
+            dictDumpFilter.addAction(DictionaryDumpBroadcastReceiver.DICTIONARY_DUMP_INTENT_ACTION);
+            ContextCompat.registerReceiver(this, mDictionaryDumpBroadcastReceiver, dictDumpFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        }
 
         StatsUtils.onCreate(mSettings.getCurrent(), mRichImm);
     }
@@ -784,7 +785,9 @@ public class LatinIME extends InputMethodService implements
             foldableObserver.unregister(this);
         unregisterReceiver(mRingerModeChangeReceiver);
         unregisterReceiver(mDictionaryPackInstallReceiver);
-        unregisterReceiver(mDictionaryDumpBroadcastReceiver);
+        if (BuildConfig.DEBUG) {
+            unregisterReceiver(mDictionaryDumpBroadcastReceiver);
+        }
         mStatsUtilsManager.onDestroy(this /* context */);
         super.onDestroy();
         mHandler.removeCallbacksAndMessages(null);
@@ -996,8 +999,8 @@ public class LatinIME extends InputMethodService implements
             }
             return;
         }
-        Log.i(TAG, (restarting ? "Res" : "S") +"tarting input. Cursor position = " + editorInfo.initialSelStart + "," + editorInfo.initialSelEnd);
         if (DebugFlags.DEBUG_ENABLED) {
+            Log.d(TAG, (restarting ? "Res" : "S") + "tarting input.");
             EditorInfoCompatUtils.INSTANCE.debugLog(editorInfo, TAG);
         }
 
@@ -1131,6 +1134,7 @@ public class LatinIME extends InputMethodService implements
         super.onWindowHidden();
         Log.i(TAG, "onWindowHidden");
         mAiPolishController.onLifecycleSessionReset();
+        mClipboardHistoryManager.onWindowHidden();
         if (hasSuggestionStripView()) {
             mSuggestionStripView.dismissInlineRemovalBar();
         }

@@ -1,6 +1,7 @@
 package helium314.keyboard.latin.utils
 
 import android.os.Build
+import helium314.keyboard.latin.BuildConfig
 import java.time.LocalDateTime
 import java.util.Date
 
@@ -54,18 +55,21 @@ object Log {
 
     @JvmStatic
     fun d(tag: String?, message: String, e: Throwable?) {
+        if (!BuildConfig.DEBUG) return
         log(LogLine('D', tag, "$message\n${e?.stackTraceToString()}"))
         android.util.Log.d(tag, message, e)
     }
 
     @JvmStatic
     fun d(tag: String?, message: String) {
+        if (!BuildConfig.DEBUG) return
         log(LogLine('D', tag, message))
         android.util.Log.d(tag, message)
     }
 
     @JvmStatic
     fun v(tag: String?, message: String) {
+        if (!BuildConfig.DEBUG) return
         log(LogLine('V', tag, message))
         android.util.Log.v(tag, message)
     }

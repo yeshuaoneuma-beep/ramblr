@@ -46,7 +46,7 @@ public final class EmojiAltPhysicalKeyDetector {
 
         public void onKeyDown(@NonNull final KeyEvent keyEvent) {
             if (DEBUG) {
-                Log.d(TAG, "EmojiHotKeys.onKeyDown() - " + mName + " - considering " + keyEvent);
+                Log.d(TAG, "EmojiHotKeys.onKeyDown() - " + mName + " - considering action=" + keyEvent.getAction());
             }
 
             final Pair<Integer, Integer> key =
@@ -67,7 +67,7 @@ public final class EmojiAltPhysicalKeyDetector {
 
         public void onKeyUp(@NonNull final KeyEvent keyEvent) {
             if (DEBUG) {
-                Log.d(TAG, "EmojiHotKeys.onKeyUp() - " + mName + " - considering " + keyEvent);
+                Log.d(TAG, "EmojiHotKeys.onKeyUp() - " + mName + " - considering action=" + keyEvent.getAction());
             }
 
             final int keyCode = keyEvent.getKeyCode();
@@ -137,7 +137,7 @@ public final class EmojiAltPhysicalKeyDetector {
 
     public void onKeyDown(@NonNull final KeyEvent keyEvent) {
         if (DEBUG) {
-            Log.d(TAG, "onKeyDown(): " + keyEvent);
+            Log.d(TAG, "onKeyDown(): action=" + keyEvent.getAction());
         }
 
         if (shouldProcessEvent(keyEvent)) {
@@ -149,7 +149,7 @@ public final class EmojiAltPhysicalKeyDetector {
 
     public void onKeyUp(@NonNull final KeyEvent keyEvent) {
         if (DEBUG) {
-            Log.d(TAG, "onKeyUp(): " + keyEvent);
+            Log.d(TAG, "onKeyUp(): action=" + keyEvent.getAction());
         }
 
         if (shouldProcessEvent(keyEvent)) {
