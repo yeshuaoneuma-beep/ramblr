@@ -32,51 +32,13 @@
     <string name="tile_subtitle_transcribing">Transcribing… tap to cancel</string>
     <string name="tile_subtitle_service_disabled">Tap to enable accessibility service</string>
     <string name="tile_subtitle_service_turned_off">Turned off — tap to turn back on</string>
-    <string name="ime_name">Rhema Cadence Voice</string>
-    <string name="ime_status_idle">Ready to dictate</string>
-    <string name="ime_status_recording">Recording… tap mic to stop</string>
-    <string name="ime_status_recording_countdown">Recording… %1$s left</string>
-    <string name="ime_status_transcribing">Transcribing…</string>
-    <string name="ime_status_cleaning">Cleaning up…</string>
-    <string name="ime_status_error">Couldn’t complete dictation</string>
-    <string name="ime_status_secure_field">Voice input unavailable in secure fields</string>
-    <string name="ime_partial_hint">Your partial transcript appears here</string>
-    <string name="ime_mic_start">Start Rhema Cadence dictation</string>
-    <string name="ime_mic_stop">Stop recording and transcribe</string>
-    <string name="ime_switch_keyboard">Switch keyboard</string>
-    <string name="ime_open_settings">Open Rhema Cadence settings</string>
-    <!-- #312: cleanup-style picker + quick edit keys on the voice keyboard -->
-    <string name="ime_style_chip_off">Cleanup off</string>
-    <string name="ime_style_chip_desc">Cleanup style: %1$s. Tap to change</string>
-    <string name="ime_style_chip_off_desc">Cleanup is off. Tap to choose a style</string>
-    <string name="ime_style_chip_busy_desc">Cleanup style: %1$s. Can be changed when dictation finishes</string>
-    <string name="ime_style_picker_title">Cleanup style</string>
-    <string name="ime_style_picker_close">Close style picker</string>
-    <string name="ime_style_cleanup_on">Cleanup: On</string>
-    <string name="ime_style_cleanup_off">Cleanup: Off</string>
-    <string name="ime_style_cleanup_on_hint">Tap to turn cleanup off</string>
-    <string name="ime_style_cleanup_off_hint">Tap to turn cleanup on</string>
-    <string name="ime_style_selected_desc">%1$s, selected</string>
-    <string name="ime_style_changed">Style: %1$s</string>
-    <string name="ime_style_changed_needs_settings">Style: %1$s (enable cleanup in Settings)</string>
-    <string name="ime_cleanup_now_on">Cleanup on</string>
-    <string name="ime_cleanup_now_off">Cleanup off</string>
-    <string name="ime_cleanup_needs_settings">Enable cleanup once in Rhema Cadence settings first</string>
-    <!-- Keyboard translation (from #318): lives in the style picker, applies to the next dictation -->
-    <string name="ime_style_chip_translate">→ %1$s · %2$s</string>
-    <string name="ime_style_chip_translate_desc">Translating to %1$s. Cleanup style: %2$s. Tap to change</string>
-    <string name="ime_style_chip_translate_off_desc">Translating to %1$s. Cleanup is off. Tap to change</string>
-    <string name="ime_style_chip_translate_busy_desc">Translating to %1$s. Cleanup style: %2$s. Can be changed when dictation finishes</string>
-    <string name="ime_translate_label">Translate to</string>
+    <!-- Translation strings shared with WhisperAccessibilityService / KeyboardTranslation / ProcessTextActivity -->
     <string name="ime_translate_original">Original</string>
     <string name="ime_translate_original_desc">Original language, no translation</string>
-    <string name="ime_translate_languages_chip">Languages…</string>
-    <string name="ime_translate_languages_desc">Choose which languages appear here, in Rhema Cadence settings</string>
     <string name="ime_translate_selected_desc">Translate to %1$s, selected</string>
     <string name="ime_translate_choice_desc">Translate to %1$s</string>
     <string name="ime_translate_changed">Translating to %1$s</string>
     <string name="ime_translate_changed_off">Translation off</string>
-    <string name="ime_translate_cloud_notice">Translation needs a cloud AI provider with a key. Until one is set up, dictation is inserted untranslated.</string>
     <string name="ime_translate_unavailable_consent">Not translated: allow sending text to the cloud first (open the style picker and choose the language again)</string>
     <string name="ime_translate_unavailable_cloud">Not translated: translation needs a cloud AI provider with a key (Rhema Cadence settings, Cleanup)</string>
     <!-- Floating icon (ring) wording: the ring has no panel, so these point at where to fix it -->
@@ -99,17 +61,11 @@
     <string name="ring_translate_menu_busy">Translate to — available when dictation finishes</string>
     <string name="ring_translate_menu_none">Choose the languages under Settings > Cleanup &amp; styles > Translation languages</string>
     <string name="ring_translate_badge_desc">Translating to %1$s</string>
-    <string name="ime_translate_failed">Translation failed — inserted untranslated text</string>
     <string name="ime_translate_consent_title">Send text to %1$s?</string>
-    <string name="ime_translate_consent_body">Your speech is recognized on this phone. Translation sends the recognized text to %1$s. Rhema Cadence asks only once.</string>
     <string name="process_text_translate_consent_body">Translating sends the selected text to %1$s. Rhema Cadence asks only once.</string>
     <string name="ime_translate_consent_allow">Allow</string>
     <string name="ime_translate_consent_decline">Not now</string>
-    <!-- Voice keyboard / translation settings (from #318) -->
-    <string name="keyboard_theme_title">Keyboard theme</string>
-    <string name="keyboard_theme_system">Match system</string>
-    <string name="keyboard_theme_light">Light</string>
-    <string name="keyboard_theme_dark">Dark</string>
+    <!-- Translation settings (from #318) -->
     <string name="keyboard_translation_languages_title">Translation languages</string>
     <string name="keyboard_translation_languages_none">None yet. Choose the languages offered under Translate to</string>
     <string name="translation_section_title">Translation</string>
@@ -117,16 +73,6 @@
     <string name="keyboard_translation_languages_dialog">Translate into</string>
     <string name="keyboard_translation_languages_save">Save</string>
     <string name="keyboard_cancel">Cancel</string>
-    <string name="ime_key_backspace">Backspace</string>
-    <string name="ime_key_space">Space</string>
-    <string name="ime_key_enter_newline">New line</string>
-    <string name="ime_key_enter_generic">Enter</string>
-    <string name="ime_key_enter_go">Go</string>
-    <string name="ime_key_enter_search">Search</string>
-    <string name="ime_key_enter_send">Send</string>
-    <string name="ime_key_enter_done">Done</string>
-    <string name="ime_key_enter_next">Next field</string>
-    <string name="ime_key_enter_previous">Previous field</string>
 
     <!-- #285: audio-file transcription and record-now/transcribe-later. -->
     <string name="audio_share_label">Transcribe with Rhema Cadence</string>

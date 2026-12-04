@@ -24,10 +24,4 @@
     <color name="popup_surface">#141418</color>
     <color name="popup_border">#26262C</color>
     <color name="badge_unread_red">#EF532A</color>
-
-    <!-- See values/colors.xml. The light disabled grey is brighter than a dark surface, so it
-         would read as an active control at night; the recording red is lifted for the same
-         reason, keeping the danger cue visible without glowing. -->
-    <color name="ime_mic_recording">#E5484D</color>
-    <color name="ime_mic_disabled">#3A3F46</color>
 </resources>

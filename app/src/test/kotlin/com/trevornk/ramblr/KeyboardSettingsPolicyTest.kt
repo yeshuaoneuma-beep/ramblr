@@ -68,7 +68,7 @@ class KeyboardSettingsPolicyTest {
         RhemaLatinIME.clearPendingResizeMode()
         RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
         RhemaLatinIME.setSizePreviewLiftListener(null)
-        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(app))
+        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app)))
     }
 
     @After
@@ -79,7 +79,7 @@ class KeyboardSettingsPolicyTest {
         RhemaLatinIME.clearPendingResizeMode()
         RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
         RhemaLatinIME.setSizePreviewLiftListener(null)
-        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(app))
+        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app)))
     }
 
     private fun repoRoot(): File = generateSequence(
@@ -600,9 +600,9 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `RhemaKeyboardBridgeStub targets KeyboardSettingsActivity while preserving engine status cache`() {
-        val stub = RhemaKeyboardBridgeStub(app)
-        RhemaKeyboardBridgeRegistry.register(stub)
+    fun `RhemaKeyboardHostBridge targets KeyboardSettingsActivity while preserving engine status cache`() {
+        val bridge = RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app))
+        RhemaKeyboardBridgeRegistry.register(bridge)
 
         val status = KeyboardEngineStatus.UNINITIALIZED.copy(
             jniLoaded = true,
@@ -611,11 +611,11 @@ class KeyboardSettingsPolicyTest {
             mainDictStatus = MainDictStatus.LOADED,
             updatedAtMs = 999L,
         )
-        stub.onEngineStatusUpdated(status)
-        assertEquals(status, stub.getLatestEngineStatus())
-        assertEquals(status, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        bridge.onEngineStatusUpdated(status)
+        assertEquals(status, bridge.getLatestEngineStatus())
+        assertEquals(status, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
 
-        stub.onOpenKeyboardSettings()
+        bridge.onOpenKeyboardSettings()
         val started = shadowOf(app).nextStartedActivity
         assertNotNull(started)
         assertEquals(KeyboardSettingsActivity::class.java.name, started.component?.className)

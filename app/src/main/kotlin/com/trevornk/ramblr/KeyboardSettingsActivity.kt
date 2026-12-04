@@ -36,6 +36,7 @@ import com.yeshua.rhemacadence.keyboard.OneUiKeyboardPalettes
 import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
+import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
 import com.yeshua.rhemacadence.keyboard.ScreenshotPermissionHelper
@@ -704,12 +705,12 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
         val engineRow = KeyboardSettingsPickers.buildEngineStatusRow(
             context = this,
-            status = RhemaKeyboardBridgeStub.getCurrentEngineStatus(),
+            status = RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus(),
         ) {
             showManagedDialog(
                 KeyboardSettingsPickers.showEngineStatusDialog(
                     this@KeyboardSettingsActivity,
-                    RhemaKeyboardBridgeStub.getCurrentEngineStatus(),
+                    RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus(),
                 ),
             )
         }

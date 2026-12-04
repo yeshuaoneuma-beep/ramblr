@@ -124,7 +124,7 @@ internal class ImeDestinationGuard {
     }
 }
 
-/** Runtime listener + lifecycle adapter used by RamblrImeService. */
+/** Runtime listener + lifecycle adapter for IME dictation panels. */
 internal class ImePanelController(
     private val runtime: ImeRuntimeControl,
     private val renderState: (ImeUiState) -> Unit,

@@ -956,7 +956,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
     }
 
     // #245: the accessibility/floating-icon host now reaches the same merged cloud-live seam
-    // the IME host has used since #233 Phase 1 (RamblrImeService.kt). CloudLiveWiring.factoryOrNull
+    // the IME host has used since #233 Phase 1. CloudLiveWiring.factoryOrNull
     // returns null unless the user opted into Cloud Live, chose cloud transcription, and has a
     // configured Gemini credential -- so this is a no-op, byte-for-byte-identical construction for
     // every shipped/default configuration, exactly as it was for the IME host at merge time.
@@ -967,7 +967,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
     // (CloudLiveWiring.factoryOrNull reads SharedPreferences off it) would crash before the
     // service ever reaches onServiceConnected(). Deferring construction to first access is safe
     // because every real access (onTap()/callbacks, and onServiceConnected() itself) runs after
-    // the service is fully attached and connected -- the same safe timing RamblrImeService gets
+    // the service is fully attached and connected -- the same safe timing the IME host gets
     // for free because ensureRuntime() is called from its own post-attach lifecycle methods.
     //
     // The DictationRuntime itself is still created lazily, once, and kept for the process

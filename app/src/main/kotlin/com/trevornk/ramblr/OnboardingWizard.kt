@@ -1,6 +1,24 @@
 package com.trevornk.ramblr
 
-enum class OnboardingSetupMode { FLOATING_BUTTON, VOICE_KEYBOARD }
+/**
+ * User's chosen first-run dictation entry point.
+ *
+ * [VOICE_KEYBOARD] is kept with its original enum name so existing installs that persisted
+ * `"VOICE_KEYBOARD"` in `"onboarding_setup_mode"` continue working seamlessly for the unified
+ * Rhema Cadence keyboard without forcing re-onboarding.
+ */
+enum class OnboardingSetupMode {
+    FLOATING_BUTTON,
+    VOICE_KEYBOARD;
+
+    companion object {
+        fun fromStored(raw: String?): OnboardingSetupMode? = when (raw) {
+            "FLOATING_BUTTON" -> FLOATING_BUTTON
+            "VOICE_KEYBOARD", "KEYBOARD" -> VOICE_KEYBOARD
+            else -> null
+        }
+    }
+}
 
 /**
  * Decision logic for the first-run wizard from #6. Gated on two independent signals so a

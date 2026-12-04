@@ -49,14 +49,14 @@ class InvocationActivity : BaseSettingsActivity() {
     private lateinit var advancedTierRowSub: TextView
     private lateinit var voiceKeyboardSectionSub: TextView
     private lateinit var voiceKeyboardRowSub: TextView
-    private lateinit var keyboardThemeRowSub: TextView
+    private lateinit var keyboardSettingsRowSub: TextView
 
     /** The two screens this activity's rows are split across (see [EXTRA_SECTION]), as with
      *  BehaviorActivity: every row is built and refreshed on every launch, only the requested
      *  section is attached. No section shows both, under the old "Ways to start dictation". */
     enum class Section(val title: String) {
         SHORTCUTS("Other ways to start"),
-        KEYBOARD("Voice keyboard"),
+        KEYBOARD("Rhema Cadence keyboard"),
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,7 +97,7 @@ class InvocationActivity : BaseSettingsActivity() {
         // run simultaneously on a real device. Putting it in the exclusive selector would
         // encode a mutual exclusivity that does not exist. Since the settings regroup it is
         // also its own screen from the main list.
-        if (shown == null) keyboard.addView(sectionHeader("Voice keyboard"))
+        if (shown == null) keyboard.addView(sectionHeader("Rhema Cadence keyboard"))
         voiceKeyboardSectionSub = explainer("Checking...")
         keyboard.addView(voiceKeyboardSectionSub)
 
@@ -107,11 +107,11 @@ class InvocationActivity : BaseSettingsActivity() {
         voiceKeyboardRowSub = voiceKeyboardRow.findViewWithTag("subtitle")
         keyboard.addView(voiceKeyboardRow)
 
-        val keyboardThemeRow = settingsRow(getString(R.string.keyboard_theme_title), getString(KeyboardTheme.current(this).titleRes)) {
-            promptKeyboardTheme()
+        val keyboardSettingsRow = settingsRow("Keyboard settings", KeyboardSettingsActivity.mainRowSubtitle(this)) {
+            startActivity(Intent(this, KeyboardSettingsActivity::class.java))
         }
-        keyboardThemeRowSub = keyboardThemeRow.findViewWithTag("subtitle")
-        keyboard.addView(keyboardThemeRow)
+        keyboardSettingsRowSub = keyboardSettingsRow.findViewWithTag("subtitle")
+        keyboard.addView(keyboardSettingsRow)
 
         // The floating ring's own on/off switch lives on the Floating icon screen.
         shortcuts.addView(sectionHeader("How to start dictation"))
@@ -221,44 +221,13 @@ class InvocationActivity : BaseSettingsActivity() {
         val keyboardStatus = voiceKeyboardStatus()
         voiceKeyboardSectionSub.text = invocationVoiceKeyboardSectionSubtitleText(keyboardStatus)
         voiceKeyboardRowSub.text = invocationVoiceKeyboardSubtitleText(keyboardStatus)
-        keyboardThemeRowSub.text = getString(KeyboardTheme.current(this).titleRes)
+        keyboardSettingsRowSub.text = KeyboardSettingsActivity.mainRowSubtitle(this)
     }
 
-    /** The voice keyboard follows the system's dark mode unless told otherwise; it picks the
-     *  change up the next time it opens. */
-    private fun promptKeyboardTheme() {
-        val themes = KeyboardTheme.entries
-        OneUiComponents.flatSingleChoiceDialog(
-            context = this,
-            title = getString(R.string.keyboard_theme_title),
-            items = themes.map { getString(it.titleRes) },
-            checkedIndex = themes.indexOf(KeyboardTheme.current(this)),
-            negativeLabel = getString(R.string.keyboard_cancel),
-        ) { which ->
-            KeyboardTheme.set(this, themes[which])
-            refresh()
-        }
-    }
+    // --- #238 keyboard availability -------------------------------------------------------
 
-    // --- #238 voice keyboard --------------------------------------------------------------
-
-    /**
-     * The keyboard's live OS state. Enablement comes from the InputMethodManager's enabled list
-     * and default-ness from Settings.Secure.DEFAULT_INPUT_METHOD, which is a component string
-     * that must be parsed rather than string-compared -- the OS may store either flatten form.
-     */
-    private fun voiceKeyboardStatus(): VoiceKeyboardStatus {
-        val manager = getSystemService(InputMethodManager::class.java)
-        val enabled = manager?.enabledInputMethodList?.any {
-            it.packageName == packageName && it.serviceName == RamblrImeService::class.java.name
-        } == true
-        val default = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        val isDefault = default != null && componentEquals(
-            default,
-            ComponentName(this, RamblrImeService::class.java).flattenToString(),
-        )
-        return resolveVoiceKeyboardStatus(isEnabled = enabled, isDefault = isDefault)
-    }
+    private fun voiceKeyboardStatus(): VoiceKeyboardStatus =
+        RhemaKeyboardAvailability.status(this)
 
     /**
      * Enabling an IME and choosing it as the default live on two different system screens, and
@@ -270,7 +239,7 @@ class InvocationActivity : BaseSettingsActivity() {
             VoiceKeyboardStatus.DISABLED -> Triple(
                 "Turn on the Rhema Cadence keyboard?",
                 "Android needs you to enable it yourself.\n\n" +
-                    "On the next screen, find \u201cRhema Cadence Voice\u201d in the on-screen keyboard " +
+                    "On the next screen, find \u201cRhema Cadence\u201d in the on-screen keyboard " +
                     "list and turn it on. Keep your usual keyboard enabled too \u2014 you can " +
                     "switch between them any time.\n\n" +
                     "The keyboard works alongside the floating icon or system controls; turning it " +
@@ -281,7 +250,7 @@ class InvocationActivity : BaseSettingsActivity() {
                 "Switch to the Rhema Cadence keyboard?",
                 "The Rhema Cadence keyboard is on, but another keyboard is still your default, " +
                     "so it won't open on its own.\n\n" +
-                    "Pick \u201cRhema Cadence Voice\u201d in the switcher to use it now. Your other " +
+                    "Pick \u201cRhema Cadence\u201d in the switcher to use it now. Your other " +
                     "keyboard stays enabled.",
                 "Show keyboard switcher",
             )

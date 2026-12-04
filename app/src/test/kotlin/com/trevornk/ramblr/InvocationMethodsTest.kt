@@ -746,20 +746,21 @@ class InvocationMethodsTest {
     }
 
     /**
-     * DEFAULT_INPUT_METHOD is a component string whose flatten form is the OS's choice, and a
-     * real device stores the SHORT form: a Pixel 10a reports
-     * "com.trevornk.ramblr/.RamblrImeService" while ComponentName.flattenToString() produces the
-     * long form. A plain string compare would report "not default" on the very device where the
-     * keyboard IS the default, so the comparison must normalize -- this pins the real value.
+     * DEFAULT_INPUT_METHOD is a component string whose flatten form is the OS's choice.
+     * The unified Rhema Cadence keyboard lives in `:keyboard` as
+     * `com.yeshua.rhemacadence.keyboard.RhemaLatinIME`, so component normalization must match it
+     * and must NOT treat the retired legacy IME component string as matching `RhemaLatinIME`.
      */
-    @Test fun `default ime comparison matches the short flatten form a real device stores`() {
-        val stored = "com.trevornk.ramblr/.RamblrImeService"
-        val flattened = "com.trevornk.ramblr/com.trevornk.ramblr.RamblrImeService"
-        assertTrue(componentEquals(stored, flattened))
+    @Test fun `default ime comparison matches RhemaLatinIME and rejects retired legacy IME`() {
+        val flattened = "com.trevornk.ramblr/com.yeshua.rhemacadence.keyboard.RhemaLatinIME"
+        assertTrue(componentEquals(flattened, flattened))
         assertEquals(
             VoiceKeyboardStatus.DEFAULT,
-            resolveVoiceKeyboardStatus(isEnabled = true, isDefault = componentEquals(stored, flattened)),
+            resolveVoiceKeyboardStatus(isEnabled = true, isDefault = componentEquals(flattened, flattened)),
         )
+        // Legacy retired IME component strings must not match RhemaLatinIME.
+        assertFalse(componentEquals("com.trevornk.ramblr/.RamblrImeService", flattened))
+        assertFalse(componentEquals("com.trevornk.ramblr/com.trevornk.ramblr.RamblrImeService", flattened))
         // A different IME being default must not read as ours.
         assertFalse(componentEquals(
             "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",

@@ -125,7 +125,7 @@ class SettingsRegroupInventoryTest {
             "Recent errors", "Share error log",
             "Redo setup walkthrough", "Transcribe an audio file", "Record a note",
             "Cloud", "Local", "Fastest", "Dictation language", "Local transcription threads",
-            "Canary language", "Translation languages", "Show the icon", "Keyboard theme",
+            "Canary language", "Translation languages", "Show the icon",
             "Auto-hide delay", "Peeked sliver size", "Silence threshold", "Icon size",
             "Border color", "Fill color (idle only)", "Microphone icon color",
             "Custom icon image", "Remove custom icon",

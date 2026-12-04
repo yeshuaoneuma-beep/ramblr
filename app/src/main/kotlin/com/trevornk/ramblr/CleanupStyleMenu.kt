@@ -6,8 +6,8 @@ import android.content.Context
  * Host-independent model + writes behind the cleanup-style menu (#312).
  *
  * Two surfaces let the user toggle cleanup on/off and pick a style without opening Settings: the
- * floating ring's long-press menu ([WhisperAccessibilityService]) and the Ramblr Voice keyboard's
- * style picker ([RamblrImeService]). Both go through this object so they read and write the SAME
+ * floating ring's long-press menu ([WhisperAccessibilityService]) and the keyboard host bridge.
+ * Both go through this object so they read and write the SAME
  * prefs (`use_post_processing`, `cleanup_style`, `post_processing_prompt`, the per-app memory) and
  * can never disagree. No pref key is defined here: each one is owned by the store it already
  * belonged to ([PostProcessingToggle], [PerAppPersonaStore], [QuickMenuPersonaStore]); the two

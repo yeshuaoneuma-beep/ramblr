@@ -14,7 +14,7 @@ internal interface DictationHostHandle {
 
 /**
  * Lightweight process-wide registry connecting both [WhisperAccessibilityService] and
- * [RamblrImeService] to [RamblrQsTileService] so Quick Settings reflects and routes active
+ * the `RhemaLatinIME` host bridge to [RamblrQsTileService] so Quick Settings reflects and routes active
  * RECORDING / TRANSCRIBING sessions regardless of which host started them.
  */
 internal object ActiveDictationHostRegistry {

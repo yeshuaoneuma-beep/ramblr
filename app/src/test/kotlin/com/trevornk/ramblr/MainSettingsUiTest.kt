@@ -60,9 +60,12 @@ class MainSettingsUiTest {
         open("Notifications").let {
             assertEquals(NotificationsActivity::class.java.name, it.component?.className)
         }
-        open("Voice keyboard").let {
+        open("Rhema Cadence keyboard").let {
             assertEquals(InvocationActivity::class.java.name, it.component?.className)
             assertEquals(InvocationActivity.Section.KEYBOARD.name, it.getStringExtra(InvocationActivity.EXTRA_SECTION))
+        }
+        open("Keyboard settings").let {
+            assertEquals(KeyboardSettingsActivity::class.java.name, it.component?.className)
         }
         open("Other ways to start").let {
             assertEquals(InvocationActivity.Section.SHORTCUTS.name, it.getStringExtra(InvocationActivity.EXTRA_SECTION))
@@ -146,7 +149,7 @@ class MainSettingsUiTest {
             ),
             groups["Speech and text"],
         )
-        assertEquals(listOf("Floating icon", "Voice keyboard", "Other ways to start", "Recording"), groups["Starting dictation"])
+        assertEquals(listOf("Floating icon", "Rhema Cadence keyboard", "Other ways to start", "Recording"), groups["Starting dictation"])
         assertEquals(listOf("Notifications", "History", "Audio files"), groups["Your recordings"])
         assertEquals(listOf("Privacy", "Backup & restore"), groups["Privacy and data"])
         // "Updates" is github-flavor only, so assert the shared prefix.

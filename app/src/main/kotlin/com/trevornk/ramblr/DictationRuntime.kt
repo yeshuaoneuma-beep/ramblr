@@ -239,7 +239,7 @@ class DictationRuntime internal constructor(
      * Explicit internal seam: yields null in every shipped host until the user opts in, so this
      * slice changes no default or provider catalog. Deliberately a *provider* re-invoked at the
      * start of every [beginCloudLiveAttempt] rather than a resolved value captured once at
-     * construction time -- [WhisperAccessibilityService] and [RamblrImeService] can each keep a
+     * construction time -- [WhisperAccessibilityService] and the keyboard host bridge can each keep a
      * single [DictationRuntime] alive across many dictations (the accessibility host in
      * particular holds one for its whole process lifetime), and [CloudLiveWiring.factoryOrNull]
      * reads live preferences (opt-in toggle, cloud/local choice, Gemini credential). Resolving it

@@ -1,14 +1,12 @@
 package com.trevornk.ramblr
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -83,6 +81,7 @@ class MainActivity : BaseSettingsActivity() {
         // Ensure Voice-Keyboard-only users are migrated onto per-entry IDs and the shared API Keys Vault
         // even if WhisperAccessibilityService is never enabled.
         ProviderAccountMigration.runIfNeeded(this)
+        RhemaKeyboardAvailability.migrateLegacyPrefsIfNeeded(this)
         ApiKeyVaultMigration.runIfNeeded(this)
         KeyGateNormalizer.normalizeAndPersistIfChanged(this)
 
@@ -169,7 +168,7 @@ class MainActivity : BaseSettingsActivity() {
         floatingIconRowSub = floatingIconRow.findViewWithTag("subtitle")
         sections.addView(floatingIconRow)
 
-        val voiceKeyboardRow = settingsRow("Voice keyboard", "Checking...", icon = R.drawable.ic_settings_keyboard) {
+        val voiceKeyboardRow = settingsRow("Rhema Cadence keyboard", "Checking...", icon = R.drawable.ic_settings_keyboard) {
             startActivity(InvocationActivity.intent(this, InvocationActivity.Section.KEYBOARD))
         }
         voiceKeyboardRowSub = voiceKeyboardRow.findViewWithTag("subtitle")
@@ -427,12 +426,7 @@ class MainActivity : BaseSettingsActivity() {
         val imeEnabled = isVoiceKeyboardEnabled()
 
         setupRowSub.text = if (setupMode == OnboardingSetupMode.VOICE_KEYBOARD) {
-            when {
-                audio && imeEnabled -> "Permission and Rhema Cadence Voice enabled"
-                !audio && !imeEnabled -> "Audio permission and Rhema Cadence Voice needed"
-                !audio -> "Audio permission needed"
-                else -> "Rhema Cadence Voice needs enabling"
-            }
+            SetupActivity.keyboardSubtitle(hasAudio = audio, hasKeyboard = imeEnabled)
         } else {
             SetupActivity.subtitle(hasAudio = audio, hasAccessibility = acc)
         }
@@ -500,7 +494,7 @@ class MainActivity : BaseSettingsActivity() {
 
         statusSubtitle.text = when {
             !ready -> "Setup required — tap to finish setup"
-            setupMode == OnboardingSetupMode.VOICE_KEYBOARD -> "Ready — select Rhema Cadence Voice to dictate"
+            setupMode == OnboardingSetupMode.VOICE_KEYBOARD -> "Ready — select the Rhema Cadence keyboard to dictate"
             else -> "Ready — tap the overlay dot to dictate"
         }
         statusSubtitle.setTextColor(if (ready) attrColor(com.google.android.material.R.attr.colorPrimary) else attrColor(android.R.attr.textColorSecondary))
@@ -508,9 +502,8 @@ class MainActivity : BaseSettingsActivity() {
 
     private fun hasPerm(p: String) = ContextCompat.checkSelfPermission(this, p) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private fun onboardingSetupModeOrNull(): OnboardingSetupMode? = prefs()
-        .getString(KEY_ONBOARDING_SETUP_MODE, null)
-        ?.let { stored -> OnboardingSetupMode.entries.firstOrNull { it.name == stored } }
+    private fun onboardingSetupModeOrNull(): OnboardingSetupMode? =
+        OnboardingSetupMode.fromStored(prefs().getString(KEY_ONBOARDING_SETUP_MODE, null))
 
     private fun onboardingSetupMode(): OnboardingSetupMode =
         onboardingSetupModeOrNull() ?: OnboardingSetupMode.FLOATING_BUTTON
@@ -519,27 +512,11 @@ class MainActivity : BaseSettingsActivity() {
         prefs().edit().putString(KEY_ONBOARDING_SETUP_MODE, mode.name).apply()
     }
 
-    private fun isVoiceKeyboardEnabled(): Boolean {
-        val manager = getSystemService(InputMethodManager::class.java) ?: return false
-        return manager.enabledInputMethodList.any {
-            it.packageName == packageName && it.serviceName == RamblrImeService::class.java.name
-        }
-    }
+    private fun isVoiceKeyboardEnabled(): Boolean =
+        RhemaKeyboardAvailability.isEnabled(this)
 
-    /**
-     * The keyboard's live OS state (#238). Default-ness is compared with [componentEquals], not
-     * string equality: the OS stores DEFAULT_INPUT_METHOD in whichever flatten form it likes and
-     * a real device uses the short one, so a plain compare reports "not default" on the very
-     * device where it is.
-     */
-    private fun voiceKeyboardStatus(): VoiceKeyboardStatus {
-        val default = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        val isDefault = default != null && componentEquals(
-            default,
-            ComponentName(this, RamblrImeService::class.java).flattenToString(),
-        )
-        return resolveVoiceKeyboardStatus(isEnabled = isVoiceKeyboardEnabled(), isDefault = isDefault)
-    }
+    private fun voiceKeyboardStatus(): VoiceKeyboardStatus =
+        RhemaKeyboardAvailability.status(this)
 
     // --- #156 guard rail: "Ramblr was turned off by the system shortcut switch" banner ---
 
@@ -780,8 +757,8 @@ class MainActivity : BaseSettingsActivity() {
                 "Choose how you want to dictate:\n\n" +
                     "• Floating button — dictate over any app. This path uses Android Accessibility " +
                     "only to insert text after you tap Rhema Cadence's overlay.\n\n" +
-                    "• Voice keyboard — explicitly enable Rhema Cadence Voice as an Android input method " +
-                    "and dictate from its compact keyboard panel. This path does not require Accessibility.\n\n" +
+                    "• Rhema Cadence keyboard — explicitly enable the Rhema Cadence keyboard as an Android input method " +
+                    "with built-in voice dictation and AI tools. This path does not require Accessibility.\n\n" +
                     "Both paths need microphone access and use the same transcription settings."
             )
             .setCancelable(false)
@@ -790,7 +767,7 @@ class MainActivity : BaseSettingsActivity() {
                 dismissOnboarding()
                 advanceOnboarding()
             }
-            .setNegativeButton("Voice keyboard") { _, _ ->
+            .setNegativeButton("Rhema Cadence keyboard") { _, _ ->
                 selectOnboardingSetupMode(OnboardingSetupMode.VOICE_KEYBOARD)
                 dismissOnboarding()
                 advanceOnboarding()
@@ -901,11 +878,11 @@ class MainActivity : BaseSettingsActivity() {
 
     private fun showOnboardingVoiceKeyboardStep() {
         onboardingDialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Step 2 of 5: Enable Rhema Cadence Voice")
+            .setTitle("Step 2 of 5: Enable Rhema Cadence keyboard")
             .setMessage(
                 "Android controls which keyboards are enabled. On the next screen, enable " +
-                    "Rhema Cadence Voice, then return here. Rhema Cadence will not enable or select itself.\n\n" +
-                    "When you want to dictate, select Rhema Cadence Voice using Android's keyboard switch."
+                    "Rhema Cadence, then return here. Rhema Cadence will not enable or select itself.\n\n" +
+                    "When you want to dictate, select the Rhema Cadence keyboard using Android's keyboard switch."
             )
             .setCancelable(false)
             .setPositiveButton("Open Keyboard Settings") { _, _ ->
@@ -1276,7 +1253,7 @@ class MainActivity : BaseSettingsActivity() {
         val setupMode = onboardingSetupMode()
         val testField = EditText(this).apply {
             hint = if (setupMode == OnboardingSetupMode.VOICE_KEYBOARD) {
-                "Select Rhema Cadence Voice, then tap its mic to dictate a test phrase"
+                "Select the Rhema Cadence keyboard, then tap its mic to dictate a test phrase"
             } else {
                 "Tap here, then use the floating button to dictate a test phrase"
             }
@@ -1284,7 +1261,7 @@ class MainActivity : BaseSettingsActivity() {
         }
         val modelReady = transcriptionModelReady()
         val invocationInstructions = if (setupMode == OnboardingSetupMode.VOICE_KEYBOARD) {
-            "Tap the field below, select Rhema Cadence Voice with Android's keyboard switch, then tap its mic."
+            "Tap the field below, select the Rhema Cadence keyboard with Android's keyboard switch, then tap its mic."
         } else {
             "If the floating button is visible, tap it, speak a test phrase, and tap it again."
         }

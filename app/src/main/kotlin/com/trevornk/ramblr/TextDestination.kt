@@ -120,8 +120,8 @@ interface TextDestination {
      *
      * Accessibility: [isLossyWholeFieldDestination] over the node's structure (editable, WebView
      * ancestor, children, non-empty raw text).
-     * Only [AccessibilityTextDestination] implements this today; there is no IME implementation
-     * (RamblrImeService does not implement [TextDestination]).
+     * Only [AccessibilityTextDestination] implements this today; the IME host does not implement
+     * [TextDestination].
      */
     fun wholeFieldWriteIsLossy(): Boolean
 
@@ -133,7 +133,7 @@ interface TextDestination {
      *
      * Accessibility: stages [payload] on the clipboard (only now, never ahead of time), then a
      * labelled custom paste action, else `ACTION_PASTE`.
-     * Only [AccessibilityTextDestination] implements this today; RamblrImeService does not implement
+     * Only [AccessibilityTextDestination] implements this today; the IME host does not implement
      * [TextDestination].
      */
     fun pasteFromClipboard(payload: String): Boolean

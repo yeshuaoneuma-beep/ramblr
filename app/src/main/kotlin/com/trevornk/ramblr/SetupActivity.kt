@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -17,6 +18,7 @@ class SetupActivity : BaseSettingsActivity() {
 
     private lateinit var audioRowSub: android.widget.TextView
     private lateinit var accRowSub: android.widget.TextView
+    private lateinit var keyboardRowSub: android.widget.TextView
     private lateinit var notificationsRowSub: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +46,12 @@ class SetupActivity : BaseSettingsActivity() {
         }
         accRowSub = accRow.findViewWithTag("subtitle")
         root.addView(accRow)
+
+        val keyboardRow = settingsRow("Rhema Cadence keyboard", "Checking...") {
+            onKeyboardRowTapped()
+        }
+        keyboardRowSub = keyboardRow.findViewWithTag("subtitle")
+        root.addView(keyboardRow)
 
         val notificationsRow = settingsRow("Notifications", "Checking...") { onNotificationsRowTapped() }
         notificationsRowSub = notificationsRow.findViewWithTag("subtitle")
@@ -116,7 +124,20 @@ class SetupActivity : BaseSettingsActivity() {
         val acc = WhisperAccessibilityService.instance != null
         audioRowSub.text = if (audio) "Granted" else "Tap to grant permission"
         accRowSub.text = if (acc) "Enabled" else "Tap to enable in settings"
+        keyboardRowSub.text = when (RhemaKeyboardAvailability.status(this)) {
+            VoiceKeyboardStatus.DEFAULT -> "Enabled (default keyboard)"
+            VoiceKeyboardStatus.ENABLED_NOT_DEFAULT -> "Enabled — tap to switch keyboard"
+            VoiceKeyboardStatus.DISABLED -> "Tap to enable in keyboard settings"
+        }
         notificationsRowSub.text = NotificationPermissionAsk.status(notificationsGranted())
+    }
+
+    private fun onKeyboardRowTapped() {
+        if (RhemaKeyboardAvailability.status(this) == VoiceKeyboardStatus.ENABLED_NOT_DEFAULT) {
+            getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+        } else {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        }
     }
 
     private fun notificationsGranted(): Boolean =
@@ -188,6 +209,13 @@ class SetupActivity : BaseSettingsActivity() {
             !hasAudio && !hasAccessibility -> "Audio permission and accessibility service needed"
             !hasAudio -> "Audio permission needed"
             else -> "Accessibility service needed"
+        }
+
+        fun keyboardSubtitle(hasAudio: Boolean, hasKeyboard: Boolean): String = when {
+            hasAudio && hasKeyboard -> "Permission and Rhema Cadence keyboard enabled"
+            !hasAudio && !hasKeyboard -> "Audio permission and Rhema Cadence keyboard needed"
+            !hasAudio -> "Audio permission needed"
+            else -> "Rhema Cadence keyboard needs enabling"
         }
 
         private const val REQUEST_NOTIFICATIONS = 2

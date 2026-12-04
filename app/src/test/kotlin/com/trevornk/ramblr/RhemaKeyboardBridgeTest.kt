@@ -66,15 +66,14 @@ class RhemaKeyboardBridgeTest {
     }
 
     @Test
-    fun `stub returns false for voice availability and opens KeyboardSettingsActivity with NEW_TASK`() {
+    fun `host bridge opens KeyboardSettingsActivity with NEW_TASK`() {
         val app = RuntimeEnvironment.getApplication()
-        val stub = RhemaKeyboardBridgeStub(app)
-        assertFalse(stub.isVoiceDictationAvailable())
-        stub.onVoiceKeyTapped()
-        stub.onEditorChanged("com.example.editor", 1, 0)
-        stub.onKeyboardHidden()
+        val bridge = RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app))
+        assertTrue(bridge.isVoiceDictationAvailable())
+        bridge.onEditorChanged("com.example.editor", 1, 0)
+        bridge.onKeyboardHidden()
 
-        stub.onOpenKeyboardSettings()
+        bridge.onOpenKeyboardSettings()
 
         val startedIntent = shadowOf(app).nextStartedActivity
         assertNotNull("onOpenKeyboardSettings should start KeyboardSettingsActivity", startedIntent)

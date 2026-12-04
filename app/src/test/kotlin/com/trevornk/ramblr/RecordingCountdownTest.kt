@@ -4,16 +4,12 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.os.Looper
-import android.text.InputType
-import android.view.inputmethod.EditorInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -28,7 +24,6 @@ import java.util.concurrent.TimeUnit
  *   and configurable clock/delay seams.
  * - Clean cancellation on stop, [DictationRuntime.cancelRecording], [DictationRuntime.resetToIdle],
  *   and [DictationRuntime.beginShutdown].
- * - [RamblrImeService] surfacing the countdown inside `statusView` while recording.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -66,7 +61,6 @@ class RecordingCountdownTest {
     }
 
     private lateinit var app: Application
-    private var imeService: RamblrImeService? = null
 
     @Before fun setUp() {
         app = RuntimeEnvironment.getApplication()
@@ -76,8 +70,6 @@ class RecordingCountdownTest {
     }
 
     @After fun tearDown() {
-        imeService?.onDestroy()
-        imeService = null
         ActiveDictationHostRegistry.resetForTest()
         app.getSharedPreferences("ramblr", Context.MODE_PRIVATE).edit().clear().commit()
     }
@@ -224,51 +216,5 @@ class RecordingCountdownTest {
         r4.beginShutdown()
         shadowOf(Looper.getMainLooper()).idleFor(1_000, TimeUnit.MILLISECONDS)
         assertEquals("beginShutdown must cancel future countdown ticks", 1, listener.countdowns.size)
-    }
-
-    @Test fun `RamblrImeService surfaces 7-00 countdown in statusView while recording and clears on exit`() {
-        val service = Robolectric.buildService(RamblrImeService::class.java).create().get()
-        imeService = service
-        service.runtimeFactoryForTest = { ctx, listener ->
-            DictationRuntime(
-                ctx,
-                listener,
-                InMemoryDictationSessionLeaseRegistry(),
-                recordingCountdownStartMs = 420_000L,
-                recordingCapMs = 600_000L,
-                recordingCountdownTickMs = 1_000L,
-            ) { cacheDir, stateMachine -> FakeRecordingEngine(cacheDir, stateMachine) }
-        }
-        val info = EditorInfo().apply {
-            inputType = InputType.TYPE_CLASS_TEXT
-            packageName = "com.example.editor"
-            fieldId = 1
-        }
-        service.onCreateInputView()
-        service.onStartInput(info, false)
-        service.onStartInputView(info, false)
-
-        val controller = service.panelControllerForTest()!!
-        val status = service.statusViewForTest()!!
-        assertEquals(app.getString(R.string.ime_status_idle), status.text.toString())
-
-        controller.onMicTap()
-        assertEquals(app.getString(R.string.ime_status_recording), status.text.toString())
-
-        shadowOf(Looper.getMainLooper()).idleFor(420_000, TimeUnit.MILLISECONDS)
-        assertEquals(
-            app.getString(R.string.ime_status_recording_countdown, "3:00"),
-            status.text.toString(),
-        )
-
-        shadowOf(Looper.getMainLooper()).idleFor(1_000, TimeUnit.MILLISECONDS)
-        assertEquals(
-            app.getString(R.string.ime_status_recording_countdown, "2:59"),
-            status.text.toString(),
-        )
-
-        controller.onMicTap()
-        assertEquals(app.getString(R.string.ime_status_transcribing), status.text.toString())
-        assertFalse(status.text.toString().contains("2:59"))
     }
 }

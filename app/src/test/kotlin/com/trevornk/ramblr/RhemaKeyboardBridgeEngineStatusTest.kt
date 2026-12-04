@@ -19,17 +19,18 @@ class RhemaKeyboardBridgeEngineStatusTest {
 
     @After
     fun tearDown() {
-        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(RuntimeEnvironment.getApplication()))
+        val app = RuntimeEnvironment.getApplication()
+        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app)))
     }
 
     @Test
-    fun `stub defaults to UNINITIALIZED and caches latest KeyboardEngineStatus`() {
+    fun `host bridge defaults to UNINITIALIZED and caches latest KeyboardEngineStatus`() {
         val app = RuntimeEnvironment.getApplication()
-        val stub = RhemaKeyboardBridgeStub(app)
-        RhemaKeyboardBridgeRegistry.register(stub)
+        val bridge = RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app))
+        RhemaKeyboardBridgeRegistry.register(bridge)
 
-        assertEquals(KeyboardEngineStatus.UNINITIALIZED, stub.getLatestEngineStatus())
-        assertEquals(KeyboardEngineStatus.UNINITIALIZED, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        assertEquals(KeyboardEngineStatus.UNINITIALIZED, bridge.getLatestEngineStatus())
+        assertEquals(KeyboardEngineStatus.UNINITIALIZED, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
 
         val ready = KeyboardEngineStatus(
             jniLoaded = true,
@@ -48,16 +49,16 @@ class RhemaKeyboardBridgeEngineStatusTest {
 
         RhemaKeyboardBridgeRegistry.get().onEngineStatusUpdated(ready)
 
-        assertEquals(ready, stub.getLatestEngineStatus())
-        assertEquals(ready, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        assertEquals(ready, bridge.getLatestEngineStatus())
+        assertEquals(ready, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
 
         val degraded = ready.copy(
             mainDictStatus = MainDictStatus.ERROR,
             mainDictError = "Corrupt dictionary",
             updatedAtMs = 123456999L,
         )
-        stub.onEngineStatusUpdated(degraded)
-        assertEquals(degraded, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        bridge.onEngineStatusUpdated(degraded)
+        assertEquals(degraded, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
     }
 
     @Test
@@ -69,6 +70,6 @@ class RhemaKeyboardBridgeEngineStatusTest {
         noOp.onEngineStatusUpdated(
             KeyboardEngineStatus.UNINITIALIZED.copy(jniLoaded = true, mainDictStatus = MainDictStatus.LOADED, updatedAtMs = 1L),
         )
-        assertEquals(KeyboardEngineStatus.UNINITIALIZED, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        assertEquals(KeyboardEngineStatus.UNINITIALIZED, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
     }
 }

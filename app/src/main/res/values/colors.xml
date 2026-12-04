@@ -25,14 +25,6 @@
     <color name="popup_border">#E5E7EB</color>
     <color name="badge_unread_red">#EF532A</color>
 
-    <!-- IME mic states. Only the recording/disabled fills are literal colours: they carry a
-         specific meaning (danger, blocked) rather than a theme role, so they are not taken from
-         colorPrimary and friends. These light values are the exact greys/reds the panel has always
-         shipped, kept byte-identical so the #240 blocked-mic appearance is unchanged; the
-         values-night variants exist so they stay legible on a dark surface. -->
-    <color name="ime_mic_recording">#BE2D2D</color>
-    <color name="ime_mic_disabled">#B0B4BA</color>
-
     <!-- Rhema Cadence Style 1 Adaptive Vector Icon (Minimal Soundwave Pulse). -->
     <color name="launcher_icon_background">#000000</color>
     <color name="launcher_icon_foreground">#3B82F6</color>

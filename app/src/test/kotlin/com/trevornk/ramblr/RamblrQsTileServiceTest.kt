@@ -61,9 +61,30 @@ class RamblrQsTileServiceTest {
         override fun isReaderTeardownPending(): Boolean = false
     }
 
+    private class FakeImeHost(
+        private val runtime: DictationRuntime,
+    ) : DictationHostHandle {
+        var canStart: Boolean = true
+        override val kind: DictationHostKind = DictationHostKind.IME
+        override fun currentState(): RecordingStateMachine.State = runtime.currentState()
+        override fun canStartFromIdle(): Boolean = canStart
+        override fun requestToggleRecording(): Boolean {
+            if (!canStart && runtime.currentState() == RecordingStateMachine.State.IDLE) return false
+            runtime.onTap()
+            return true
+        }
+        override fun requestCancelActive(): Boolean {
+            val state = runtime.currentState()
+            if (state == RecordingStateMachine.State.IDLE) return false
+            if (state == RecordingStateMachine.State.RECORDING) runtime.cancelRecording()
+            else runtime.cancelTranscription()
+            return true
+        }
+    }
+
     private lateinit var app: Application
     private var a11yService: FakeAccessibilityService? = null
-    private var imeService: RamblrImeService? = null
+    private var imeRuntime: DictationRuntime? = null
 
     @Before fun setUp() {
         app = RuntimeEnvironment.getApplication()
@@ -77,8 +98,8 @@ class RamblrQsTileServiceTest {
     @After fun tearDown() {
         a11yService?.onDestroy()
         a11yService = null
-        imeService?.onDestroy()
-        imeService = null
+        imeRuntime?.shutdown()
+        imeRuntime = null
         setLiveAccessibilityInstance(null)
         ActiveDictationHostRegistry.resetForTest()
         app.getSharedPreferences("ramblr", Context.MODE_PRIVATE).edit().clear().commit()
@@ -110,29 +131,35 @@ class RamblrQsTileServiceTest {
         return service
     }
 
-    private fun attachLiveImeService(
+    private fun attachLiveImeHost(
         leaseRegistry: DictationSessionLeaseRegistry = InMemoryDictationSessionLeaseRegistry(),
-    ): Pair<RamblrImeService, DictationRuntime> {
-        lateinit var builtRuntime: DictationRuntime
-        val service = Robolectric.buildService(RamblrImeService::class.java).create().get()
-        service.runtimeFactoryForTest = { ctx, listener ->
-            DictationRuntime(
-                ctx,
-                listener,
-                leaseRegistry,
-            ) { cacheDir, stateMachine -> FakeRecordingEngine(cacheDir, stateMachine) }
-                .also { builtRuntime = it }
+    ): Pair<FakeImeHost, DictationRuntime> {
+        val listener = object : RuntimeListener {
+            override fun onRecordingStartRequested() {}
+            override fun onRecordingStartFailed() {}
+            override fun onRecordingStarted() {}
+            override fun onEnterTranscribingUi() {}
+            override fun onIdleUi() {}
+            override fun onStreamingTeardown() {}
+            override fun onStreamingPartial(text: String) {}
+            override fun deliverText(
+                text: String,
+                rawText: String?,
+                paidFallbackGroup: CleanupStepGroup?,
+                cleanupError: String?,
+                feedbackDurationMs: Long,
+            ) {}
+            override fun foregroundPackageName(): String? = "com.example.ime"
         }
-        val info = EditorInfo().apply {
-            inputType = InputType.TYPE_CLASS_TEXT
-            packageName = "com.example.ime"
-            fieldId = 7
-        }
-        service.onCreateInputView()
-        service.onStartInput(info, false)
-        service.onStartInputView(info, false)
-        imeService = service
-        return service to builtRuntime
+        val runtime = DictationRuntime(
+            app,
+            listener,
+            leaseRegistry,
+        ) { cacheDir, stateMachine -> FakeRecordingEngine(cacheDir, stateMachine) }
+        val host = FakeImeHost(runtime)
+        ActiveDictationHostRegistry.register(host)
+        imeRuntime = runtime
+        return host to runtime
     }
 
     private fun buildTileService(): RecordingTileService =
@@ -271,7 +298,7 @@ class RamblrQsTileServiceTest {
     @Test fun `tile reflects and stops active IME recording even while Accessibility is IDLE or disconnected`() {
         val sharedLeases = InMemoryDictationSessionLeaseRegistry()
         val a11y = attachLiveAccessibilityService(sharedLeases)
-        val (_, imeRuntime) = attachLiveImeService(sharedLeases)
+        val (_, imeRuntime) = attachLiveImeHost(sharedLeases)
 
         imeRuntime.onTap()
         assertEquals(RecordingStateMachine.State.RECORDING, imeRuntime.currentState())
@@ -292,13 +319,13 @@ class RamblrQsTileServiceTest {
     }
 
     @Test fun `tile reflects and cancels active attached or detached IME transcription`() {
-        val (ime, imeRuntime) = attachLiveImeService()
+        val (imeHost, imeRuntime) = attachLiveImeHost()
         imeRuntime.onTap()
         imeRuntime.onTap()
         assertEquals(RecordingStateMachine.State.TRANSCRIBING, imeRuntime.currentState())
 
         // Detach IME window (user left field / pulled down shade); transcription remains active.
-        ime.onWindowHidden()
+        imeHost.canStart = false
         assertEquals(RecordingStateMachine.State.TRANSCRIBING, imeRuntime.currentState())
 
         val tile = buildTileService()
@@ -315,7 +342,6 @@ class RamblrQsTileServiceTest {
         assertEquals(RamblrQsTileService.REQUEST_COLLAPSE_SHADE, tile.launched.single().second)
 
         // Detached IME with no bound editor and Accessibility disconnected reports disconnected & opens Settings.
-        ime.onFinishInput()
         tile.updateTileState()
         assertEquals(Tile.STATE_INACTIVE, tile.qsTile.state)
         assertEquals(app.getString(R.string.tile_subtitle_service_disabled), tile.qsTile.subtitle)

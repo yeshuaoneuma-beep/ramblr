@@ -596,9 +596,9 @@ fun invocationVoiceKeyboardSubtitleText(status: VoiceKeyboardStatus): String = w
  */
 fun invocationVoiceKeyboardSectionSubtitleText(status: VoiceKeyboardStatus): String =
     if (status == VoiceKeyboardStatus.DISABLED)
-        "A dictation keyboard you can switch to in any text field. Independent of the floating icon or system controls."
+        "Full keyboard with built-in voice dictation and AI tools. Independent of the floating icon or system controls."
     else
-        "A dictation keyboard you can switch to in any text field. Works alongside the floating icon or system controls."
+        "Full keyboard with built-in voice dictation and AI tools. Works alongside the floating icon or system controls."
 
 /** The advanced tier's row subtitle: granted state is feature-detected, never assumed. */
 fun invocationAdvancedTierSubtitleText(granted: Boolean): String =

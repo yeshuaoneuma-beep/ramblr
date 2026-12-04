@@ -245,7 +245,7 @@ class RhemaKeyboardHostBridgeTest {
         )
         RhemaKeyboardBridgeRegistry.register(bridge)
 
-        // Engine status forwarding through RhemaKeyboardBridgeStub.getCurrentEngineStatus()
+        // Engine status forwarding through RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus()
         val readyStatus = KeyboardEngineStatus.UNINITIALIZED.copy(
             jniLoaded = true,
             activeLocaleTag = "en-US",
@@ -254,7 +254,7 @@ class RhemaKeyboardHostBridgeTest {
         )
         bridge.onEngineStatusUpdated(readyStatus)
         assertEquals(readyStatus, bridge.getLatestEngineStatus())
-        assertEquals(readyStatus, RhemaKeyboardBridgeStub.getCurrentEngineStatus())
+        assertEquals(readyStatus, RhemaKeyboardBridgeRegistry.get().getLatestEngineStatus())
 
         // Settings launch
         bridge.onOpenKeyboardSettings()

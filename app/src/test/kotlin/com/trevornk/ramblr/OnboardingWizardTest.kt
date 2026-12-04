@@ -1,6 +1,8 @@
 package com.trevornk.ramblr
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -296,5 +298,13 @@ class OnboardingWizardTest {
         assertFalse(OnboardingWizard.shouldAdvance(
             wizardStarted = true, forced = false, accessibilityEnabled = true, onboardingComplete = true,
         ))
+    }
+
+    @Test fun `OnboardingSetupMode fromStored maps VOICE_KEYBOARD and KEYBOARD compatibly`() {
+        assertEquals(OnboardingSetupMode.FLOATING_BUTTON, OnboardingSetupMode.fromStored("FLOATING_BUTTON"))
+        assertEquals(OnboardingSetupMode.VOICE_KEYBOARD, OnboardingSetupMode.fromStored("VOICE_KEYBOARD"))
+        assertEquals(OnboardingSetupMode.VOICE_KEYBOARD, OnboardingSetupMode.fromStored("KEYBOARD"))
+        assertNull(OnboardingSetupMode.fromStored(null))
+        assertNull(OnboardingSetupMode.fromStored("UNKNOWN"))
     }
 }
