@@ -22,6 +22,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel;
+
 import helium314.keyboard.compat.ConfigurationCompatKt;
 import helium314.keyboard.keyboard.KeyboardActionListener;
 import helium314.keyboard.keyboard.internal.PopupKeySpec;
@@ -68,6 +70,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_HIGH_CONTRAST_ENABLED = "high_contrast_enabled";
     public static final String PREF_HIGH_CONTRAST_PALETTE = "high_contrast_palette";
     public static final String PREF_CUSTOM_THEME_JSON = "custom_theme_json";
+    public static final String PREF_CUSTOM_THEME_SLOTS_JSON = "rhema_kb_custom_theme_slots_json";
+    public static final String PREF_ACTIVE_CUSTOM_THEME_SLOT = "rhema_kb_active_custom_theme_slot";
+    public static final String PREF_KEY_PRESS_ACCENT_GLOW = "rhema_kb_key_press_accent_glow";
     public static final String PREF_KEY_FILL_ALPHA_PERCENT = "key_fill_alpha_percent";
     public static final String PREF_FLOATING_ALPHA_PERCENT = "floating_alpha_percent";
     public static final String PREF_TRANSPARENCY_STYLE = "rhema_kb_transparency_style";
@@ -80,6 +85,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
 
     public static final String PREF_AUTO_CAP = "auto_cap";
     public static final String PREF_VIBRATE_ON = "vibrate_on";
+    public static final String PREF_VIBRATION_LEVEL = "rhema_kb_vibration_level";
     public static final String PREF_VIBRATE_IN_DND_MODE = "vibrate_in_dnd_mode";
     public static final String PREF_SOUND_ON = "sound_on";
     public static final String PREF_SUGGEST_EMOJIS = "suggest_emojis";
@@ -242,7 +248,8 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
                  PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION,
-                 PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER, PREF_SCREENSHOT_AUTO_CAPTURE -> false;
+                 PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER, PREF_SCREENSHOT_AUTO_CAPTURE,
+                 PREF_CUSTOM_THEME_SLOTS_JSON, PREF_ACTIVE_CUSTOM_THEME_SLOT -> false;
             default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX)
                     && !key.startsWith("floating_pos")
                     && !key.startsWith("full_float_pos");
@@ -322,6 +329,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
             } else {
                 ToolbarUtilsKt.clearCustomToolbarKeyCodes();
                 loadSettings(mContext, mSettingsValues.mLocale, mSettingsValues.mInputAttributes);
+                if (mSettingsValues != null) {
+                    AudioAndHapticFeedbackManager.getInstance().onSettingsChanged(mSettingsValues);
+                }
                 StatsUtils.onLoadSettings(mSettingsValues);
                 shouldInvalidateTheme = true;
             }
@@ -387,8 +397,16 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return res.getInteger(R.integer.config_screen_metrics);
     }
 
+    @NonNull
+    public static KeyVibrationLevel readVibrationLevel(@NonNull final SharedPreferences prefs) {
+        if (prefs.contains(PREF_VIBRATION_LEVEL)) {
+            return KeyVibrationLevel.fromKey(prefs.getString(PREF_VIBRATION_LEVEL, Defaults.INSTANCE.getPREF_VIBRATION_LEVEL()));
+        }
+        return KeyVibrationLevel.fromLegacyBoolean(prefs.getBoolean(PREF_VIBRATE_ON, Defaults.PREF_VIBRATE_ON));
+    }
+
     public static boolean readVibrationEnabled(final SharedPreferences prefs) {
-        return prefs.getBoolean(PREF_VIBRATE_ON, Defaults.PREF_VIBRATE_ON)
+        return readVibrationLevel(prefs) != KeyVibrationLevel.OFF
                 && AudioAndHapticFeedbackManager.getInstance().hasVibrator();
     }
 

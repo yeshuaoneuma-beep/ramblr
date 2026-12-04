@@ -5,7 +5,11 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.settings.Settings
@@ -157,29 +161,37 @@ class OneUiKeyboardPalettesTest {
     fun `calibrated One UI stock palettes match specs and KeyboardTheme preserves underlying theme on HC toggle`() {
         assertEquals(0xFF121316.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.canvasBackground)
         assertEquals(0xFF2B2E36.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.keyFill)
-        // K2.4A: Calm neutral Enter & active Shift on standard palettes (never loud solid blue block).
-        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiDarkSpec.actionFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.keyText, OneUiKeyboardPalettes.OneUiDarkSpec.actionIcon)
+        // v71-A: Accented primary Enter key with contrast-safe white icon; calm neutral active Shift with accent icon.
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.actionFill)
+        assertEquals(0xFF1D4ED8.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.actionPressedFill)
+        assertEquals(0xFF3B82F6.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.actionBorder)
+        assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiDarkSpec.actionIcon)
         assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiDarkSpec.activeShiftFill)
         assertEquals(OneUiKeyboardPalettes.OneUiDarkSpec.accent, OneUiKeyboardPalettes.OneUiDarkSpec.activeShiftIcon)
 
         assertEquals(0xFF000000.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.canvasBackground)
         assertEquals(0xFF1C1E24.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.keyFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.keyText, OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionIcon)
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionFill)
+        assertEquals(0xFF1D4ED8.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionPressedFill)
+        assertEquals(0xFF3B82F6.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionBorder)
+        assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiSolidDarkSpec.actionIcon)
         assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidDarkSpec.activeShiftFill)
         assertEquals(OneUiKeyboardPalettes.OneUiSolidDarkSpec.accent, OneUiKeyboardPalettes.OneUiSolidDarkSpec.activeShiftIcon)
 
         assertEquals(0xFFECEEF2.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.canvasBackground)
         assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.keyFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiLightSpec.functionalFill, OneUiKeyboardPalettes.OneUiLightSpec.actionFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiLightSpec.functionalText, OneUiKeyboardPalettes.OneUiLightSpec.actionIcon)
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.actionFill)
+        assertEquals(0xFF1D4ED8.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.actionPressedFill)
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.actionBorder)
+        assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.actionIcon)
         assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiLightSpec.activeShiftIcon)
 
         assertEquals(0xFFF5F6F8.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.canvasBackground)
         assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.stripBackground)
-        assertEquals(OneUiKeyboardPalettes.OneUiSolidLightSpec.functionalFill, OneUiKeyboardPalettes.OneUiSolidLightSpec.actionFill)
-        assertEquals(OneUiKeyboardPalettes.OneUiSolidLightSpec.functionalText, OneUiKeyboardPalettes.OneUiSolidLightSpec.actionIcon)
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.actionFill)
+        assertEquals(0xFF1D4ED8.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.actionPressedFill)
+        assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.actionBorder)
+        assertEquals(0xFFFFFFFF.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.actionIcon)
         assertEquals(0xFF2563EB.toInt(), OneUiKeyboardPalettes.OneUiSolidLightSpec.activeShiftIcon)
 
         KeyboardSettingsController.setThemeMode(context, OneUiThemeMode.LIGHT)
@@ -221,7 +233,8 @@ class OneUiKeyboardPalettesTest {
         assertEquals(135, roundTrip.gradientAngleDegrees)
 
         val spec = roundTrip.toPaletteSpec()
-        assertEquals(custom.functionalKey, spec.actionFill)
+        assertEquals(custom.accent, spec.actionFill)
+        assertEquals(OneUiKeyboardPalettes.bestBlackOrWhiteOn(custom.accent), spec.actionIcon)
         assertEquals(custom.functionalKey, spec.activeShiftFill)
         assertEquals(
             OneUiKeyboardPalettes.liftAccentForSurface(custom.accent, custom.functionalKey, 4.5),
@@ -323,5 +336,120 @@ class OneUiKeyboardPalettesTest {
         assertEquals(OneUiKeyboardPalettes.OneUiLightSpec.canvasBackground, colors.spec.canvasBackground)
         assertFalse(colors.haveColorsChanged(lightCtx))
         assertTrue(colors.haveColorsChanged(nightCtx))
+    }
+
+    @Test
+    fun `accented Enter key uses bestBlackOrWhiteOn for bright vs dark custom accents and stays legible in Outlined and Minimal Light`() {
+        assertEquals(Color.BLACK, OneUiKeyboardPalettes.bestBlackOrWhiteOn(0xFFFACC15.toInt()))
+        assertEquals(Color.WHITE, OneUiKeyboardPalettes.bestBlackOrWhiteOn(0xFF2563EB.toInt()))
+
+        val brightYellowCustom = CustomThemeColors.DEFAULT.copy(accent = 0xFFFACC15.toInt()).toPaletteSpec()
+        assertEquals(0xFFFACC15.toInt(), brightYellowCustom.actionFill)
+        assertEquals(Color.BLACK, brightYellowCustom.actionIcon)
+
+        val darkCobaltCustom = CustomThemeColors.DEFAULT.copy(accent = 0xFF2563EB.toInt()).toPaletteSpec()
+        assertEquals(0xFF2563EB.toInt(), darkCobaltCustom.actionFill)
+        assertEquals(Color.WHITE, darkCobaltCustom.actionIcon)
+
+        // Transparent Outlined/Minimal/0% Frosted on Light theme must lift action icon for >= 4.5:1 legibility
+        val lightSpec = OneUiKeyboardPalettes.OneUiLightSpec
+        for (style in listOf(KeyboardTransparencyStyle.OUTLINED, KeyboardTransparencyStyle.MINIMAL)) {
+            val transparentLight = OneUiKeyboardColors(
+                context = context,
+                spec = lightSpec,
+                hasKeyBorders = true,
+                transparencyStyle = style,
+            )
+            val iconColor = transparentLight.get(ColorType.ACTION_KEY_ICON)
+            val contrast = ColorUtils.calculateContrast(iconColor, lightSpec.canvasBackground)
+            assertTrue("Expected legible Enter icon in $style Light (contrast=$contrast)", contrast >= 4.5)
+        }
+        val frostedZeroLight = OneUiKeyboardColors(
+            context = context,
+            spec = lightSpec,
+            hasKeyBorders = true,
+            surfaceGlassAlphaPercent = 0,
+            transparencyStyle = KeyboardTransparencyStyle.FROSTED,
+        )
+        assertTrue(
+            ColorUtils.calculateContrast(frostedZeroLight.get(ColorType.ACTION_KEY_ICON), lightSpec.canvasBackground) >= 4.5,
+        )
+    }
+
+    @Test
+    fun `machined 3-layer key depth card applies to dark and custom themes while exempting High-Contrast, Outlined, Minimal, and low Frosted`() {
+        fun restingCardDrawable(colors: OneUiKeyboardColors): android.graphics.drawable.Drawable {
+            val v = View(context)
+            colors.setBackground(v, ColorType.KEY_BACKGROUND)
+            val sld = v.background as StateListDrawable
+            sld.state = intArrayOf()
+            return (sld.current as InsetDrawable).drawable!!
+        }
+
+        // Dark DEFAULT with borders -> 3-layer machined card (lip + top highlight + face)
+        val darkDefault = OneUiKeyboardColors(context, OneUiKeyboardPalettes.OneUiDarkSpec, hasKeyBorders = true)
+        val darkCard = restingCardDrawable(darkDefault)
+        assertTrue("Dark DEFAULT resting key must use 3-layer machined card", darkCard is LayerDrawable)
+        assertEquals(3, (darkCard as LayerDrawable).numberOfLayers)
+
+        // Custom SOFT_DEPTH with borders -> 3-layer machined card
+        val customSoft = CustomThemeColors.DEFAULT.copy(keyCapStyle = OneUiKeyCapStyle.SOFT_DEPTH).toPaletteSpec()
+        val customColors = OneUiKeyboardColors(context, customSoft, hasKeyBorders = true)
+        val customCard = restingCardDrawable(customColors)
+        assertTrue(customCard is LayerDrawable)
+        assertEquals(3, (customCard as LayerDrawable).numberOfLayers)
+
+        // High-Contrast WhiteOnBlack -> exempt (single GradientDrawable, NOT 3-layer)
+        val hcColors = OneUiKeyboardColors(context, OneUiKeyboardPalettes.WhiteOnBlackSpec, hasKeyBorders = true)
+        val hcCard = restingCardDrawable(hcColors)
+        assertTrue("High-Contrast must remain exempt from machined 3-layer card", hcCard is GradientDrawable)
+
+        // Frosted < 45% -> exempt (single GradientDrawable)
+        val lowFrosted = OneUiKeyboardColors(
+            context,
+            OneUiKeyboardPalettes.OneUiDarkSpec,
+            hasKeyBorders = true,
+            surfaceGlassAlphaPercent = 30,
+            transparencyStyle = KeyboardTransparencyStyle.FROSTED,
+        )
+        assertTrue(restingCardDrawable(lowFrosted) is GradientDrawable)
+    }
+
+    @Test
+    fun `CustomThemeSlotsCodec round-trips 4 slots and handles blank or malformed JSON safely`() {
+        val empty = CustomThemeSlotsCodec.fromJson("")
+        assertEquals(4, empty.size)
+        assertTrue(empty.all { it == null })
+
+        val corrupt = CustomThemeSlotsCodec.fromJson("{not-valid-json")
+        assertEquals(4, corrupt.size)
+        assertTrue(corrupt.all { it == null })
+
+        val slot0Colors = CustomThemeColors.DEFAULT.copy(surface = 0xFF102030.toInt(), accent = 0xFFEF4444.toInt())
+        val slot2Colors = CustomThemeColors.DEFAULT.copy(
+            surface = 0xFFF1F5F9.toInt(),
+            keyFill = 0xFFFFFFFF.toInt(),
+            accent = 0xFF10B981.toInt(),
+            keyCapStyle = OneUiKeyCapStyle.PILL_FILLED,
+            keyFillAlphaPercent = 85,
+        )
+        val encoded = CustomThemeSlotsCodec.toJson(
+            listOf(
+                CustomThemeSlot(0, "Slot 1", slot0Colors),
+                null,
+                CustomThemeSlot(2, "Emerald", slot2Colors),
+                null,
+            ),
+        )
+        val decoded = CustomThemeSlotsCodec.fromJson(encoded)
+        assertEquals(4, decoded.size)
+        assertNotNull(decoded[0])
+        assertNull(decoded[1])
+        assertNotNull(decoded[2])
+        assertNull(decoded[3])
+        assertEquals(slot0Colors.accent, decoded[0]!!.colors.accent)
+        assertEquals("Emerald", decoded[2]!!.name)
+        assertEquals(OneUiKeyCapStyle.PILL_FILLED, decoded[2]!!.colors.keyCapStyle)
+        assertEquals(85, decoded[2]!!.colors.keyFillAlphaPercent)
     }
 }

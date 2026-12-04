@@ -246,6 +246,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         private set
 
     private val normalContainer: LinearLayout
+    private val headerHintView: TextView
     private val viewPager: ViewPager2
     private val pageDotsRow: LinearLayout
     private val editContainer: LinearLayout
@@ -294,7 +295,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageViewHolder {
             val grid = LinearLayout(parent.context).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
+                gravity = Gravity.TOP
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -333,6 +334,20 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
+        headerHintView = TextView(context).apply {
+            id = R.id.kb_overflow_header_hint
+            text = runCatching { context.getString(R.string.kb_overflow_drag_hint_header) }
+                .getOrElse { "Tools \u2022 Hold & drag to pin" }
+            setBackgroundColor(Color.TRANSPARENT)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
         viewPager = ViewPager2(context).apply {
             id = R.id.kb_overflow_pager
             orientation = ViewPager2.ORIENTATION_HORIZONTAL
@@ -358,6 +373,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
+        normalContainer.addView(headerHintView)
         normalContainer.addView(viewPager)
         normalContainer.addView(pageDotsRow)
 
@@ -675,6 +691,17 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             compact = compact,
         )
         renderConfig = cfg
+
+        val headerColor = if (cfg.isHighContrast) cfg.textColor else ColorUtils.setAlphaComponent(cfg.textColor, 178)
+        headerHintView.apply {
+            text = runCatching { context.getString(R.string.kb_overflow_drag_hint_header) }
+                .getOrElse { "Tools \u2022 Hold & drag to pin" }
+            setBackgroundColor(Color.TRANSPARENT)
+            setTextColor(headerColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10f else 11f)
+            setPadding(dp(if (cfg.compact) 10 else 14), dp(if (cfg.compact) 4 else 6), dp(if (cfg.compact) 10 else 14), dp(2))
+            applyAdaptiveShadow(this, headerColor, cfg)
+        }
 
         val resolved = OverflowToolsLayoutStore.resolve(context)
         editActiveTools = resolved.activeTools
@@ -1192,8 +1219,9 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         val pageCells = ArrayList<Pair<Int, View>>(pageTiles.size)
         var addTileView: View? = null
         val gridPad = dp(if (cfg.compact) 6 else 10)
+        val gridTopPad = dp(if (cfg.compact) 4 else 6)
         val gridBottomPad = dp(if (cfg.compact) 4 else 6)
-        pageGrid.setPadding(gridPad, gridPad, gridPad, gridBottomPad)
+        pageGrid.setPadding(gridPad, gridTopPad, gridPad, gridBottomPad)
 
         val rowGap = dp(if (cfg.compact) 4 else 6)
         var index = 0
@@ -1494,6 +1522,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             val density = resources.displayMetrics.density
             val isLight = ColorUtils.calculateLuminance(ColorUtils.setAlphaComponent(resolvedLabelColor, 0xFF)) >= 0.45
             view.setShadowLayer(2.5f * density, 0f, 0.8f * density, if (isLight) 0xCC000000.toInt() else 0xCCFFFFFF.toInt())
+        } else {
+            view.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
         }
     }
 

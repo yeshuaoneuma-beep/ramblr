@@ -85,6 +85,15 @@ class OneUiKeyboardColors(
         OneUiKeyboardPalettes.liftAccentForSurface(spec.accent, spec.stripBackground, 4.5)
     }
 
+    private val resolvedActionIconColor: Int = if (
+        !spec.isHighContrast &&
+        (transparencyStyle != KeyboardTransparencyStyle.FROSTED || effectiveSurfaceGlassAlphaPercent < 45)
+    ) {
+        OneUiKeyboardPalettes.liftAccentForSurface(spec.accent, spec.canvasBackground, 4.5)
+    } else {
+        spec.actionIcon
+    }
+
     private val keyPreviewStrokeColor: Int = spec.keyBorder
         ?: ColorUtils.setAlphaComponent(
             spec.keyPreviewText,
@@ -163,7 +172,7 @@ class OneUiKeyboardColors(
         SPACE_BAR_TEXT -> spec.spacebarText
 
         ACTION_KEY_BACKGROUND -> spec.actionFill
-        ACTION_KEY_ICON -> spec.actionIcon
+        ACTION_KEY_ICON -> resolvedActionIconColor
         ACTION_KEY_POPUP_KEYS_BACKGROUND -> spec.actionFill
 
         SUGGESTED_WORD, SUGGESTION_TYPED_WORD, SUGGESTION_VALID_WORD -> spec.suggestionText
@@ -584,7 +593,18 @@ class OneUiKeyboardColors(
                 drawable.setStroke(dpPx(res, 1f).coerceAtLeast(1), rimColor)
             }
             !isRestingBorderlessDefault && borderColor != null && borderWidthDp > 0f -> {
-                drawable.setStroke(strokeWidthPx, borderColor)
+                val resolvedBorderColor = if (
+                    !spec.isHighContrast &&
+                    (isDarkSurface || spec.isCustomTheme) &&
+                    style != OneUiKeyCapStyle.OUTLINE &&
+                    style != OneUiKeyCapStyle.PILL_OUTLINE
+                ) {
+                    val softenedAlpha = (Color.alpha(borderColor) * 0.30f).toInt().coerceIn(0x40, 0x59)
+                    ColorUtils.setAlphaComponent(borderColor, softenedAlpha)
+                } else {
+                    borderColor
+                }
+                drawable.setStroke(strokeWidthPx, resolvedBorderColor)
             }
         }
         return drawable
@@ -649,15 +669,15 @@ class OneUiKeyboardColors(
                 if (isPressed || !allowElevationLip) {
                     topShape
                 } else {
+                    val bottomInsetPx = dpPx(res, 1.5f).coerceAtLeast(1)
                     val lipColor = ColorUtils.blendARGB(fillColor, Color.BLACK, 0.32f)
                     val lipShape = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = radiusPx
                         setColor(applyKeyFillAlpha(lipColor, OneUiKeyCapStyle.DEFAULT))
                     }
-                    LayerDrawable(arrayOf(lipShape, topShape)).apply {
-                        setLayerInset(1, 0, 0, 0, dpPx(res, 1.5f).coerceAtLeast(1))
-                    }
+                    val addTopHighlight = !spec.isHighContrast && hasKeyBorders && (isDarkSurface || spec.isCustomTheme)
+                    buildElevatedKeyCard(res, lipShape, topShape, radiusPx, bottomInsetPx, addTopHighlight)
                 }
             }
 
@@ -751,6 +771,7 @@ class OneUiKeyboardColors(
                         !isPressed &&
                         isElevatedPrimarySlot(slot)
                 if (shouldAddElevationLip) {
+                    val bottomInsetPx = dpPx(res, 1f).coerceAtLeast(1)
                     val lipBlend = if (isDarkSurface) 0.42f else 0.16f
                     val lipColor = ColorUtils.blendARGB(fillColor, Color.BLACK, lipBlend)
                     val lipShape = GradientDrawable().apply {
@@ -758,9 +779,8 @@ class OneUiKeyboardColors(
                         cornerRadius = radiusPx
                         setColor(applyKeyFillAlpha(lipColor, OneUiKeyCapStyle.DEFAULT))
                     }
-                    LayerDrawable(arrayOf(lipShape, faceShape)).apply {
-                        setLayerInset(1, 0, 0, 0, dpPx(res, 1f).coerceAtLeast(1))
-                    }
+                    val addTopHighlight = isDarkSurface || spec.isCustomTheme
+                    buildElevatedKeyCard(res, lipShape, faceShape, radiusPx, bottomInsetPx, addTopHighlight)
                 } else {
                     faceShape
                 }
@@ -768,6 +788,32 @@ class OneUiKeyboardColors(
         }
 
         return InsetDrawable(card, 0)
+    }
+
+    private fun buildElevatedKeyCard(
+        res: android.content.res.Resources,
+        lipShape: GradientDrawable,
+        faceShape: GradientDrawable,
+        radiusPx: Float,
+        bottomInsetPx: Int,
+        addTopHighlight: Boolean,
+    ): LayerDrawable {
+        if (!addTopHighlight) {
+            return LayerDrawable(arrayOf(lipShape, faceShape)).apply {
+                setLayerInset(1, 0, 0, 0, bottomInsetPx)
+            }
+        }
+        val highlightColor = if (isDarkSurface) 0x1EFFFFFF else 0x38FFFFFF
+        val topHighlightShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(highlightColor)
+        }
+        val topInsetPx = dpPx(res, 1f).coerceAtLeast(1)
+        return LayerDrawable(arrayOf(lipShape, topHighlightShape, faceShape)).apply {
+            setLayerInset(1, 0, 0, 0, bottomInsetPx)
+            setLayerInset(2, 0, topInsetPx, 0, bottomInsetPx)
+        }
     }
 
     @ColorInt

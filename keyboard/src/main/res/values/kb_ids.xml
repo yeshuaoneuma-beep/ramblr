@@ -26,6 +26,7 @@
     <item name="kb_clipboard_confirm_cancel_btn" type="id" />
     <item name="kb_clipboard_confirm_delete_btn" type="id" />
     <item name="kb_overflow_page_dots" type="id" />
+    <item name="kb_overflow_header_hint" type="id" />
     <item name="kb_overflow_pager" type="id" />
     <item name="kb_overflow_add_tile" type="id" />
     <item name="kb_overflow_edit_container" type="id" />

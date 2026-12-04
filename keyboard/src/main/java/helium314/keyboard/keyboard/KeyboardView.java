@@ -17,6 +17,7 @@ import android.graphics.Paint;
 import android.graphics.Paint.Align;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.NinePatchDrawable;
@@ -28,6 +29,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 
+import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle;
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
+
 import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
 import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.KeyVisualAttributes;
@@ -38,6 +42,7 @@ import helium314.keyboard.latin.common.Colors;
 import helium314.keyboard.latin.common.Constants;
 import helium314.keyboard.latin.common.StringUtilsKt;
 import helium314.keyboard.latin.settings.Settings;
+import helium314.keyboard.latin.settings.SettingsValues;
 import helium314.keyboard.latin.suggestions.MoreSuggestions;
 import helium314.keyboard.latin.suggestions.MoreSuggestionsView;
 import helium314.keyboard.latin.utils.TypefaceUtils;
@@ -103,6 +108,12 @@ public class KeyboardView extends View {
     @NonNull
     private final Paint mPaint = new Paint();
     private final Paint.FontMetrics mFontMetrics = new Paint.FontMetrics();
+    @NonNull
+    private final Paint mAccentGlowFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    @NonNull
+    private final Paint mAccentGlowStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    @NonNull
+    private final RectF mAccentGlowRect = new RectF();
 
     public KeyboardView(final Context context, final AttributeSet attrs) {
         this(context, attrs, R.attr.keyboardViewStyle);
@@ -154,6 +165,9 @@ public class KeyboardView extends View {
         keyAttr.recycle();
 
         mPaint.setAntiAlias(true);
+        mAccentGlowFillPaint.setStyle(Paint.Style.FILL);
+        mAccentGlowStrokePaint.setStyle(Paint.Style.STROKE);
+        mAccentGlowStrokePaint.setStrokeWidth(1.5f * context.getResources().getDisplayMetrics().density);
         setFitsSystemWindows(true);
     }
 
@@ -402,6 +416,7 @@ public class KeyboardView extends View {
                         mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
             }
             onDrawKeyBackground(key, canvas, background);
+            onDrawKeyAccentGlow(key, canvas);
         }
         onDrawKeyTopVisuals(key, canvas, paint, params);
 
@@ -449,6 +464,45 @@ public class KeyboardView extends View {
         canvas.translate(bgX, bgY);
         background.draw(canvas);
         canvas.translate(-bgX, -bgY);
+    }
+
+    protected float getKeyAccentGlowAlpha(@NonNull final Key key) {
+        return 0f;
+    }
+
+    private void onDrawKeyAccentGlow(@NonNull final Key key, @NonNull final Canvas canvas) {
+        final SettingsValues sv = Settings.getValues();
+        if (sv == null || !sv.mKeyPressAccentGlow) {
+            return;
+        }
+        if (mColors instanceof OneUiKeyboardColors oneUi && oneUi.getSpec().isHighContrast()) {
+            return;
+        }
+        final float glowAlpha = getKeyAccentGlowAlpha(key);
+        if (glowAlpha <= 0f) {
+            return;
+        }
+        final int accent = mColors.get(ColorType.GESTURE_TRAIL);
+        final float density = getResources().getDisplayMetrics().density;
+        boolean isPill = false;
+        if (mColors instanceof OneUiKeyboardColors oneUi) {
+            final OneUiKeyCapStyle capStyle = oneUi.getEffectiveKeyCapStyle();
+            isPill = capStyle == OneUiKeyCapStyle.PILL_FILLED || capStyle == OneUiKeyCapStyle.PILL_OUTLINE;
+        }
+        final float cornerRadius = (isPill ? 20f : 6.5f) * density;
+        final float halfStroke = mAccentGlowStrokePaint.getStrokeWidth() * 0.5f;
+        mAccentGlowRect.set(
+                halfStroke,
+                halfStroke,
+                key.getDrawWidth() - halfStroke,
+                key.getHeight() - halfStroke
+        );
+        final int fillAlpha = Math.max(0, Math.min(255, Math.round(255f * 0.18f * glowAlpha)));
+        final int strokeAlpha = Math.max(0, Math.min(255, Math.round(255f * 0.55f * glowAlpha)));
+        mAccentGlowFillPaint.setColor(ColorUtils.setAlphaComponent(accent, fillAlpha));
+        mAccentGlowStrokePaint.setColor(ColorUtils.setAlphaComponent(accent, strokeAlpha));
+        canvas.drawRoundRect(mAccentGlowRect, cornerRadius, cornerRadius, mAccentGlowFillPaint);
+        canvas.drawRoundRect(mAccentGlowRect, cornerRadius, cornerRadius, mAccentGlowStrokePaint);
     }
 
     // Draw key top visuals.

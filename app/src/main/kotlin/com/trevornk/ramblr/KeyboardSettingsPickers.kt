@@ -35,8 +35,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
+import com.yeshua.rhemacadence.keyboard.CustomThemeSlot
 import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.LandscapeKeyboardMode
@@ -212,6 +214,8 @@ object KeyboardSettingsPolicy {
         delayMs <= 400 -> "Medium (0.3 seconds)"
         else -> "Long (0.5 seconds)"
     }
+
+    fun vibrationLevelLabel(level: KeyVibrationLevel): String = level.label
 
     fun clipboardRetentionLabel(minutes: Int): String = when {
         minutes <= 0 || minutes == 121 -> "Keep until cleared"
@@ -791,9 +795,9 @@ object KeyboardSettingsPickers {
     ): LinearLayout = selectableRowWithHandle(context, title, subtitle, selected, icon, onClick).row
 
     /**
-     * Elevated flat-hairline Engine status row with cobalt leading icon, live 1-line summary
-     * tagged [KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER], and concentric ring-with-core
-     * health indicator (green when Ready, amber when Loading/Degraded, neutral when Uninitialized).
+     * Elevated flat-hairline Engine status row with cobalt leading icon, compact 2-line summary
+     * tagged [KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER], and non-interactive status pill
+     * badge (Ready / Loading / Attention / Idle).
      */
     fun buildEngineStatusRow(
         context: Context,
@@ -833,9 +837,9 @@ object KeyboardSettingsPickers {
         })
         textCol.addView(TextView(context).apply {
             tag = KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER
-            text = status.toFooterSummary()
+            text = status.toCompactSummary()
             textSize = 13f
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(secondaryText)
             setPadding(0, dp(context, 3), 0, 0)
@@ -848,75 +852,56 @@ object KeyboardSettingsPickers {
         row.addView(textCol)
 
         val health = KeyboardSettingsPolicy.engineHealthState(status)
-        val indicator = buildStatusRingIndicator(context, health)
-        row.addView(indicator)
+        val badge = buildEngineStatusPillBadge(context, status, health)
+        row.addView(badge)
 
         return row
     }
 
-    private fun buildStatusRingIndicator(
+    private fun buildEngineStatusPillBadge(
         context: Context,
+        status: KeyboardEngineStatus,
         health: KeyboardSettingsPolicy.EngineHealthState,
-    ): FrameLayout {
-        val ringColor = when (health) {
+    ): TextView {
+        val accentColor = when (health) {
             KeyboardSettingsPolicy.EngineHealthState.READY ->
                 ContextCompat.getColor(context, R.color.oneui_locked_green)
             KeyboardSettingsPolicy.EngineHealthState.WARNING ->
                 ContextCompat.getColor(context, R.color.oneui_warning_amber)
             KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED ->
-                ContextCompat.getColor(context, R.color.oneui_indicator_ring)
+                OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
         }
-        val active = health != KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED
-
-        val container = FrameLayout(context).apply {
+        val fillColor = when (health) {
+            KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED ->
+                ContextCompat.getColor(context, R.color.oneui_pill_surface)
+            else -> ColorUtils.setAlphaComponent(accentColor, 0x26)
+        }
+        val strokeColor = when (health) {
+            KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED ->
+                OneUiComponents.hairlineColor(context)
+            else -> ColorUtils.setAlphaComponent(accentColor, 0x66)
+        }
+        val label = status.toStatusBadgeLabel()
+        return TextView(context).apply {
             tag = "engine_status_indicator"
-            layoutParams = LinearLayout.LayoutParams(
-                dp(context, OneUiComponents.INDICATOR_TOUCH_DP),
-                dp(context, OneUiComponents.INDICATOR_TOUCH_DP),
+            text = label
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            gravity = Gravity.CENTER
+            isClickable = false
+            isFocusable = false
+            setTextColor(accentColor)
+            setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
+            background = OneUiComponents.roundedBg(
+                fillColor = fillColor,
+                radiusPx = dp(context, 12).toFloat(),
+                strokeWidthPx = 1,
+                strokeColor = strokeColor,
             )
-            contentDescription = when (health) {
-                KeyboardSettingsPolicy.EngineHealthState.READY -> "Engine ready"
-                KeyboardSettingsPolicy.EngineHealthState.WARNING -> "Engine attention needed"
-                KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED -> "Engine uninitialized"
-            }
+            contentDescription = "Engine $label"
+            layoutParams = LinearLayout.LayoutParams(LP_WRAP, LP_WRAP)
         }
-        if (active) {
-            // Subtle ambient glow halo around the active status ring
-            container.addView(View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(ColorUtils.setAlphaComponent(ringColor, 0x26))
-                }
-                layoutParams = FrameLayout.LayoutParams(dp(context, 28), dp(context, 28), Gravity.CENTER)
-            })
-        }
-        container.addView(View(context).apply {
-            tag = OneUiComponents.TAG_DOT_RING
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
-                setStroke(dpFloat(context, OneUiComponents.INDICATOR_RING_STROKE_DP), ringColor)
-            }
-            layoutParams = FrameLayout.LayoutParams(
-                dp(context, OneUiComponents.INDICATOR_RING_DP),
-                dp(context, OneUiComponents.INDICATOR_RING_DP),
-                Gravity.CENTER,
-            )
-        })
-        container.addView(View(context).apply {
-            tag = OneUiComponents.TAG_DOT_CORE
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(ringColor)
-            }
-            visibility = if (active) View.VISIBLE else View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                dp(context, OneUiComponents.INDICATOR_CORE_DP),
-                dp(context, OneUiComponents.INDICATOR_CORE_DP),
-                Gravity.CENTER,
-            )
-        })
-        return container
     }
 
     /**
@@ -1178,6 +1163,90 @@ object KeyboardSettingsPickers {
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(primaryText)
+        })
+        return chip
+    }
+
+    /**
+     * Flat-hairline saveable Custom Studio slot pill (1..4) with dual-tone dot when saved,
+     * subtle empty outline when blank, and cobalt selection ring when active.
+     */
+    fun buildCustomThemeSlotChip(
+        context: Context,
+        slotIndex: Int,
+        slot: CustomThemeSlot?,
+        active: Boolean,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null,
+    ): LinearLayout {
+        val accent = OneUiComponents.attrColor(context, com.google.android.material.R.attr.colorPrimary)
+        val pillSurface = ContextCompat.getColor(context, R.color.oneui_pill_surface)
+        val primaryText = OneUiComponents.attrColor(context, android.R.attr.textColorPrimary)
+        val secondaryText = OneUiComponents.attrColor(context, android.R.attr.textColorSecondary)
+        val hairline = OneUiComponents.hairlineColor(context)
+        val isSaved = slot != null
+
+        val chip = LinearLayout(context).apply {
+            tag = KeyboardSettingsActivity.TAG_CUSTOM_SLOT_PREFIX + slotIndex
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isSelected = active
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8))
+            background = OneUiComponents.roundedBg(
+                fillColor = pillSurface,
+                radiusPx = dp(context, 16).toFloat(),
+                strokeWidthPx = dp(context, if (active) 2 else 1).coerceAtLeast(1),
+                strokeColor = if (active) accent else hairline,
+            )
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                onClick()
+            }
+            if (onLongClick != null) {
+                setOnLongClickListener {
+                    UiTapHaptics.tick(this)
+                    onLongClick()
+                    true
+                }
+            }
+        }
+
+        val dot = View(context).apply {
+            background = if (isSaved) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(slot.colors.surface, slot.colors.accent),
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(1, hairline)
+                }
+            } else {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dpFloat(context, 1.2f), ContextCompat.getColor(context, R.color.oneui_indicator_ring))
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(context, 14), dp(context, 14)).apply {
+                marginEnd = dp(context, 6)
+            }
+        }
+        chip.addView(dot)
+        chip.addView(TextView(context).apply {
+            text = slot?.name ?: "Slot ${slotIndex + 1}"
+            textSize = 12f
+            typeface = if (active || isSaved) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(
+                when {
+                    active -> accent
+                    isSaved -> primaryText
+                    else -> secondaryText
+                },
+            )
         })
         return chip
     }
@@ -1452,6 +1521,11 @@ object KeyboardSettingsPickers {
             layoutParams = FrameLayout.LayoutParams(dp(context, 15), dp(context, 15), Gravity.CENTER)
         })
         strip.addView(toolsPill)
+
+        strip.addView(View(context).apply {
+            tag = KeyboardSettingsActivity.TAG_PREVIEW_TOOLBAR_SPACER
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
 
         listOf(
             KeyboardR.drawable.kb_ic_emoji,

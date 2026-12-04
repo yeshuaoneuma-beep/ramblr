@@ -18,6 +18,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Paint.Align;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
@@ -27,6 +28,8 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 
 import helium314.keyboard.accessibility.AccessibilityUtils;
 import helium314.keyboard.accessibility.MainKeyboardAccessibilityDelegate;
@@ -55,12 +58,14 @@ import helium314.keyboard.latin.define.DebugFlags;
 import helium314.keyboard.latin.settings.DebugSettings;
 import helium314.keyboard.latin.settings.Defaults;
 import helium314.keyboard.latin.settings.Settings;
+import helium314.keyboard.latin.settings.SettingsValues;
 import helium314.keyboard.latin.utils.KtxKt;
 import helium314.keyboard.latin.utils.LanguageOnSpacebarUtils;
 import helium314.keyboard.latin.utils.Log;
 import helium314.keyboard.latin.utils.TypefaceUtils;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.WeakHashMap;
@@ -110,6 +115,8 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     private final View mPopupKeysKeyboardContainer;
     private final View mPopupKeysKeyboardForActionContainer;
     private final WeakHashMap<Key, Keyboard> mPopupKeysKeyboardCache = new WeakHashMap<>();
+    private static final long KEY_GLOW_DECAY_MS = 120L;
+    private final HashMap<Key, Long> mKeyGlowReleaseTimes = new HashMap<>();
     private final boolean mConfigShowPopupKeysKeyboardAtTouchedPoint;
     // More keys panel (used by both popup keys keyboard and more suggestions view)
     // TODO: Consider extending to support multiple popup keys panels
@@ -306,6 +313,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     public void setKeyboard(@NonNull final Keyboard keyboard) {
         // Remove any pending messages, except dismissing preview and key repeat.
         mTimerHandler.cancelLongPressTimers();
+        mKeyGlowReleaseTimes.clear();
         super.setKeyboard(keyboard);
         mKeyDetector.setKeyboard(
                 keyboard, -getPaddingLeft(), -getPaddingTop() + getVerticalCorrection());
@@ -357,10 +365,55 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         windowContentView.addView(mDrawingPreviewPlacerView);
     }
 
+    private boolean isKeyPressAccentGlowActive() {
+        final SettingsValues sv = Settings.getValues();
+        if (sv == null || !sv.mKeyPressAccentGlow) {
+            return false;
+        }
+        return !(mColors instanceof OneUiKeyboardColors oneUi && oneUi.getSpec().isHighContrast());
+    }
+
+    private boolean isAccentGlowAnimationEnabled() {
+        try {
+            return android.provider.Settings.Global.getFloat(
+                    getContext().getContentResolver(),
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1.0f) != 0.0f;
+        } catch (final Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    protected float getKeyAccentGlowAlpha(@NonNull final Key key) {
+        final Long releaseTime = mKeyGlowReleaseTimes.get(key);
+        if (releaseTime == null) {
+            return 0f;
+        }
+        if (releaseTime < 0L) {
+            return 1.0f;
+        }
+        if (!isAccentGlowAnimationEnabled() || !isAttachedToWindow()) {
+            mKeyGlowReleaseTimes.remove(key);
+            return 0f;
+        }
+        final long elapsed = SystemClock.uptimeMillis() - releaseTime;
+        if (elapsed >= KEY_GLOW_DECAY_MS) {
+            mKeyGlowReleaseTimes.remove(key);
+            return 0f;
+        }
+        final float remaining = 1.0f - ((float) elapsed / (float) KEY_GLOW_DECAY_MS);
+        postOnAnimation(() -> invalidateKey(key));
+        return Math.max(0f, Math.min(1f, remaining));
+    }
+
     // Implements {@link DrawingProxy#onKeyPressed(Key,boolean)}.
     @Override
     public void onKeyPressed(@NonNull final Key key, final boolean withPreview) {
         key.onPressed();
+        if (isKeyPressAccentGlowActive()) {
+            mKeyGlowReleaseTimes.put(key, -1L);
+        }
         invalidateKey(key);
 
         final Keyboard keyboard = getKeyboard();
@@ -389,6 +442,13 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     @Override
     public void onKeyReleased(@NonNull final Key key, final boolean withAnimation) {
         key.onReleased();
+        if (mKeyGlowReleaseTimes.containsKey(key)) {
+            if (isKeyPressAccentGlowActive() && isAccentGlowAnimationEnabled() && isAttachedToWindow()) {
+                mKeyGlowReleaseTimes.put(key, SystemClock.uptimeMillis());
+            } else {
+                mKeyGlowReleaseTimes.remove(key);
+            }
+        }
         invalidateKey(key);
         if (key.hasPreview()) {
             if (withAnimation) {
@@ -474,6 +534,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        mKeyGlowReleaseTimes.clear();
         mDrawingPreviewPlacerView.removeAllViews();
     }
 
@@ -622,10 +683,12 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     public void closing() {
         cancelAllOngoingEvents();
+        mKeyGlowReleaseTimes.clear();
         mPopupKeysKeyboardCache.clear();
     }
 
     public void onHideWindow() {
+        mKeyGlowReleaseTimes.clear();
         onDismissPopupKeysPanel();
         final MainKeyboardAccessibilityDelegate accessibilityDelegate = mAccessibilityDelegate;
         if (accessibilityDelegate != null

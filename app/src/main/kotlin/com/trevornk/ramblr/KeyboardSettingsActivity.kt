@@ -26,6 +26,7 @@ import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel
 import com.yeshua.rhemacadence.keyboard.KeyboardPrefsMigration
 import com.yeshua.rhemacadence.keyboard.KeyboardRuntimeInit
 import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
@@ -40,6 +41,7 @@ import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
 import com.yeshua.rhemacadence.keyboard.ScreenshotPermissionHelper
+import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
@@ -671,14 +673,33 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             )
         }
 
-        val (vibrateRow, _) = KeyboardSettingsPickers.switchRow(
-            context = this,
+        val vibrationLevels = KeyVibrationLevel.entries
+        lateinit var vibrateRow: LinearLayout
+        vibrateRow = settingsRow(
             title = "Key-press vibration",
-            subtitle = "Vibrate when tapping keys",
-            checked = KeyboardSettingsController.isVibrationEnabled(this),
+            subtitle = KeyboardSettingsPolicy.vibrationLevelLabel(
+                KeyboardSettingsController.getKeyVibrationLevel(this),
+            ),
             icon = R.drawable.ic_kb_settings_vibration,
-        ) { enabled ->
-            KeyboardSettingsController.setVibrationEnabled(this, enabled)
+        ) {
+            val currentLevel = KeyboardSettingsController.getKeyVibrationLevel(this)
+            val checkedIndex = vibrationLevels.indexOf(currentLevel).coerceAtLeast(0)
+            showManagedDialog(
+                OneUiComponents.flatSingleChoiceDialog(
+                    context = this,
+                    title = "Key-press vibration",
+                    items = vibrationLevels.map { KeyboardSettingsPolicy.vibrationLevelLabel(it) },
+                    checkedIndex = checkedIndex,
+                ) { index ->
+                    val chosen = vibrationLevels[index]
+                    KeyboardSettingsController.setKeyVibrationLevel(this, chosen)
+                    AudioAndHapticFeedbackManager.getInstance().previewVibrationLevel(this, chosen)
+                    vibrateRow.findViewWithTag<TextView>("subtitle")?.text =
+                        KeyboardSettingsPolicy.vibrationLevelLabel(chosen)
+                },
+            )
+        }.apply {
+            tag = TAG_VIBRATION_LEVEL_ROW
         }
 
         val (soundRow, _) = KeyboardSettingsPickers.switchRow(
@@ -693,7 +714,23 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
         addFlatRows(root, listOf(swipeRow, delayRow, vibrateRow, soundRow))
 
-        // 5. Reset & elevated Keyboard engine status row
+        // 5. Voice & AI engines cross-link
+        root.addView(sectionHeader("Voice & AI"))
+        val voiceAiEnginesRow = settingsRow(
+            title = "Voice & AI engines",
+            subtitle = "Speech recognition, AI cleanup, and provider settings",
+            icon = R.drawable.ic_settings_auto_awesome,
+        ) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }.apply {
+            tag = TAG_VOICE_AI_ENGINES_ROW
+        }
+        addFlatRows(root, listOf(voiceAiEnginesRow))
+
+        // 6. Reset & elevated Keyboard engine status row
         root.addView(sectionHeader("Reset"))
         val resetRow = settingsRow(
             title = "Reset to default settings",
@@ -989,6 +1026,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val previewHost = FrameLayout(this)
         val tileHandles = linkedMapOf<OneUiThemeMode, KeyboardSettingsPickers.ThemeModeTileHandle>()
         lateinit var refreshPreview: () -> Unit
+        var refreshSavedSlots: () -> Unit = {}
 
         fun resolvedPreviewSpec(): OneUiPaletteSpec {
             val mode = KeyboardSettingsController.getThemeMode(this)
@@ -1072,6 +1110,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                         KeyboardSettingsController.setThemeMode(this, mode)
                         updateThemeTileSelection(mode)
                         refreshPreview()
+                        refreshSavedSlots()
                     }
                     tileHandles[mode] = handle
                     handle.tile.layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
@@ -1117,6 +1156,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 updateThemeTileSelection(OneUiThemeMode.CUSTOM)
                 refreshPreview()
                 renderEditorTab()
+                refreshSavedSlots()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(LP_WRAP, LP_WRAP).apply {
                     if (idx < KeyboardSettingsPolicy.QUICK_PALETTE_PRESETS.lastIndex) {
@@ -1130,6 +1170,132 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             isHorizontalScrollBarEnabled = false
             addView(starterRow)
         })
+
+        fun currentPaletteForSlotSave(): CustomThemeColors =
+            KeyboardSettingsPolicy.seedCustomColorsFromPreset(
+                activeMode = KeyboardSettingsController.getThemeMode(this),
+                isSystemNight = isSystemNight(),
+                currentCustom = KeyboardSettingsController.getCustomThemeColors(this),
+            ).normalized()
+
+        fun saveCurrentToSlot(slotIndex: Int) {
+            val colorsToSave = currentPaletteForSlotSave()
+            KeyboardSettingsController.saveCustomThemeSlot(this, slotIndex, colorsToSave)
+            KeyboardSettingsController.setCustomThemeColors(this, colorsToSave)
+            if (KeyboardSettingsController.getThemeMode(this) != OneUiThemeMode.CUSTOM) {
+                KeyboardSettingsController.setThemeMode(this, OneUiThemeMode.CUSTOM)
+            }
+            updateThemeTileSelection(OneUiThemeMode.CUSTOM)
+            refreshPreview()
+            renderEditorTab()
+            refreshSavedSlots()
+            toast("Saved to Slot ${slotIndex + 1}")
+        }
+
+        val savedSlotsHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(4), dp(20), dp(6))
+        }
+        savedSlotsHeader.addView(TextView(this).apply {
+            text = "Saved slots"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(attrColor(android.R.attr.textColorSecondary))
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
+        })
+        val saveCurrentBtn = KeyboardSettingsPickers.buildPillButton(
+            context = this,
+            label = "Save current",
+            primary = false,
+        ) {
+            val slots = KeyboardSettingsController.getCustomThemeSlots(this)
+            val activeSlot = KeyboardSettingsController.getActiveCustomThemeSlot(this)
+            val items = (0 until KeyboardSettingsController.CUSTOM_THEME_SLOT_COUNT).map { idx ->
+                val stateLabel = if (slots[idx] != null) "Saved" else "Empty"
+                "Slot ${idx + 1} ($stateLabel)"
+            }
+            showManagedDialog(
+                OneUiComponents.flatSingleChoiceDialog(
+                    context = this,
+                    title = "Save current theme",
+                    items = items,
+                    checkedIndex = if (activeSlot in 0 until KeyboardSettingsController.CUSTOM_THEME_SLOT_COUNT) activeSlot else 0,
+                ) { chosenIndex ->
+                    saveCurrentToSlot(chosenIndex)
+                },
+            )
+        }.apply {
+            tag = TAG_SAVE_CUSTOM_SLOT_BTN
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            textSize = 12.5f
+        }
+        savedSlotsHeader.addView(saveCurrentBtn)
+        root.addView(savedSlotsHeader)
+
+        val savedSlotsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(20), 0, dp(20), dp(10))
+        }
+        refreshSavedSlots = {
+            savedSlotsRow.removeAllViews()
+            val slots = KeyboardSettingsController.getCustomThemeSlots(this)
+            val activeSlot = if (KeyboardSettingsController.getThemeMode(this) == OneUiThemeMode.CUSTOM) {
+                KeyboardSettingsController.getActiveCustomThemeSlot(this)
+            } else {
+                -1
+            }
+            for (slotIdx in 0 until KeyboardSettingsController.CUSTOM_THEME_SLOT_COUNT) {
+                val slot = slots.getOrNull(slotIdx)
+                val chip = KeyboardSettingsPickers.buildCustomThemeSlotChip(
+                    context = this,
+                    slotIndex = slotIdx,
+                    slot = slot,
+                    active = (slot != null && slotIdx == activeSlot),
+                    onClick = {
+                        if (slot == null) {
+                            saveCurrentToSlot(slotIdx)
+                        } else {
+                            KeyboardSettingsController.loadCustomThemeSlot(this, slotIdx)
+                            updateThemeTileSelection(OneUiThemeMode.CUSTOM)
+                            refreshPreview()
+                            renderEditorTab()
+                            refreshSavedSlots()
+                        }
+                    },
+                    onLongClick = if (slot != null) {
+                        {
+                            val dialog = AlertDialog.Builder(this)
+                                .setTitle("Slot ${slotIdx + 1}")
+                                .setItems(arrayOf("Overwrite with current", "Clear slot")) { _, which ->
+                                    when (which) {
+                                        0 -> saveCurrentToSlot(slotIdx)
+                                        1 -> {
+                                            KeyboardSettingsController.clearCustomThemeSlot(this, slotIdx)
+                                            refreshSavedSlots()
+                                            toast("Cleared Slot ${slotIdx + 1}")
+                                        }
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                            showManagedDialog(dialog)
+                        }
+                    } else {
+                        null
+                    },
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                        if (slotIdx < KeyboardSettingsController.CUSTOM_THEME_SLOT_COUNT - 1) {
+                            marginEnd = dp(6)
+                        }
+                    }
+                }
+                savedSlotsRow.addView(chip)
+            }
+        }
+        root.addView(savedSlotsRow)
+        refreshSavedSlots()
 
         // Auto-balance contrast toggle row with visible circular CobaltRingToggleView
         lateinit var autoBalanceToggleRef: OneUiComponents.CobaltRingToggleView
@@ -1390,6 +1556,18 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                         editCustomStudio { base -> base.copy(keyFillAlphaPercent = nextAlpha) }
                     },
                 )
+                styleHost.addView(hairlineDivider(24, 24))
+                val (glowRow, _) = KeyboardSettingsPickers.switchRow(
+                    context = this,
+                    title = "Key-press accent glow",
+                    subtitle = "Add a subtle accent glow around keys when pressed",
+                    checked = KeyboardSettingsController.isKeyPressAccentGlowEnabled(this),
+                    switchTag = TAG_KEY_PRESS_ACCENT_GLOW_TOGGLE,
+                ) { enabled ->
+                    KeyboardSettingsController.setKeyPressAccentGlowEnabled(this, enabled)
+                }
+                glowRow.tag = TAG_KEY_PRESS_ACCENT_GLOW_ROW
+                styleHost.addView(glowRow)
                 editorHost.addView(styleHost)
             }
         }
@@ -1841,6 +2019,13 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_STICKY_TEST_INPUT = "keyboard_sticky_test_input"
         const val TAG_AUTO_BALANCE_CONTRAST = "keyboard_auto_balance_contrast"
         const val TAG_AUTO_BALANCE_CONTRAST_TOGGLE = "keyboard_auto_balance_contrast_toggle"
+        const val TAG_VIBRATION_LEVEL_ROW = "keyboard_vibration_level_row"
+        const val TAG_SAVE_CUSTOM_SLOT_BTN = "keyboard_save_custom_slot_btn"
+        const val TAG_CUSTOM_SLOT_PREFIX = "keyboard_custom_slot_"
+        const val TAG_KEY_PRESS_ACCENT_GLOW_ROW = "keyboard_key_press_accent_glow_row"
+        const val TAG_KEY_PRESS_ACCENT_GLOW_TOGGLE = "keyboard_key_press_accent_glow_toggle"
+        const val TAG_PREVIEW_TOOLBAR_SPACER = "keyboard_preview_toolbar_spacer"
+        const val TAG_VOICE_AI_ENGINES_ROW = "keyboard_voice_ai_engines_row"
 
         fun mainRowSubtitle(context: Context): String = runCatching {
             val lang = KeyboardSettingsPolicy.languageLabel(

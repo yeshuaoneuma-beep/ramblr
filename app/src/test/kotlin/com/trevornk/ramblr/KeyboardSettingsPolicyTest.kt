@@ -21,6 +21,7 @@ import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
 import com.yeshua.rhemacadence.keyboard.EmojiSizeTier
 import com.yeshua.rhemacadence.keyboard.HighContrastPalette
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
 import com.yeshua.rhemacadence.keyboard.KeyboardSettingsController
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
@@ -212,11 +213,13 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `elevated engine status row renders toFooterSummary, health state, and opens diagnostics dialog`() {
+    fun `elevated engine status row renders toCompactSummary, maxLines 2, non-interactive pill badge, and opens diagnostics dialog`() {
         assertEquals(
             KeyboardSettingsPolicy.EngineHealthState.UNINITIALIZED,
             KeyboardSettingsPolicy.engineHealthState(KeyboardEngineStatus.UNINITIALIZED),
         )
+        assertEquals("Not initialized • Tap keyboard to start", KeyboardEngineStatus.UNINITIALIZED.toCompactSummary())
+        assertEquals("Idle", KeyboardEngineStatus.UNINITIALIZED.toStatusBadgeLabel())
 
         val ready = KeyboardEngineStatus(
             jniLoaded = true,
@@ -236,10 +239,14 @@ class KeyboardSettingsPolicyTest {
             KeyboardSettingsPolicy.EngineHealthState.READY,
             KeyboardSettingsPolicy.engineHealthState(ready),
         )
+        assertEquals("Ready • en-GB • Dictionary & suggestions active", ready.toCompactSummary())
+        assertEquals("Ready", ready.toStatusBadgeLabel())
         assertEquals(
             KeyboardSettingsPolicy.EngineHealthState.WARNING,
             KeyboardSettingsPolicy.engineHealthState(ready.copy(mainDictStatus = MainDictStatus.LOADING)),
         )
+        assertEquals("Loading", ready.copy(mainDictStatus = MainDictStatus.LOADING).toStatusBadgeLabel())
+        assertEquals("Attention", ready.copy(mainDictStatus = MainDictStatus.ERROR).toStatusBadgeLabel())
 
         RhemaKeyboardBridgeRegistry.get().onEngineStatusUpdated(ready)
 
@@ -249,9 +256,16 @@ class KeyboardSettingsPolicyTest {
             KeyboardSettingsActivity.TAG_ENGINE_STATUS_FOOTER,
         )
         assertNotNull(footer)
-        assertEquals(ready.toFooterSummary(), footer.text.toString())
+        assertEquals(ready.toCompactSummary(), footer.text.toString())
+        assertEquals(2, footer.maxLines)
         assertTrue(decor.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Keyboard engine" })
-        assertNotNull(decor.findViewWithTag<View>("engine_status_indicator"))
+
+        val badge = decor.findViewWithTag<View>("engine_status_indicator")
+        assertNotNull(badge)
+        assertTrue("Engine status badge must be a non-interactive pill TextView", badge is TextView)
+        assertEquals("Ready", (badge as TextView).text.toString())
+        assertFalse(badge.isClickable)
+        assertFalse(badge.isFocusable)
 
         footer.performClick()
         shadowOf(Looper.getMainLooper()).idle()
@@ -852,7 +866,7 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 70 are wired`() {
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 71 are wired`() {
         assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
@@ -886,6 +900,90 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(70L, pkgInfo.longVersionCode)
+        assertEquals(71L, pkgInfo.longVersionCode)
+    }
+
+    @Test
+    fun `v71-A vibration level picker, Voice and AI cross-link, preview toolbar spacer, 4-slot persistence, and key-press accent glow work cleanly`() {
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        val root = activity.window.decorView
+
+        // 1) 4-level Key-press vibration picker
+        val vibRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VIBRATION_LEVEL_ROW)
+        assertNotNull(vibRow)
+        assertEquals("Off", vibRow.findViewWithTag<TextView>("subtitle").text.toString())
+        vibRow.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val vibDialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertNotNull(vibDialog)
+        assertTrue(vibDialog.isShowing)
+        val vibDialogRoot = vibDialog.window!!.decorView
+        assertTrue(vibDialogRoot.allViews().none { it is RadioButton || it is RadioGroup || it is CompoundButton })
+        val strongChoice = vibDialogRoot.allViews().first { v ->
+            v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Strong" }
+        }
+        strongChoice.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(KeyVibrationLevel.STRONG, KeyboardSettingsController.getKeyVibrationLevel(app))
+        assertEquals("Strong", vibRow.findViewWithTag<TextView>("subtitle").text.toString())
+
+        // 2) Voice & AI engines cross-link -> MainActivity with CLEAR_TOP | SINGLE_TOP
+        val voiceAiRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VOICE_AI_ENGINES_ROW)
+        assertNotNull(voiceAiRow)
+        voiceAiRow.performClick()
+        val mainIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(mainIntent)
+        assertEquals(MainActivity::class.java.name, mainIntent.component?.className)
+        assertTrue((mainIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+        assertTrue((mainIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+
+        // 3) Theme page: preview toolbar spacer + 4 saved slots + Key-press accent glow under Key Style
+        root.findClickableRow("Theme").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        val themeRoot = activity.window.decorView
+
+        val spacer = themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_PREVIEW_TOOLBAR_SPACER)
+        assertNotNull("Theme preview toolbar must include flexible spacer aligning icons right", spacer)
+        assertEquals(1f, (spacer.layoutParams as android.widget.LinearLayout.LayoutParams).weight, 0.001f)
+
+        // Save Emerald Slate preset into Slot 1, then Midnight Cobalt into Slot 2, then load Slot 1 back
+        val emeraldChip = themeRoot.allViews().first { v ->
+            v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Emerald Slate" }
+        }
+        emeraldChip.performClick()
+        val emeraldAccent = KeyboardSettingsController.getCustomThemeColors(app).accent
+        themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CUSTOM_SLOT_PREFIX + 0).performClick()
+        assertEquals(0, KeyboardSettingsController.getActiveCustomThemeSlot(app))
+        assertEquals(emeraldAccent, KeyboardSettingsController.getCustomThemeSlots(app)[0]?.colors?.accent)
+
+        val sunsetChip = themeRoot.allViews().first { v ->
+            v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Sunset Ember" }
+        }
+        sunsetChip.performClick()
+        val sunsetAccent = KeyboardSettingsController.getCustomThemeColors(app).accent
+        assertNotNull(themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SAVE_CUSTOM_SLOT_BTN))
+        themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CUSTOM_SLOT_PREFIX + 1).performClick()
+        assertEquals(1, KeyboardSettingsController.getActiveCustomThemeSlot(app))
+        assertEquals(sunsetAccent, KeyboardSettingsController.getCustomThemeSlots(app)[1]?.colors?.accent)
+
+        // Tap Slot 1 -> reloads Emerald Slate palette and marks Slot 1 active
+        themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CUSTOM_SLOT_PREFIX + 0).performClick()
+        assertEquals(0, KeyboardSettingsController.getActiveCustomThemeSlot(app))
+        assertEquals(emeraldAccent, KeyboardSettingsController.getCustomThemeColors(app).accent)
+        assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
+
+        // Key Style tab -> Key-press accent glow toggle persists
+        themeRoot.findClickableWithText("Key Style").performClick()
+        val glowRow = themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_KEY_PRESS_ACCENT_GLOW_ROW)
+        val glowToggle = themeRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_KEY_PRESS_ACCENT_GLOW_TOGGLE,
+        )
+        assertNotNull(glowRow)
+        assertNotNull(glowToggle)
+        assertFalse(glowToggle.isChecked)
+        assertFalse(KeyboardSettingsController.isKeyPressAccentGlowEnabled(app))
+        glowRow.performClick()
+        assertTrue(glowToggle.isChecked)
+        assertTrue(KeyboardSettingsController.isKeyPressAccentGlowEnabled(app))
     }
 }

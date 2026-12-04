@@ -218,7 +218,7 @@ public class LatinIME extends InputMethodService implements
 
                 @Override
                 public void onDismissAiPanel() {
-                    mKeyboardSwitcher.dismissAiPolishPanelImmediate();
+                    mKeyboardSwitcher.dismissAiPolishPanel();
                 }
 
                 @Override
@@ -1879,7 +1879,10 @@ public class LatinIME extends InputMethodService implements
                 || code == KeyCode.SPLIT_LAYOUT
                 || code == KeyCode.DPAD
                 || code == KeyCode.SETTINGS
-                || code == KeyCode.AI_POLISH;
+                || code == KeyCode.AI_POLISH
+                || code == KeyCode.VOICE_INPUT
+                || code == KeyCode.EMOJI
+                || code == KeyCode.CLIPBOARD;
         if (switchesLayoutOrMode) {
             mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
         } else {

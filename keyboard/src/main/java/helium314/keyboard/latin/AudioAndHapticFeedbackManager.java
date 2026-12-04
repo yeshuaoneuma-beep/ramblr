@@ -8,10 +8,16 @@ package helium314.keyboard.latin;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel;
 
 import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
@@ -66,31 +72,61 @@ public final class AudioAndHapticFeedbackManager {
     }
 
     public void vibrate(final long milliseconds) {
-        if (mVibrator == null || milliseconds <= 0) {
+        vibrateOneShot(mVibrator, milliseconds, VibrationEffect.DEFAULT_AMPLITUDE);
+    }
+
+    public static void vibrateOneShot(
+            @Nullable final Vibrator vibrator,
+            final long durationMs,
+            final int amplitude
+    ) {
+        if (vibrator == null || durationMs <= 0L) {
             return;
         }
         try {
-            mVibrator.vibrate(
-                    VibrationEffect.createOneShot(milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+            if (!vibrator.hasVibrator()) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                final int resolvedAmplitude;
+                boolean supportsAmplitude = false;
+                try {
+                    supportsAmplitude = vibrator.hasAmplitudeControl();
+                } catch (final Throwable ignored) {
+                    supportsAmplitude = false;
+                }
+                if (supportsAmplitude && amplitude > 0) {
+                    resolvedAmplitude = Math.max(1, Math.min(255, amplitude));
+                } else {
+                    resolvedAmplitude = VibrationEffect.DEFAULT_AMPLITUDE;
+                }
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, resolvedAmplitude));
+            } else {
+                @SuppressWarnings("deprecation")
+                final long legacyDuration = durationMs;
+                vibrator.vibrate(legacyDuration);
+            }
         } catch (final Throwable ignored) {
             // Safely ignore in restricted/test environments.
         }
     }
 
-    private void vibratePredefinedFallback(final HapticEvent hapticEvent) {
-        if (!hasVibrator()) {
+    public void previewVibrationLevel(
+            @NonNull final Context context,
+            @NonNull final KeyVibrationLevel level
+    ) {
+        if (level == KeyVibrationLevel.OFF) {
             return;
         }
-        try {
-            final int effectId = switch (hapticEvent) {
-                case KEY_LONG_PRESS -> VibrationEffect.EFFECT_HEAVY_CLICK;
-                case KEY_PRESS, KEY_REPEAT, GESTURE_MOVE -> VibrationEffect.EFFECT_TICK;
-                default -> VibrationEffect.EFFECT_TICK;
-            };
-            mVibrator.vibrate(VibrationEffect.createPredefined(effectId));
-        } catch (final Throwable ignored) {
-            vibrate(8L);
+        Vibrator vibrator = mVibrator;
+        if (vibrator == null) {
+            try {
+                vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            } catch (final Throwable ignored) {
+                vibrator = null;
+            }
         }
+        vibrateOneShot(vibrator, level.getKeyPressDurationMs(), level.getKeyPressAmplitude());
     }
 
     private boolean reevaluateIfSoundIsOn() {
@@ -121,7 +157,11 @@ public final class AudioAndHapticFeedbackManager {
     }
 
     public void performHapticFeedback(final View viewToPerformHapticFeedbackOn, final HapticEvent hapticEvent) {
-        if (mSettingsValues == null || !mSettingsValues.mVibrateOn
+        if (mSettingsValues == null) {
+            return;
+        }
+        final KeyVibrationLevel level = mSettingsValues.mKeyVibrationLevel;
+        if (level == null || level == KeyVibrationLevel.OFF || !mSettingsValues.mVibrateOn
                 || (mDoNotDisturb && !mSettingsValues.mVibrateInDndMode)) {
             return;
         }
@@ -130,25 +170,42 @@ public final class AudioAndHapticFeedbackManager {
             return;
         }
         if (hapticEvent.allowCustomDuration && mSettingsValues.mKeypressVibrationDuration >= 0) {
-            vibrate(mSettingsValues.mKeypressVibrationDuration);
+            vibrateOneShot(mVibrator, mSettingsValues.mKeypressVibrationDuration, VibrationEffect.DEFAULT_AMPLITUDE);
             return;
         }
-        // Always ignore both view and global settings so user's keyboard vibration toggle takes effect.
-        @SuppressWarnings("deprecation")
-        final int flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
-                | HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING;
-        boolean performed = false;
-        if (viewToPerformHapticFeedbackOn != null) {
-            try {
-                performed = viewToPerformHapticFeedbackOn.performHapticFeedback(
-                        hapticEvent.feedbackConstant,
-                        flags);
-            } catch (final Throwable ignored) {
-                performed = false;
+        final long durationMs;
+        final int amplitude;
+        switch (hapticEvent) {
+            case KEY_LONG_PRESS -> {
+                durationMs = level.getLongPressDurationMs();
+                amplitude = level.getLongPressAmplitude();
+            }
+            case GESTURE_MOVE, KEY_REPEAT -> {
+                durationMs = level.getGestureDurationMs();
+                amplitude = level.getGestureAmplitude();
+            }
+            case KEY_PRESS -> {
+                durationMs = level.getKeyPressDurationMs();
+                amplitude = level.getKeyPressAmplitude();
+            }
+            default -> {
+                return;
             }
         }
-        if (!performed) {
-            vibratePredefinedFallback(hapticEvent);
+        if (hasVibrator()) {
+            vibrateOneShot(mVibrator, durationMs, amplitude);
+            return;
+        }
+        // Fallback to View haptic feedback only when no Vibrator service is present.
+        if (viewToPerformHapticFeedbackOn != null) {
+            @SuppressWarnings("deprecation")
+            final int flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+                    | HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING;
+            try {
+                viewToPerformHapticFeedbackOn.performHapticFeedback(hapticEvent.feedbackConstant, flags);
+            } catch (final Throwable ignored) {
+                // Safely ignore in restricted/test environments.
+            }
         }
     }
 

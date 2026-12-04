@@ -24,7 +24,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AnimationUtils;
-import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
@@ -135,9 +134,10 @@ public final class KeyboardSwitcher {
     private boolean mThemeNeedsReload;
     private boolean mSuppressNextPanelCloseAnimation = false;
     private boolean mIsOverflowToolsClosing = false;
-    private static final Interpolator PANEL_SLIDE_INTERPOLATOR = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
-    private static final Interpolator TOOLS_OPEN_INTERPOLATOR = new DecelerateInterpolator(1.8f);
-    private static final Interpolator TOOLS_CLOSE_INTERPOLATOR = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
+    private boolean mIsAiPolishClosing = false;
+    private static final Interpolator ONE_UI_DECELERATE_INTERPOLATOR = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    private static final long PANEL_OPEN_DURATION_MS = 240L;
+    private static final long PANEL_CLOSE_DURATION_MS = 200L;
 
     @SuppressLint("StaticFieldLeak") // this is a keyboard, we want to keep it alive in background
     private static final KeyboardSwitcher sInstance = new KeyboardSwitcher();
@@ -722,7 +722,7 @@ public final class KeyboardSwitcher {
     public KeyboardSwitchState getKeyboardSwitchState() {
         boolean hidden = !isShowingEmojiPalettes() && !isShowingClipboardHistory()
                 && !isShowingOverflowToolsPanel() && !mIsOverflowToolsClosing
-                && !isShowingAiPolishPanel() && !isShowingResizeOverlay()
+                && !isShowingAiPolishPanel() && !mIsAiPolishClosing && !isShowingResizeOverlay()
                 && (mKeyboardLayoutSet == null
                 || mKeyboardView == null
                 || !mKeyboardView.isShown());
@@ -1168,7 +1168,7 @@ public final class KeyboardSwitcher {
             return false;
         }
         final boolean effectivelyActive = mKeyboardView.isShown()
-                || ((isShowingOverflowToolsPanel() || mIsOverflowToolsClosing || isShowingAiPolishPanel() || isShowingResizeOverlay())
+                || ((isShowingOverflowToolsPanel() || mIsOverflowToolsClosing || isShowingAiPolishPanel() || mIsAiPolishClosing || isShowingResizeOverlay())
                     && (mMainKeyboardFrame == null || mMainKeyboardFrame.getVisibility() == View.VISIBLE)
                     && !isShowingEmojiPalettes()
                     && !isShowingClipboardHistory());
@@ -1207,11 +1207,14 @@ public final class KeyboardSwitcher {
     }
 
     public boolean isShowingAiPolishPanel() {
-        return mAiPolishPanelView != null && mAiPolishPanelView.getVisibility() == View.VISIBLE;
+        return mAiPolishPanelView != null
+                && mAiPolishPanelView.getVisibility() == View.VISIBLE
+                && !mIsAiPolishClosing;
     }
 
     public void showAiPolishPanel() {
         if (mAiPolishPanelView == null) return;
+        mIsAiPolishClosing = false;
         dismissOverflowToolsPanelImmediate();
         if (mEmojiPalettesView != null) {
             cancelPanelAnimator(mEmojiPalettesView);
@@ -1261,7 +1264,32 @@ public final class KeyboardSwitcher {
         }
     }
 
+    public void dismissAiPolishPanel() {
+        if (mAiPolishPanelView == null || mAiPolishPanelView.getVisibility() == View.GONE) {
+            mIsAiPolishClosing = false;
+            restoreMainKeyboardVisibilityIfAppropriate();
+            if (mSuggestionStripView != null) {
+                mSuggestionStripView.setAiPanelOpen(false);
+            }
+            return;
+        }
+        if (mSuppressNextPanelCloseAnimation || !arePanelAnimationsEnabled(mAiPolishPanelView.getContext())) {
+            mSuppressNextPanelCloseAnimation = false;
+            dismissAiPolishPanelImmediate();
+            return;
+        }
+        mIsAiPolishClosing = true;
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setAiPanelOpen(false);
+        }
+        animatePanelOut(mAiPolishPanelView, () -> {
+            mIsAiPolishClosing = false;
+            restoreMainKeyboardVisibilityIfAppropriate();
+        });
+    }
+
     public void dismissAiPolishPanelImmediate() {
+        mIsAiPolishClosing = false;
         if (mAiPolishPanelView != null) {
             cancelPanelAnimator(mAiPolishPanelView);
             if (mAiPolishPanelView.getVisibility() != View.GONE) {
@@ -1349,22 +1377,10 @@ public final class KeyboardSwitcher {
                 && sv.mHasHardwareKeyboard
                 && mMainKeyboardFrame != null
                 && mMainKeyboardFrame.getVisibility() != View.VISIBLE;
-        if (!hardwareSuppressed && !isShowingEmojiPalettes() && !isShowingClipboardHistory() && !isShowingAiPolishPanel()) {
+        if (!hardwareSuppressed && !isShowingEmojiPalettes() && !isShowingClipboardHistory()
+                && !isShowingAiPolishPanel() && !mIsAiPolishClosing) {
             mKeyboardView.setVisibility(View.VISIBLE);
         }
-    }
-
-    private float computeOverflowToolsTravelDistance() {
-        if (mOverflowToolsView == null) return 0f;
-        final float density = mOverflowToolsView.getResources().getDisplayMetrics().density;
-        int containerH = mKeyboardViewWrapper != null ? mKeyboardViewWrapper.getHeight() : 0;
-        if (containerH <= 0 && mKeyboardView != null) {
-            containerH = mKeyboardView.getHeight();
-        }
-        if (containerH <= 0) {
-            containerH = Math.round(220f * density);
-        }
-        return -Math.max((float) containerH, 180f * density);
     }
 
     private void animateOverflowToolsIn(final float startTranslationYOverride) {
@@ -1372,24 +1388,35 @@ public final class KeyboardSwitcher {
         mOverflowToolsView.setVisibility(View.VISIBLE);
         if (!arePanelAnimationsEnabled(mOverflowToolsView.getContext())) {
             mOverflowToolsView.setTranslationY(0f);
+            mOverflowToolsView.setScaleX(1f);
+            mOverflowToolsView.setScaleY(1f);
             mOverflowToolsView.setAlpha(1f);
             return;
         }
-        final float travelDistance = computeOverflowToolsTravelDistance();
-        final float startY = Float.isNaN(startTranslationYOverride) ? travelDistance : startTranslationYOverride;
+        final float density = mOverflowToolsView.getResources().getDisplayMetrics().density;
+        final float startY = Float.isNaN(startTranslationYOverride) ? (-24f * density) : startTranslationYOverride;
+        final float startScale = Float.isNaN(startTranslationYOverride)
+                ? 0.98f
+                : Math.max(0.98f, Math.min(1f, mOverflowToolsView.getScaleX()));
         final float startAlpha = Float.isNaN(startTranslationYOverride)
-                ? 0.25f
-                : Math.max(0.25f, mOverflowToolsView.getAlpha());
+                ? 0f
+                : Math.max(0f, Math.min(1f, mOverflowToolsView.getAlpha()));
         mOverflowToolsView.setTranslationY(startY);
+        mOverflowToolsView.setScaleX(startScale);
+        mOverflowToolsView.setScaleY(startScale);
         mOverflowToolsView.setAlpha(startAlpha);
         mOverflowToolsView.animate()
                 .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
                 .alpha(1f)
-                .setDuration(320L)
-                .setInterpolator(TOOLS_OPEN_INTERPOLATOR)
+                .setDuration(PANEL_OPEN_DURATION_MS)
+                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
                 .withEndAction(() -> {
                     if (mOverflowToolsView != null) {
                         mOverflowToolsView.setTranslationY(0f);
+                        mOverflowToolsView.setScaleX(1f);
+                        mOverflowToolsView.setScaleY(1f);
                         mOverflowToolsView.setAlpha(1f);
                     }
                 })
@@ -1406,23 +1433,30 @@ public final class KeyboardSwitcher {
         if (!arePanelAnimationsEnabled(mOverflowToolsView.getContext())) {
             mIsOverflowToolsClosing = false;
             mOverflowToolsView.setTranslationY(0f);
+            mOverflowToolsView.setScaleX(1f);
+            mOverflowToolsView.setScaleY(1f);
             mOverflowToolsView.setAlpha(1f);
             mOverflowToolsView.setVisibility(View.GONE);
             restoreMainKeyboardVisibilityIfAppropriate();
             return;
         }
-        final float travelDistance = computeOverflowToolsTravelDistance();
+        final float density = mOverflowToolsView.getResources().getDisplayMetrics().density;
+        final float endY = -18f * density;
         mIsOverflowToolsClosing = true;
         mOverflowToolsView.animate()
-                .translationY(travelDistance)
+                .translationY(endY)
+                .scaleX(0.98f)
+                .scaleY(0.98f)
                 .alpha(0f)
-                .setDuration(260L)
-                .setInterpolator(TOOLS_CLOSE_INTERPOLATOR)
+                .setDuration(PANEL_CLOSE_DURATION_MS)
+                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
                 .withEndAction(() -> {
                     mIsOverflowToolsClosing = false;
                     if (mOverflowToolsView != null) {
                         mOverflowToolsView.setVisibility(View.GONE);
                         mOverflowToolsView.setTranslationY(0f);
+                        mOverflowToolsView.setScaleX(1f);
+                        mOverflowToolsView.setScaleY(1f);
                         mOverflowToolsView.setAlpha(1f);
                     }
                     restoreMainKeyboardVisibilityIfAppropriate();
@@ -1517,6 +1551,8 @@ public final class KeyboardSwitcher {
         view.animate().setListener(null).withEndAction(null).cancel();
         view.setAlpha(1f);
         view.setTranslationY(0f);
+        view.setScaleX(1f);
+        view.setScaleY(1f);
     }
 
     private boolean arePanelAnimationsEnabled(@NonNull Context context) {
@@ -1538,19 +1574,27 @@ public final class KeyboardSwitcher {
         if (!arePanelAnimationsEnabled(view.getContext())) {
             view.setAlpha(1f);
             view.setTranslationY(0f);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
             return;
         }
-        final float slidePx = 28f * view.getResources().getDisplayMetrics().density;
+        final float slidePx = 20f * view.getResources().getDisplayMetrics().density;
         view.setAlpha(0f);
         view.setTranslationY(slidePx);
+        view.setScaleX(0.98f);
+        view.setScaleY(0.98f);
         view.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(240L)
-                .setInterpolator(PANEL_SLIDE_INTERPOLATOR)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(PANEL_OPEN_DURATION_MS)
+                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
                 .withEndAction(() -> {
                     view.setAlpha(1f);
                     view.setTranslationY(0f);
+                    view.setScaleX(1f);
+                    view.setScaleY(1f);
                 })
                 .start();
     }
@@ -1561,19 +1605,25 @@ public final class KeyboardSwitcher {
         if (!arePanelAnimationsEnabled(view.getContext())) {
             view.setAlpha(1f);
             view.setTranslationY(0f);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
             view.setVisibility(View.GONE);
             if (onHidden != null) onHidden.run();
             return;
         }
-        final float slidePx = 28f * view.getResources().getDisplayMetrics().density;
+        final float slidePx = 16f * view.getResources().getDisplayMetrics().density;
         view.animate()
                 .alpha(0f)
                 .translationY(slidePx)
-                .setDuration(200L)
-                .setInterpolator(PANEL_SLIDE_INTERPOLATOR)
+                .scaleX(0.98f)
+                .scaleY(0.98f)
+                .setDuration(PANEL_CLOSE_DURATION_MS)
+                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
                 .withEndAction(() -> {
                     view.setAlpha(1f);
                     view.setTranslationY(0f);
+                    view.setScaleX(1f);
+                    view.setScaleY(1f);
                     view.setVisibility(View.GONE);
                     if (onHidden != null) onHidden.run();
                 })

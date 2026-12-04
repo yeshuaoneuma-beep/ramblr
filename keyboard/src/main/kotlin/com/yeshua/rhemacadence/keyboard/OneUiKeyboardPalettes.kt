@@ -4,6 +4,7 @@ package com.yeshua.rhemacadence.keyboard
 import android.graphics.Color
 import androidx.annotation.ColorInt
 import androidx.core.graphics.ColorUtils
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -190,7 +191,8 @@ data class CustomThemeColors(
         val pressedKey = pressShift(norm.keyFill)
         val pressedFunc = pressShift(norm.functionalKey)
         val funcTextColor = contrastTextOn(norm.functionalKey, norm.label)
-        val actionIconColor = contrastTextOn(norm.functionalKey, norm.label)
+        val actionIconColor = OneUiKeyboardPalettes.bestBlackOrWhiteOn(norm.accent)
+        val actionBorderColor = ColorUtils.blendARGB(norm.accent, actionIconColor, 0.16f)
         val popupBg = if (isLightSurface) {
             ColorUtils.blendARGB(norm.surface, Color.WHITE, 0.55f)
         } else {
@@ -216,9 +218,9 @@ data class CustomThemeColors(
             functionalBorder = norm.border,
             functionalBorderWidthDp = 1f,
             functionalText = funcTextColor,
-            actionFill = norm.functionalKey,
-            actionPressedFill = pressedFunc,
-            actionBorder = norm.border,
+            actionFill = norm.accent,
+            actionPressedFill = pressShift(norm.accent),
+            actionBorder = actionBorderColor,
             actionBorderWidthDp = 1f,
             actionIcon = actionIconColor,
             activeShiftFill = norm.functionalKey,
@@ -336,16 +338,72 @@ data class CustomThemeColors(
             }
         }
 
-        private fun bestBlackOrWhiteOn(@ColorInt background: Int): Int {
-            val blackContrast = ColorUtils.calculateContrast(Color.BLACK, background)
-            val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, background)
-            return if (blackContrast >= whiteContrast) Color.BLACK else Color.WHITE
-        }
-
         private fun contrastTextOn(@ColorInt background: Int, @ColorInt preferred: Int): Int {
             if (ColorUtils.calculateContrast(preferred, background) >= 3.0) return preferred
-            return bestBlackOrWhiteOn(background)
+            return OneUiKeyboardPalettes.bestBlackOrWhiteOn(background)
         }
+    }
+}
+
+/**
+ * User-saved Theme Park Custom Studio slot (0..3).
+ */
+data class CustomThemeSlot(
+    val index: Int,
+    val name: String,
+    val colors: CustomThemeColors,
+)
+
+/**
+ * Pure JSON codec for the 4 saveable Custom Studio theme slots.
+ * Always produces/returns a 4-element list and tolerates blank or malformed JSON gracefully.
+ */
+object CustomThemeSlotsCodec {
+    const val MAX_SLOTS = 4
+
+    private const val KEY_INDEX = "index"
+    private const val KEY_NAME = "name"
+    private const val KEY_COLORS = "colors"
+
+    fun toJson(slots: List<CustomThemeSlot?>): String {
+        val array = JSONArray()
+        for (i in 0 until MAX_SLOTS) {
+            val slot = slots.getOrNull(i)
+            if (slot == null) {
+                array.put(JSONObject.NULL)
+            } else {
+                val obj = JSONObject().apply {
+                    put(KEY_INDEX, i)
+                    put(KEY_NAME, slot.name.trim().ifEmpty { "Slot ${i + 1}" })
+                    put(KEY_COLORS, JSONObject(slot.colors.normalized().toJson()))
+                }
+                array.put(obj)
+            }
+        }
+        return array.toString()
+    }
+
+    fun fromJson(json: String?): List<CustomThemeSlot?> {
+        val result = MutableList<CustomThemeSlot?>(MAX_SLOTS) { null }
+        if (json.isNullOrBlank()) return result
+        runCatching {
+            val array = JSONArray(json)
+            for (i in 0 until array.length()) {
+                if (array.isNull(i)) continue
+                val obj = array.optJSONObject(i) ?: continue
+                val idx = obj.optInt(KEY_INDEX, i)
+                if (idx !in 0 until MAX_SLOTS) continue
+                val colorsRaw = obj.optJSONObject(KEY_COLORS)?.toString()
+                    ?: obj.optString(KEY_COLORS, "")
+                if (colorsRaw.isBlank()) continue
+                val name = obj.optString(KEY_NAME, "Slot ${idx + 1}")
+                    .trim()
+                    .ifEmpty { "Slot ${idx + 1}" }
+                val colors = CustomThemeColors.fromJson(colorsRaw).normalized()
+                result[idx] = CustomThemeSlot(index = idx, name = name, colors = colors)
+            }
+        }
+        return result
     }
 }
 
@@ -571,11 +629,11 @@ object OneUiKeyboardPalettes {
         functionalBorder = 0xFF303440.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFFD1D5DB.toInt(),
-        actionFill = 0xFF1E2026.toInt(),
-        actionPressedFill = 0xFF2E323C.toInt(),
-        actionBorder = 0xFF303440.toInt(),
+        actionFill = 0xFF2563EB.toInt(),
+        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionBorder = 0xFF3B82F6.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFFF4F6FA.toInt(),
+        actionIcon = 0xFFFFFFFF.toInt(),
         activeShiftFill = 0xFF1E2026.toInt(),
         activeShiftPressedFill = 0xFF2E323C.toInt(),
         activeShiftBorder = 0xFF303440.toInt(),
@@ -612,9 +670,9 @@ object OneUiKeyboardPalettes {
         functionalBorder = 0xFF262A34.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFFD1D5DB.toInt(),
-        actionFill = 0xFF14161A.toInt(),
-        actionPressedFill = 0xFF242832.toInt(),
-        actionBorder = 0xFF262A34.toInt(),
+        actionFill = 0xFF2563EB.toInt(),
+        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionBorder = 0xFF3B82F6.toInt(),
         actionBorderWidthDp = 1f,
         actionIcon = 0xFFFFFFFF.toInt(),
         activeShiftFill = 0xFF14161A.toInt(),
@@ -653,11 +711,11 @@ object OneUiKeyboardPalettes {
         functionalBorder = 0xFFC8CDD6.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFF1F2937.toInt(),
-        actionFill = 0xFFD8DCE4.toInt(),
-        actionPressedFill = 0xFFC5CAD4.toInt(),
-        actionBorder = 0xFFC8CDD6.toInt(),
+        actionFill = 0xFF2563EB.toInt(),
+        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionBorder = 0xFF2563EB.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFF1F2937.toInt(),
+        actionIcon = 0xFFFFFFFF.toInt(),
         activeShiftFill = 0xFFD8DCE4.toInt(),
         activeShiftPressedFill = 0xFFC5CAD4.toInt(),
         activeShiftBorder = 0xFFC8CDD6.toInt(),
@@ -694,11 +752,11 @@ object OneUiKeyboardPalettes {
         functionalBorder = 0xFFD0D5DF.toInt(),
         functionalBorderWidthDp = 1f,
         functionalText = 0xFF1F2937.toInt(),
-        actionFill = 0xFFE4E7EE.toInt(),
-        actionPressedFill = 0xFFD2D6E0.toInt(),
-        actionBorder = 0xFFD0D5DF.toInt(),
+        actionFill = 0xFF2563EB.toInt(),
+        actionPressedFill = 0xFF1D4ED8.toInt(),
+        actionBorder = 0xFF2563EB.toInt(),
         actionBorderWidthDp = 1f,
-        actionIcon = 0xFF1F2937.toInt(),
+        actionIcon = 0xFFFFFFFF.toInt(),
         activeShiftFill = 0xFFE4E7EE.toInt(),
         activeShiftPressedFill = 0xFFD2D6E0.toInt(),
         activeShiftBorder = 0xFFD0D5DF.toInt(),
@@ -719,6 +777,15 @@ object OneUiKeyboardPalettes {
         HighContrastPalette.WHITE_ON_BLACK -> WhiteOnBlackSpec
         HighContrastPalette.YELLOW_ON_BLACK -> YellowOnBlackSpec
         HighContrastPalette.WHITE_ON_BLUE -> WhiteOnBlueSpec
+    }
+
+    @JvmStatic
+    @ColorInt
+    fun bestBlackOrWhiteOn(@ColorInt background: Int): Int {
+        val opaqueBg = ColorUtils.setAlphaComponent(background, 0xFF)
+        val blackContrast = ColorUtils.calculateContrast(Color.BLACK, opaqueBg)
+        val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, opaqueBg)
+        return if (blackContrast >= whiteContrast) Color.BLACK else Color.WHITE
     }
 
     /**

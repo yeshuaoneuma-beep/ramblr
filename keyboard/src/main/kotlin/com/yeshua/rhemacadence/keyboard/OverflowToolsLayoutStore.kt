@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.getEnabledToolbarKeys
 
 /**
  * Pure, unit-testable persistence store for user-customized Tools drawer layout
@@ -33,6 +34,11 @@ object OverflowToolsLayoutStore {
 
     fun isRemovable(toolId: String): Boolean = toolId != LOCKED_TOOL_ID
 
+    fun getPinnedToolIds(context: Context): Set<String> =
+        getEnabledToolbarKeys(prefs(context))
+            .mapNotNull { ToolbarDragSwapHelper.toolIdForToolbarKey(it) }
+            .toSet()
+
     fun resolve(
         context: Context,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
@@ -42,7 +48,12 @@ object OverflowToolsLayoutStore {
             Settings.PREF_OVERFLOW_TOOLS_ORDER,
             Defaults.PREF_OVERFLOW_TOOLS_ORDER,
         )
-        return resolveFromSerialized(raw, allTools, extraCatalogTools)
+        return resolveFromSerialized(
+            serialized = raw,
+            allTools = allTools,
+            extraCatalogTools = extraCatalogTools,
+            pinnedToolIds = getPinnedToolIds(context),
+        )
     }
 
     fun getActiveTools(
@@ -61,22 +72,34 @@ object OverflowToolsLayoutStore {
         serialized: String?,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
         extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+        pinnedToolIds: Set<String>? = null,
     ): ResolvedDrawerTools {
         if (allTools.isEmpty() && extraCatalogTools.isEmpty()) {
             return ResolvedDrawerTools(emptyList(), emptyList())
         }
+        val unifiedPool = buildList(allTools.size + extraCatalogTools.size) {
+            val seen = HashSet<String>(allTools.size + extraCatalogTools.size)
+            for (tool in allTools) {
+                if (seen.add(tool.id)) add(tool)
+            }
+            for (tool in extraCatalogTools) {
+                if (seen.add(tool.id)) add(tool)
+            }
+        }
         val trimmed = serialized?.trim().orEmpty()
         if (trimmed.isEmpty()) {
-            return ResolvedDrawerTools(activeTools = allTools, hiddenTools = emptyList())
+            if (pinnedToolIds == null) {
+                return ResolvedDrawerTools(activeTools = allTools, hiddenTools = emptyList())
+            }
+            val active = unifiedPool.filterNot { it.id in pinnedToolIds }
+            return ResolvedDrawerTools(activeTools = active, hiddenTools = emptyList())
         }
 
-        val byId = LinkedHashMap<String, OverflowToolItem>(allTools.size + extraCatalogTools.size)
-        for (tool in extraCatalogTools) {
+        val byId = LinkedHashMap<String, OverflowToolItem>(unifiedPool.size)
+        for (tool in unifiedPool) {
             byId[tool.id] = tool
         }
-        for (tool in allTools) {
-            byId[tool.id] = tool
-        }
+        val pinned = pinnedToolIds.orEmpty()
         val activeIds = LinkedHashSet<String>()
         val hiddenIds = LinkedHashSet<String>()
 
@@ -85,40 +108,46 @@ object OverflowToolsLayoutStore {
             val parts = trimmed.split(SECTION_SEPARATOR, limit = 2)
             parts[0].split(ID_SEPARATOR).forEach { rawId ->
                 val id = rawId.trim()
-                if (id.isNotEmpty() && id in byId) {
+                if (id.isNotEmpty() && id in byId && id !in pinned) {
                     activeIds.add(id)
                 }
             }
             val hiddenPart = parts.getOrNull(1).orEmpty().removePrefix(HIDDEN_PREFIX)
             hiddenPart.split(ID_SEPARATOR).forEach { rawId ->
                 val id = rawId.trim()
-                if (id.isNotEmpty() && id in byId && isRemovable(id) && id !in activeIds) {
+                if (id.isNotEmpty() && id in byId && id !in pinned && isRemovable(id) && id !in activeIds) {
                     hiddenIds.add(id)
                 }
             }
-            // Any newly registered default/extension tool not yet present in saved state stays active.
-            // Extra toolbar-origin catalog tools are NOT auto-added unless explicitly persisted.
-            for (tool in allTools) {
-                if (tool.id !in activeIds && tool.id !in hiddenIds) {
+            val autoFillPool = if (pinnedToolIds != null) unifiedPool else allTools
+            for (tool in autoFillPool) {
+                if (tool.id !in pinned && tool.id !in activeIds && tool.id !in hiddenIds) {
                     activeIds.add(tool.id)
                 }
             }
         } else {
             trimmed.split(ID_SEPARATOR).forEach { rawId ->
                 val id = rawId.trim()
-                if (id.isNotEmpty() && id in byId) {
+                if (id.isNotEmpty() && id in byId && id !in pinned) {
                     activeIds.add(id)
                 }
             }
             for (tool in allTools) {
-                if (tool.id !in activeIds && isRemovable(tool.id)) {
+                if (tool.id !in pinned && tool.id !in activeIds && isRemovable(tool.id)) {
                     hiddenIds.add(tool.id)
+                }
+            }
+            if (pinnedToolIds != null) {
+                for (tool in extraCatalogTools) {
+                    if (tool.id !in pinned && tool.id !in activeIds && tool.id !in hiddenIds) {
+                        activeIds.add(tool.id)
+                    }
                 }
             }
         }
 
-        // Guarantee non-removable Settings tool is always active so user can never lock themselves out.
-        if (LOCKED_TOOL_ID in byId && LOCKED_TOOL_ID !in activeIds) {
+        // Guarantee non-removable Settings tool is always active in the drawer whenever it is not pinned on the top bar.
+        if (LOCKED_TOOL_ID in byId && LOCKED_TOOL_ID !in pinned && LOCKED_TOOL_ID !in activeIds) {
             hiddenIds.remove(LOCKED_TOOL_ID)
             activeIds.add(LOCKED_TOOL_ID)
         }
@@ -193,6 +222,52 @@ object OverflowToolsLayoutStore {
             } else {
                 activeIds.add(toolId)
             }
+        }
+        save(context, activeIds, hiddenIds)
+        return true
+    }
+
+    fun swapToolAt(
+        context: Context,
+        outgoingToolId: String,
+        incomingToolId: String?,
+        fallbackIndex: Int = -1,
+        allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+    ): Boolean {
+        val unifiedIds = (allTools.map { it.id } + extraCatalogTools.map { it.id }).toSet()
+        val raw = prefs(context).getString(
+            Settings.PREF_OVERFLOW_TOOLS_ORDER,
+            Defaults.PREF_OVERFLOW_TOOLS_ORDER,
+        )
+        val currentPinned = getPinnedToolIds(context)
+        val preSwapPinned = buildSet {
+            addAll(currentPinned)
+            remove(outgoingToolId)
+            if (incomingToolId != null) add(incomingToolId)
+        }
+        val preSwap = resolveFromSerialized(
+            serialized = raw,
+            allTools = allTools,
+            extraCatalogTools = extraCatalogTools,
+            pinnedToolIds = preSwapPinned,
+        )
+        val activeIds = preSwap.activeTools.map { it.id }.toMutableList()
+        val hiddenIds = preSwap.hiddenTools.map { it.id }.filterNot {
+            it == outgoingToolId || it == incomingToolId
+        }
+        val vacatedIndex = activeIds.indexOf(outgoingToolId)
+        if (vacatedIndex >= 0) {
+            activeIds.removeAt(vacatedIndex)
+        }
+        if (incomingToolId != null && incomingToolId in unifiedIds) {
+            activeIds.remove(incomingToolId)
+            val targetIdx = when {
+                vacatedIndex >= 0 -> vacatedIndex
+                fallbackIndex >= 0 -> fallbackIndex
+                else -> activeIds.size
+            }.coerceIn(0, activeIds.size)
+            activeIds.add(targetIdx, incomingToolId)
         }
         save(context, activeIds, hiddenIds)
         return true

@@ -310,23 +310,16 @@ class ToolbarDragSwapController(
             val swapResult = ToolbarDragSwapHelper.swapOrReplaceWithDisplaced(current, key, targetSlot)
             KeyboardSettingsController.setToolbarKeys(ctx, swapResult.updatedKeys)
 
-            // If a toolbar-origin key (emoji/clipboard/voice) is returning from drawer to toolbar,
-            // remove its temporary drawer entry cleanly.
-            val draggedToolId = activeDrawerItem?.id ?: ToolbarDragSwapHelper.toolIdForToolbarKey(key)
-            if (draggedToolId != null) {
-                OverflowToolsLayoutStore.removeToolbarOriginTool(ctx, draggedToolId)
-            }
-
-            // If a toolbar-origin key (emoji/clipboard/voice) was displaced off the top bar,
-            // rescue it into the drawer slot so it never vanishes.
-            val displacedKey = swapResult.displacedKey
-            if (displacedKey != null) {
-                val displacedId = ToolbarDragSwapHelper.toolIdForToolbarKey(displacedKey)
-                val isToolbarOrigin = displacedId != null &&
-                    KeyboardOverflowToolsRegistry.getToolbarOriginTools().any { it.id == displacedId }
-                if (isToolbarOrigin) {
-                    OverflowToolsLayoutStore.insertToolAt(ctx, displacedId, activeDrawerFromIndex)
-                }
+            // Perform a true 1-for-1 unified-pool drawer swap for any displaced top-bar tool.
+            val outgoingToolId = activeDrawerItem?.id ?: ToolbarDragSwapHelper.toolIdForToolbarKey(key)
+            val displacedToolId = swapResult.displacedKey?.let { ToolbarDragSwapHelper.toolIdForToolbarKey(it) }
+            if (outgoingToolId != null) {
+                OverflowToolsLayoutStore.swapToolAt(
+                    context = ctx,
+                    outgoingToolId = outgoingToolId,
+                    incomingToolId = displacedToolId,
+                    fallbackIndex = activeDrawerFromIndex,
+                )
             }
 
             stripView.refreshToolbarKeys()

@@ -5,6 +5,7 @@
     <string name="kb_tools_pill_desc">Keyboard tools</string>
     <string name="kb_collapse_suggestions_desc">Hide suggestions</string>
     <string name="kb_overflow_tools_title">Keyboard tools</string>
+    <string name="kb_overflow_drag_hint_header">Tools • Hold &amp; drag to pin</string>
     <string name="kb_overflow_close">Close tools</string>
     <string name="kb_overflow_tool_one_handed">One-handed</string>
     <string name="kb_overflow_tool_split">Split</string>

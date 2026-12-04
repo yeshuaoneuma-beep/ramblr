@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardTheme
@@ -56,6 +57,9 @@ object Defaults {
     const val PREF_HIGH_CONTRAST_ENABLED = false
     const val PREF_HIGH_CONTRAST_PALETTE = "black_on_yellow"
     const val PREF_CUSTOM_THEME_JSON = ""
+    const val PREF_CUSTOM_THEME_SLOTS_JSON = ""
+    const val PREF_ACTIVE_CUSTOM_THEME_SLOT = -1
+    const val PREF_KEY_PRESS_ACCENT_GLOW = false
     const val PREF_KEY_FILL_ALPHA_PERCENT = 100
     const val PREF_FLOATING_ALPHA_PERCENT = 100
     val PREF_TRANSPARENCY_STYLE = KeyboardTransparencyStyle.FROSTED.key
@@ -64,6 +68,7 @@ object Defaults {
     const val PREF_TOOLBAR_CUSTOM_KEY_CODES = ""
     const val PREF_AUTO_CAP = true
     const val PREF_VIBRATE_ON = false
+    val PREF_VIBRATION_LEVEL = KeyVibrationLevel.OFF.key
     const val PREF_VIBRATE_IN_DND_MODE = false
     const val PREF_SOUND_ON = false
     const val PREF_SUGGEST_EMOJIS = true

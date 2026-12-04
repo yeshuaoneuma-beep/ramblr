@@ -99,6 +99,55 @@ data class KeyboardEngineStatus(
         return parts.joinToString(" • ")
     }
 
+    private fun isUninitializedState(): Boolean =
+        this == UNINITIALIZED ||
+            (updatedAtMs == 0L && !jniLoaded && jniError == null && mainDictStatus == MainDictStatus.UNKNOWN)
+
+    /**
+     * Formats a concise, human-friendly summary designed to wrap cleanly up to 2 lines
+     * in Keyboard Settings without clipping mid-word.
+     */
+    fun toCompactSummary(): String {
+        if (isUninitializedState()) {
+            return "Not initialized \u2022 Tap keyboard to start"
+        }
+        val locale = activeLocaleTag.trim().ifEmpty { activeSubtypeLabel.trim() }.ifEmpty { null }
+        if (!jniLoaded) {
+            return listOfNotNull("Attention needed", locale, "Native library unavailable")
+                .joinToString(" \u2022 ")
+        }
+        return when (mainDictStatus) {
+            MainDictStatus.LOADED -> {
+                val detail = when {
+                    !suggestionsEnabledByUser -> "Dictionary ready \u2022 Suggestions off"
+                    !suggestionsActiveForField -> "Dictionary ready \u2022 Paused for field"
+                    else -> "Dictionary & suggestions active"
+                }
+                listOfNotNull("Ready", locale, detail).joinToString(" \u2022 ")
+            }
+            MainDictStatus.LOADING -> {
+                listOfNotNull("Loading", locale, "Loading dictionary\u2026").joinToString(" \u2022 ")
+            }
+            MainDictStatus.MISSING_ASSET,
+            MainDictStatus.INVALID_DICT,
+            MainDictStatus.ERROR,
+            MainDictStatus.UNKNOWN -> {
+                listOfNotNull("Attention needed", locale, "Dictionary unavailable").joinToString(" \u2022 ")
+            }
+        }
+    }
+
+    /**
+     * Short non-interactive pill badge label paired with [toCompactSummary].
+     */
+    fun toStatusBadgeLabel(): String = when {
+        isUninitializedState() -> "Idle"
+        !jniLoaded -> "Attention"
+        mainDictStatus == MainDictStatus.LOADED -> "Ready"
+        mainDictStatus == MainDictStatus.LOADING -> "Loading"
+        else -> "Attention"
+    }
+
     companion object {
         val UNINITIALIZED = KeyboardEngineStatus(
             jniLoaded = false,

@@ -93,6 +93,7 @@ object KeyboardSettingsController {
     const val CLIPBOARD_RETENTION_1_HOUR = 60
     const val CLIPBOARD_RETENTION_24_HOURS = 1440
     const val CLIPBOARD_RETENTION_7_DAYS = 10080
+    const val CUSTOM_THEME_SLOT_COUNT = CustomThemeSlotsCodec.MAX_SLOTS
 
     private fun prefs(context: Context): SharedPreferences =
         DeviceProtectedUtils.getSharedPreferences(context)
@@ -495,6 +496,69 @@ object KeyboardSettingsController {
         prefs(context).edit { putBoolean(Settings.PREF_AUTO_BALANCE_CONTRAST, enabled) }
     }
 
+    fun getCustomThemeSlots(context: Context): List<CustomThemeSlot?> =
+        CustomThemeSlotsCodec.fromJson(
+            prefs(context).getString(Settings.PREF_CUSTOM_THEME_SLOTS_JSON, Defaults.PREF_CUSTOM_THEME_SLOTS_JSON),
+        )
+
+    fun getActiveCustomThemeSlot(context: Context): Int {
+        val raw = prefs(context).getInt(Settings.PREF_ACTIVE_CUSTOM_THEME_SLOT, Defaults.PREF_ACTIVE_CUSTOM_THEME_SLOT)
+        return if (raw in 0 until CUSTOM_THEME_SLOT_COUNT) raw else -1
+    }
+
+    fun saveCustomThemeSlot(
+        context: Context,
+        slotIndex: Int,
+        colors: CustomThemeColors,
+        name: String? = null,
+    ): Boolean {
+        if (slotIndex !in 0 until CUSTOM_THEME_SLOT_COUNT) return false
+        val slots = getCustomThemeSlots(context).toMutableList()
+        val resolvedName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Slot ${slotIndex + 1}"
+        slots[slotIndex] = CustomThemeSlot(
+            index = slotIndex,
+            name = resolvedName,
+            colors = colors.normalized(),
+        )
+        prefs(context).edit {
+            putString(Settings.PREF_CUSTOM_THEME_SLOTS_JSON, CustomThemeSlotsCodec.toJson(slots))
+            putInt(Settings.PREF_ACTIVE_CUSTOM_THEME_SLOT, slotIndex)
+        }
+        return true
+    }
+
+    fun loadCustomThemeSlot(context: Context, slotIndex: Int): CustomThemeSlot? {
+        if (slotIndex !in 0 until CUSTOM_THEME_SLOT_COUNT) return null
+        val slot = getCustomThemeSlots(context).getOrNull(slotIndex) ?: return null
+        setCustomThemeColors(context, slot.colors)
+        setThemeMode(context, OneUiThemeMode.CUSTOM)
+        prefs(context).edit { putInt(Settings.PREF_ACTIVE_CUSTOM_THEME_SLOT, slotIndex) }
+        RhemaLatinIME.requestLiveReload()
+        return slot
+    }
+
+    fun clearCustomThemeSlot(context: Context, slotIndex: Int): Boolean {
+        if (slotIndex !in 0 until CUSTOM_THEME_SLOT_COUNT) return false
+        val slots = getCustomThemeSlots(context).toMutableList()
+        slots[slotIndex] = null
+        val activeSlot = getActiveCustomThemeSlot(context)
+        prefs(context).edit {
+            putString(Settings.PREF_CUSTOM_THEME_SLOTS_JSON, CustomThemeSlotsCodec.toJson(slots))
+            if (activeSlot == slotIndex) {
+                putInt(Settings.PREF_ACTIVE_CUSTOM_THEME_SLOT, -1)
+            }
+        }
+        return true
+    }
+
+    fun isKeyPressAccentGlowEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_KEY_PRESS_ACCENT_GLOW, Defaults.PREF_KEY_PRESS_ACCENT_GLOW)
+
+    fun setKeyPressAccentGlowEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_KEY_PRESS_ACCENT_GLOW, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
     // ---- Portrait & Landscape layout modes ----
 
     fun getPortraitMode(context: Context): PortraitKeyboardMode {
@@ -727,12 +791,22 @@ object KeyboardSettingsController {
         RhemaLatinIME.requestLiveReload()
     }
 
+    fun getKeyVibrationLevel(context: Context): KeyVibrationLevel =
+        Settings.readVibrationLevel(prefs(context))
+
+    fun setKeyVibrationLevel(context: Context, level: KeyVibrationLevel) {
+        prefs(context).edit {
+            putString(Settings.PREF_VIBRATION_LEVEL, level.key)
+            putBoolean(Settings.PREF_VIBRATE_ON, level != KeyVibrationLevel.OFF)
+        }
+        RhemaLatinIME.requestLiveReload()
+    }
+
     fun isVibrationEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(Settings.PREF_VIBRATE_ON, Defaults.PREF_VIBRATE_ON)
+        getKeyVibrationLevel(context) != KeyVibrationLevel.OFF
 
     fun setVibrationEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit { putBoolean(Settings.PREF_VIBRATE_ON, enabled) }
-        RhemaLatinIME.requestLiveReload()
+        setKeyVibrationLevel(context, KeyVibrationLevel.fromLegacyBoolean(enabled))
     }
 
     fun isSoundEnabled(context: Context): Boolean =

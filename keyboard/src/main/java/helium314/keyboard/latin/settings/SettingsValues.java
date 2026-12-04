@@ -18,6 +18,7 @@ import android.view.inputmethod.InputMethodSubtype;
 import androidx.annotation.NonNull;
 import androidx.core.util.TypedValueCompat;
 
+import com.yeshua.rhemacadence.keyboard.KeyVibrationLevel;
 import com.yeshua.rhemacadence.keyboard.KeyboardSensitiveFieldGuard;
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle;
 
@@ -27,6 +28,7 @@ import helium314.keyboard.keyboard.KeyboardActionListener;
 import helium314.keyboard.keyboard.KeyboardTheme;
 import helium314.keyboard.keyboard.internal.KeyboardState;
 import helium314.keyboard.keyboard.internal.keyboard_parser.LocaleKeyboardInfos;
+import helium314.keyboard.latin.AudioAndHapticFeedbackManager;
 import helium314.keyboard.latin.InputAttributes;
 import helium314.keyboard.latin.PunctuationSuggestions;
 import helium314.keyboard.latin.R;
@@ -61,6 +63,7 @@ public class SettingsValues {
     public final int mDisplayOrientation;
     // From preferences
     public final boolean mAutoCap;
+    public final KeyVibrationLevel mKeyVibrationLevel;
     public final boolean mVibrateOn;
     public final boolean mVibrateInDndMode;
     public final boolean mSoundOn;
@@ -154,6 +157,7 @@ public class SettingsValues {
     public final int mFloatingHeight;
     public final int mFloatingAlphaPercent;
     public final KeyboardTransparencyStyle mTransparencyStyle;
+    public final boolean mKeyPressAccentGlow;
     public final int mDockedBottomOffsetDp;
     public final int mKeypressVibrationDuration;
     public final float mKeypressSoundVolume;
@@ -199,7 +203,9 @@ public class SettingsValues {
         mToolbarSwipeDownToHide = prefs.getBoolean(Settings.PREF_TOOLBAR_SWIPE_DOWN_TO_HIDE, Defaults.PREF_TOOLBAR_SWIPE_DOWN_TO_HIDE);
         mToolbarHidingGlobal = mIsLocked || prefs.getBoolean(Settings.PREF_TOOLBAR_HIDING_GLOBAL, Defaults.PREF_TOOLBAR_HIDING_GLOBAL);
         mAutoCap = prefs.getBoolean(Settings.PREF_AUTO_CAP, Defaults.PREF_AUTO_CAP) && ScriptUtils.scriptSupportsUppercase(mLocale);
-        mVibrateOn = Settings.readVibrationEnabled(prefs);
+        mKeyVibrationLevel = Settings.readVibrationLevel(prefs);
+        mVibrateOn = mKeyVibrationLevel != KeyVibrationLevel.OFF
+                && AudioAndHapticFeedbackManager.getInstance().hasVibrator();
         mVibrateInDndMode = prefs.getBoolean(Settings.PREF_VIBRATE_IN_DND_MODE, Defaults.PREF_VIBRATE_IN_DND_MODE);
         mSoundOn = prefs.getBoolean(Settings.PREF_SOUND_ON, Defaults.PREF_SOUND_ON);
         mSuggestEmojis = prefs.getBoolean(Settings.PREF_SUGGEST_EMOJIS, Defaults.PREF_SUGGEST_EMOJIS);
@@ -258,6 +264,7 @@ public class SettingsValues {
                           ? 0 : SettingsKt.readFloatingHeight(context);
         mFloatingAlphaPercent = SettingsKt.readFloatingAlphaPercent(context);
         mTransparencyStyle = SettingsKt.readTransparencyStyle(context);
+        mKeyPressAccentGlow = prefs.getBoolean(Settings.PREF_KEY_PRESS_ACCENT_GLOW, Defaults.PREF_KEY_PRESS_ACCENT_GLOW);
         mDockedBottomOffsetDp = mIsFloatingKeyboard ? 0 : SettingsKt.readDockedBottomOffsetDp(context, isLandscape);
         mIsSplitKeyboardEnabled = !mIsFloatingKeyboard
                 && ResourceUtils.isSplitLayoutSupported(res)
