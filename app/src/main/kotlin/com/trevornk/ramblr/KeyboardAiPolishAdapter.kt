@@ -2,6 +2,7 @@
 package com.trevornk.ramblr
 
 import android.content.Context
+import com.yeshua.rhemacadence.keyboard.AiPolishEngineInfo
 import com.yeshua.rhemacadence.keyboard.KeyboardAiPolishBridge
 import com.yeshua.rhemacadence.keyboard.KeyboardAiPolishBridgeRegistry
 import com.yeshua.rhemacadence.keyboard.PolishMode
@@ -122,12 +123,13 @@ internal object KeyboardAiPolishPrompts {
         val rawPrompt = when (mode) {
             PolishMode.FIX -> FIX_PROMPT
             PolishMode.CLEAN -> CleanupPersonas.NATURAL.prompt
+            PolishMode.SHORTER -> CleanupPersonas.CONCISE.prompt
             PolishMode.FORMAL -> FORMAL_PROMPT
             PolishMode.CASUAL -> CASUAL_PROMPT
         }
         val fidelityGuard = when (mode) {
             PolishMode.FIX, PolishMode.CLEAN -> true
-            PolishMode.FORMAL, PolishMode.CASUAL -> false
+            PolishMode.SHORTER, PolishMode.FORMAL, PolishMode.CASUAL -> false
         }
         val cloudPrompt = PostProcessor.withKeepLanguage(
             PostProcessor.interpolateVocabulary(rawPrompt, vocabulary),
@@ -138,6 +140,15 @@ internal object KeyboardAiPolishPrompts {
     fun sanitizeFailureMessage(rawError: String?): String {
         val msg = rawError?.lowercase().orEmpty()
         return when {
+            msg.contains("unknownhost") ||
+                msg.contains("unable to resolve host") ||
+                msg.contains("no address associated") ||
+                msg.contains("network is unreachable") ||
+                msg.contains("failed to connect") ||
+                msg.contains("connection refused") ||
+                msg.contains("connectexception") ||
+                msg.contains("offline") ->
+                "No internet connection"
             msg.contains("timeout") || msg.contains("timed out") || msg.contains("budget") ->
                 "AI Polish timed out"
             msg.contains("rejected") ->
@@ -196,6 +207,42 @@ class KeyboardAiPolishAdapter internal constructor(
 
     override fun unavailableMessage(): String =
         resolvePlan().unavailableMessage ?: KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE
+
+    override fun engineInfo(): AiPolishEngineInfo {
+        val plan = resolvePlan()
+        if (!plan.isAvailable) {
+            return AiPolishEngineInfo(
+                isAvailable = false,
+                providerLabel = "Setup needed",
+                isLocalOnly = false,
+                hasLocalFallback = false,
+                unavailableReason = plan.unavailableMessage
+                    ?: KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE,
+            )
+        }
+        val steps = plan.waterfall.steps
+        val hasLocal = steps.any { it.group == CleanupStepGroup.LOCAL_LLM }
+        val firstCloud = steps.firstOrNull { it.group != CleanupStepGroup.LOCAL_LLM }
+        val isLocalOnly = firstCloud == null && hasLocal
+        val hasLocalFallback = firstCloud != null && hasLocal
+        val label = when {
+            isLocalOnly -> "On-device"
+            firstCloud != null && hasLocal -> "${providerLabelFor(firstCloud.group)} + On-device"
+            firstCloud != null -> providerLabelFor(firstCloud.group)
+            else -> "On-device"
+        }
+        return AiPolishEngineInfo(
+            isAvailable = true,
+            providerLabel = label,
+            isLocalOnly = isLocalOnly,
+            hasLocalFallback = hasLocalFallback,
+            unavailableReason = null,
+        )
+    }
+
+    fun onNetworkChanged() {
+        cursor.reset()
+    }
 
     override fun warmUpIfAvailable() {
         val model = env.selectedLocalModel()
@@ -280,9 +327,17 @@ class KeyboardAiPolishAdapter internal constructor(
                         }
                         !polished.isNullOrEmpty() -> {
                             val winningIndex = cursor.startIndex(nowMs())
-                            val usedLocal = plan.waterfall.steps.getOrNull(winningIndex)?.group ==
-                                CleanupStepGroup.LOCAL_LLM
-                            onResult(PolishResult.Success(polishedText = polished, usedLocalModel = usedLocal))
+                            val winningStep = plan.waterfall.steps.getOrNull(winningIndex)
+                            val usedLocal = winningStep?.group == CleanupStepGroup.LOCAL_LLM
+                            val label = winningStep?.let { providerLabelFor(it.group) }
+                                ?: if (usedLocal) "On-device" else null
+                            onResult(
+                                PolishResult.Success(
+                                    polishedText = polished,
+                                    usedLocalModel = usedLocal,
+                                    providerLabel = label,
+                                ),
+                            )
                         }
                         else -> {
                             onResult(
@@ -335,6 +390,16 @@ class KeyboardAiPolishAdapter internal constructor(
         return env.legacyCredential(ProviderChainRuntime.providerKindForCleanupSlot(slot))
     }
 
+    companion object {
+        internal fun providerLabelFor(group: CleanupStepGroup): String = when (group) {
+            CleanupStepGroup.LOCAL_LLM -> "On-device"
+            CleanupStepGroup.OPENAI_DIRECT -> "OpenAI"
+            CleanupStepGroup.GEMINI_DIRECT -> "Gemini"
+            CleanupStepGroup.ANTHROPIC_DIRECT -> "Anthropic"
+            CleanupStepGroup.OMNIROUTE -> "OmniRoute"
+        }
+    }
+
     private class AndroidEnvironment(private val appContext: Context) : Environment {
         override fun loadChain(): ProviderChain = ProviderChainStore.load(appContext)
 
@@ -361,7 +426,7 @@ class KeyboardAiPolishAdapter internal constructor(
         }
 
         override fun vaultCredential(vaultKeyId: String): String =
-            ProviderCredentialStore.getVaultSecret(appContext, vaultKeyId)
+            ApiKeyVaultStore.resolveSecret(appContext, vaultKeyId)
 
         override fun entryCredential(entryId: String): String =
             ProviderCredentialStore.get(appContext, entryId)

@@ -76,8 +76,8 @@ echo "==> Running unit tests"
 echo "==> Assembling signed release APKs (both flavors)"
 ./gradlew assembleGithubRelease assembleStorefrontRelease
 
-GITHUB_APK="app/build/outputs/apk/github/release/Ramblr-${VERSION_NAME}-github-release.apk"
-STOREFRONT_APK="app/build/outputs/apk/storefront/release/Ramblr-${VERSION_NAME}-storefront-release.apk"
+GITHUB_APK="app/build/outputs/apk/github/release/Ramblr-${VERSION_NAME}-v${VERSION_CODE}-github-release.apk"
+STOREFRONT_APK="app/build/outputs/apk/storefront/release/Ramblr-${VERSION_NAME}-v${VERSION_CODE}-storefront-release.apk"
 [ -f "$GITHUB_APK" ] || fail "expected APK not found: $GITHUB_APK"
 [ -f "$STOREFRONT_APK" ] || fail "expected APK not found: $STOREFRONT_APK"
 
@@ -90,9 +90,8 @@ python3 tools/verify_r8_release.py --source \
   --storefront-mapping app/build/outputs/mapping/storefrontRelease/mapping.txt \
   --github-mapping app/build/outputs/mapping/githubRelease/mapping.txt
 
-# The self-update checker only accepts an asset named exactly Ramblr-X.Y.Z-github-release.apk
-# (SelfUpdateResolver.GITHUB_RELEASE_APK_NAME). Verify rather than assume.
-basename "$GITHUB_APK" | grep -qE '^Ramblr-[0-9]+\.[0-9]+\.[0-9]+-github-release\.apk$' \
+# The self-update checker only accepts an asset matching SelfUpdateResolver.GITHUB_RELEASE_APK_NAME.
+basename "$GITHUB_APK" | grep -qE '^Ramblr-[0-9]+\.[0-9]+\.[0-9]+(-v[0-9]+)?-github-release\.apk$' \
   || fail "APK filename won't match SelfUpdateResolver.GITHUB_RELEASE_APK_NAME"
 
 # Confirm the APK is release-signed, not debug-signed. A debug-signed release cannot be
@@ -117,7 +116,7 @@ NEW_SIGNER=$("$APKSIGNER" verify --print-certs "$GITHUB_APK" 2>/dev/null \
 [ -n "$NEW_SIGNER" ] || fail "could not read this build's signing certificate digest"
 
 PREV_URL=$(gh release view --json assets \
-  --jq '.assets[]|select(.name|test("^Ramblr-[0-9.]+-github-release\\.apk$")).url' 2>/dev/null | head -1 || true)
+  --jq '.assets[]|select(.name|test("^Ramblr-[0-9.]+(-v[0-9]+)?-github-release\\.apk$")).url' 2>/dev/null | head -1 || true)
 if [ -n "$PREV_URL" ]; then
   PREV_APK=$(mktemp -t prev-release-XXXXXX.apk)
   if curl -sfL -H "Accept: application/octet-stream" -o "$PREV_APK" "$PREV_URL"; then
@@ -174,7 +173,7 @@ LATEST_TAG=$(gh api repos/trevornk/ramblr/releases/latest --jq .tag_name)
   || echo "WARNING: /releases/latest still reports ${LATEST_TAG}, not ${TAG}" >&2
 
 gh release view "$TAG" --json assets --jq '.assets[].name' \
-  | grep -qE "^Ramblr-${VERSION_NAME}-github-release\.apk$" \
+  | grep -qE "^Ramblr-${VERSION_NAME}(-v${VERSION_CODE})?-github-release\.apk$" \
   || fail "published assets do not include the github-flavor APK the updater looks for"
 
 echo "==> Released ${TAG} (versionCode ${VERSION_CODE}); self-update body verified."

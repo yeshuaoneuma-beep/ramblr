@@ -145,7 +145,7 @@ public class LatinIME extends InputMethodService implements
     private View mInputView;
     private InsetsOutlineProvider mInsetsUpdater;
     private SuggestionStripView mSuggestionStripView;
-    private final KeyboardAiPolishController mAiPolishController = new KeyboardAiPolishController(
+    protected final KeyboardAiPolishController mAiPolishController = new KeyboardAiPolishController(
             new KeyboardAiPolishController.EditorHost() {
                 @Nullable
                 @Override
@@ -209,6 +209,21 @@ public class LatinIME extends InputMethodService implements
                     if (isInputViewShown() && hasSuggestionStripView()) {
                         setNeutralSuggestionStrip();
                     }
+                }
+
+                @Override
+                public void onShowAiPanel() {
+                    mKeyboardSwitcher.showAiPolishPanel();
+                }
+
+                @Override
+                public void onDismissAiPanel() {
+                    mKeyboardSwitcher.dismissAiPolishPanelImmediate();
+                }
+
+                @Override
+                public void onOpenSettingsRequested() {
+                    launchSettings();
                 }
             }
     );
@@ -862,6 +877,51 @@ public class LatinIME extends InputMethodService implements
             mSuggestionStripView.setListener(this, view);
         }
         mAiPolishController.attachSuggestionStripView(mSuggestionStripView);
+        mAiPolishController.attachAiPanelView(mKeyboardSwitcher.getAiPolishPanelView());
+        onSuggestionStripUpdated(mSuggestionStripView);
+    }
+
+    protected void onSuggestionStripUpdated(@Nullable final SuggestionStripView stripView) {}
+
+    protected boolean isVoiceOverlayPriorityActive() {
+        return false;
+    }
+
+    protected void onVoiceUserKeyEvent(final int keyCode) {}
+
+    protected void finishComposingTextForBridge() {
+        mInputLogic.finishComposingTextForExternalEdit();
+    }
+
+    protected boolean commitBridgeDictatedText(@NonNull final CharSequence text) {
+        mInputLogic.mConnection.beginBatchEdit();
+        try {
+            mInputLogic.finishComposingTextForExternalEdit();
+            return mInputLogic.mConnection.replaceSurroundingText(0, 0, text);
+        } finally {
+            mInputLogic.mConnection.endBatchEdit();
+        }
+    }
+
+    @Nullable
+    protected CharSequence getSelectedTextForBridge() {
+        return mInputLogic.mConnection.getSelectedText(0);
+    }
+
+    @Nullable
+    protected CharSequence getTextBeforeCursorForBridge(final int maxChars) {
+        return mInputLogic.mConnection.getTextBeforeCursor(maxChars, 0);
+    }
+
+    protected boolean replaceSurroundingForBridge(final int beforeLength, final int afterLength,
+            @NonNull final CharSequence replacement) {
+        mInputLogic.mConnection.beginBatchEdit();
+        try {
+            mInputLogic.finishComposingTextForExternalEdit();
+            return mInputLogic.mConnection.replaceSurroundingText(beforeLength, afterLength, replacement);
+        } finally {
+            mInputLogic.mConnection.endBatchEdit();
+        }
     }
 
     @Override
@@ -968,7 +1028,8 @@ public class LatinIME extends InputMethodService implements
                 && mLastEditorFieldId == editorInfo.fieldId;
         boolean hasOpenPanel = switcher.isShowingEmojiPalettes()
                 || switcher.isShowingClipboardHistory()
-                || switcher.isShowingOverflowToolsPanel();
+                || switcher.isShowingOverflowToolsPanel()
+                || switcher.isShowingAiPolishPanel();
         if (editorInfo != null) {
             mLastEditorPackageName = editorInfo.packageName;
             mLastEditorFieldId = editorInfo.fieldId;
@@ -976,6 +1037,7 @@ public class LatinIME extends InputMethodService implements
         }
         if (!(isSameEditor && hasOpenPanel)) {
             switcher.dismissOverflowToolsPanel();
+            switcher.dismissAiPolishPanelImmediate();
         }
         boolean isDifferentTextField = !restarting || inputTypeChanged;
         if (isDifferentTextField) {
@@ -1140,6 +1202,7 @@ public class LatinIME extends InputMethodService implements
             mSuggestionStripView.dismissInlineRemovalBar();
         }
         mKeyboardSwitcher.dismissOverflowToolsPanel();
+        mKeyboardSwitcher.dismissAiPolishPanelImmediate();
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.closing();
@@ -1163,6 +1226,7 @@ public class LatinIME extends InputMethodService implements
         Log.i(TAG, "onFinishInputView");
         mKeyboardSwitcher.exitEmojiSearchMode(false);
         mKeyboardSwitcher.dismissOverflowToolsPanel();
+        mKeyboardSwitcher.dismissAiPolishPanelImmediate();
         cleanupInternalStateForFinishInput();
     }
 
@@ -1186,6 +1250,7 @@ public class LatinIME extends InputMethodService implements
                                   final int composingSpanStart, final int composingSpanEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                 composingSpanStart, composingSpanEnd);
+        mAiPolishController.onSelectionUpdated(oldSelStart, oldSelEnd, newSelStart, newSelEnd);
         if (DebugFlags.DEBUG_ENABLED) {
             Log.i(TAG, "onUpdateSelection: oss=" + oldSelStart + ", ose=" + oldSelEnd
                     + ", nss=" + newSelStart + ", nse=" + newSelEnd
@@ -1593,6 +1658,7 @@ public class LatinIME extends InputMethodService implements
             mSuggestionStripView.dismissInlineRemovalBar();
         }
         mAiPolishController.onUserKeyEvent(event.getKeyCode());
+        onVoiceUserKeyEvent(event.getKeyCode());
         if (KeyCode.VOICE_INPUT == event.getKeyCode()) {
             onVoiceInputKeyTapped();
         }
@@ -1610,6 +1676,7 @@ public class LatinIME extends InputMethodService implements
             mSuggestionStripView.dismissInlineRemovalBar();
         }
         mAiPolishController.onUserKeyEvent(KeyCode.MULTIPLE_CODE_POINTS);
+        onVoiceUserKeyEvent(KeyCode.MULTIPLE_CODE_POINTS);
         // TODO: have the keyboard pass the correct key code when we need it.
         Event event = Event.createSoftwareTextEvent(rawText, KeyCode.MULTIPLE_CODE_POINTS, null);
         InputTransaction completeInputTransaction = mInputLogic.onTextInput(mSettings.getCurrent(),
@@ -1667,7 +1734,7 @@ public class LatinIME extends InputMethodService implements
     private void setSuggestedWords(final SuggestedWords suggestedWords) {
         final SettingsValues currentSettingsValues = mSettings.getCurrent();
         mInputLogic.setSuggestedWords(suggestedWords);
-        if (mAiPolishController.isStripPriorityActive()) {
+        if (mAiPolishController.isStripPriorityActive() || isVoiceOverlayPriorityActive()) {
             return;
         }
         // TODO: Modify this when we support suggestions with hard keyboard
@@ -1729,6 +1796,7 @@ public class LatinIME extends InputMethodService implements
             mSuggestionStripView.dismissInlineRemovalBar();
         }
         mAiPolishController.onUserKeyEvent(KeyCode.MULTIPLE_CODE_POINTS);
+        onVoiceUserKeyEvent(KeyCode.MULTIPLE_CODE_POINTS);
         final InputTransaction completeInputTransaction = mInputLogic.onPickSuggestionManually(
                 mSettings.getCurrent(), suggestionInfo,
                 mKeyboardSwitcher.getKeyboardCapsMode(),
@@ -1742,7 +1810,7 @@ public class LatinIME extends InputMethodService implements
      *  returns whether a clipboard suggestion has been set.
      */
     public boolean tryShowClipboardSuggestion() {
-        if (!hasSuggestionStripView() || mAiPolishController.isStripPriorityActive()) return false;
+        if (!hasSuggestionStripView() || mAiPolishController.isStripPriorityActive() || isVoiceOverlayPriorityActive()) return false;
         View clipboardView = mClipboardHistoryManager.getClipboardSuggestionView(getCurrentInputEditorInfo(), mSuggestionStripView);
         if (clipboardView != null) {
             mSuggestionStripView.setExternalSuggestionView(clipboardView, true);
@@ -1752,7 +1820,7 @@ public class LatinIME extends InputMethodService implements
     }
 
     public void onLiveClipboardSuggestionAvailable() {
-        if (!isInputViewShown() || !hasSuggestionStripView() || mAiPolishController.isStripPriorityActive()) return;
+        if (!isInputViewShown() || !hasSuggestionStripView() || mAiPolishController.isStripPriorityActive() || isVoiceOverlayPriorityActive()) return;
         if (mInputLogic.getComposingLength() > 0) return;
         final SettingsValues currentSettings = mSettings.getCurrent();
         if (currentSettings == null || !currentSettings.mSuggestClipboardContent) return;
@@ -1767,7 +1835,7 @@ public class LatinIME extends InputMethodService implements
     // Then, in One UI 9 mode, the toolbar is always shown in neutral state when auto-show is enabled.
     @Override
     public void setNeutralSuggestionStrip() {
-        if (mAiPolishController.isStripPriorityActive()) {
+        if (mAiPolishController.isStripPriorityActive() || isVoiceOverlayPriorityActive()) {
             return;
         }
         final SettingsValues currentSettings = mSettings.getCurrent();

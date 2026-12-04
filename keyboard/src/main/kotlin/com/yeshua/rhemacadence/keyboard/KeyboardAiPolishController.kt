@@ -33,17 +33,20 @@ import helium314.keyboard.latin.suggestions.SuggestionStripView
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Inline controller & compact strip UI for 1-tap Keyboard AI Polish inside [SuggestionStripView].
+ * Controller for 1-tap Keyboard AI Polish supporting both the full-area [KeyboardAiPanelView]
+ * (production IME panel with multi-preset Undo to true pre-AI original) and the compact inline
+ * [SuggestionStripView] fallback when no panel view is attached.
  *
  * Security & lifecycle guarantees:
- * - Checks [KeyboardSensitiveFieldGuard.isSensitiveEditor] FIRST before finishing composing text,
- *   reading [android.view.inputmethod.InputConnection], warming up the model, or calling the bridge.
+ * - Checks [KeyboardSensitiveFieldGuard.isSensitiveEditor] and incognito mode FIRST before
+ *   finishing composing text, reading [android.view.inputmethod.InputConnection], warming up the
+ *   model, or calling the bridge.
  * - Explicit user tap only (zero background inference).
- * - Monotonic [AtomicLong] session token invalidated on every IME lifecycle boundary
- *   (`onStartInput`, `onStartInputView`, `onFinishInputView`, `onWindowHidden`, `onDestroy`) and
- *   verified on the UI thread before every UI update or text edit.
- * - Stale-text verification before both Apply and Undo so cursor moves or concurrent edits are
- *   never overwritten.
+ * - Separate monotonic `requestToken` (per preset tap/cancel) and `panelSessionToken` (per panel
+ *   open/dismiss/lifecycle reset) so multi-preset comparisons preserve the true pre-AI original
+ *   for 1-tap Undo while dropping stale async callbacks.
+ * - Self-edit-safe `onSelectionUpdated` handling so our own Apply/Undo edit never dismisses
+ *   `APPLIED` or hides Undo, while external cursor moves while `RUNNING` cancel cleanly.
  * - Zero `Log.*` calls containing user text, prompts, or outputs.
  */
 class KeyboardAiPolishController @JvmOverloads constructor(
@@ -69,31 +72,52 @@ class KeyboardAiPolishController @JvmOverloads constructor(
         fun replaceSurrounding(beforeLength: Int, afterLength: Int, replacement: CharSequence): Boolean
         fun postToUiThread(action: Runnable)
         fun onStripDismissed() {}
+        fun onShowAiPanel() {}
+        fun onDismissAiPanel() {}
+        fun onOpenSettingsRequested() {}
     }
 
-    private data class UndoRecord(
-        val token: Long,
-        val appliedText: String,
-        val originalSpanText: String,
+    private data class PolishSessionAnchor(
+        val panelSession: Long,
+        val initialTarget: PolishTarget,
+        val originalSourceText: String,
+        val originalRawSpan: String,
+        var hasApplied: Boolean = false,
+        var currentAppliedSpan: String? = null,
+        var restoredViaUndo: Boolean = false,
     )
 
-    private val sessionToken = AtomicLong(0L)
+    private val requestToken = AtomicLong(0L)
+    private val panelSessionToken = AtomicLong(0L)
+
     private var stripView: SuggestionStripView? = null
+    private var aiPanelView: KeyboardAiPanelView? = null
 
     var state: State = State.IDLE
         private set
 
-    private var activeToken: Long = 0L
-    private var activeTarget: PolishTarget? = null
+    private var activeRequestToken: Long = 0L
+    private var activePanelSession: Long = 0L
+    private var selectedMode: PolishMode? = null
+    private var sessionAnchor: PolishSessionAnchor? = null
     private var pendingPreviewText: String? = null
     private var pendingReplacement: String? = null
+    private var lastAppliedPreviewText: String = ""
+    private var lastProviderLabel: String? = null
     private var statusMessage: String = ""
-    private var undoRecord: UndoRecord? = null
+    private var isSecurityBlocked: Boolean = false
+    private var showOpenSettings: Boolean = false
+    private var expectingSelfEditSelectionUpdate: Boolean = false
+    private var latestEngineStatus: KeyboardEngineStatus = KeyboardEngineStatus.UNINITIALIZED
 
     fun attachSuggestionStripView(view: SuggestionStripView?) {
         stripView = view
         if (view != null) {
-            if (state != State.IDLE) {
+            if (aiPanelView != null) {
+                if (view.isAiPolishOverlayActive()) {
+                    view.setAiPolishOverlayView(null)
+                }
+            } else if (state != State.IDLE) {
                 renderCurrentState()
             } else if (view.isAiPolishOverlayActive()) {
                 view.setAiPolishOverlayView(null)
@@ -101,226 +125,399 @@ class KeyboardAiPolishController @JvmOverloads constructor(
         }
     }
 
+    fun attachAiPanelView(panelView: KeyboardAiPanelView?) {
+        aiPanelView = panelView
+        if (panelView != null) {
+            stripView?.setAiPolishOverlayView(null)
+            panelView.onModeSelected = { mode -> onModeSelected(mode) }
+            panelView.onApplyClicked = { onApplyClicked() }
+            panelView.onUndoClicked = { onUndoClicked() }
+            panelView.onCancelClicked = { onCancelRunningClicked() }
+            panelView.onCloseClicked = { onDismissClicked() }
+            panelView.onOpenSettingsClicked = {
+                onDismissClicked()
+                host.onOpenSettingsRequested()
+            }
+            if (state != State.IDLE) {
+                renderCurrentState()
+            }
+        }
+    }
+
+    fun onEngineStatusUpdated(status: KeyboardEngineStatus) {
+        latestEngineStatus = status
+        if (aiPanelView != null && state != State.IDLE) {
+            renderCurrentState()
+        }
+    }
+
     /**
-     * Strip Priority Guard: while AI Polish is visible in any non-IDLE state, passive suggestion
+     * Strip Priority Guard: while AI Polish is active in any non-IDLE state, passive suggestion
      * refreshes, neutral strip resets, and live clipboard pushes must not overwrite it.
      */
     fun isStripPriorityActive(): Boolean = state != State.IDLE
 
-    fun currentSessionToken(): Long = sessionToken.get()
+    fun currentSessionToken(): Long = requestToken.get()
 
-    private fun isBlockedBySecurityOrIncognito(): Boolean {
-        if (Settings.getValues()?.mIncognitoModeEnabled == true) return true
-        return KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())
+    fun currentPanelSessionToken(): Long = panelSessionToken.get()
+
+    fun canUndoToOriginal(): Boolean =
+        sessionAnchor?.let { it.hasApplied && it.currentAppliedSpan != null } == true
+
+    private fun securityBlockMessage(): String? {
+        if (Settings.getValues()?.mIncognitoModeEnabled == true) {
+            return str(R.string.kb_ai_polish_incognito_blocked, "Disabled in incognito mode")
+        }
+        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(host.currentEditorInfo())) {
+            return str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields")
+        }
+        return null
     }
 
     /**
      * Triggered strictly by an explicit user tap on the AI Polish tool tile or toolbar icon.
+     * In panel mode, tapping again while open toggles the panel closed cleanly.
      */
     fun onAiPolishInvoked() {
-        val token = sessionToken.incrementAndGet()
+        if (aiPanelView != null && state != State.IDLE) {
+            onDismissClicked()
+            return
+        }
+
+        val reqToken = requestToken.incrementAndGet()
+        val panelToken = panelSessionToken.incrementAndGet()
         bridgeProvider().cancel()
-        clearPendingData()
-        activeToken = token
+        clearSessionData()
+        activeRequestToken = reqToken
+        activePanelSession = panelToken
 
         // Security guardrail: refuse BEFORE touching InputConnection or warming up any engine.
-        if (isBlockedBySecurityOrIncognito()) {
-            showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
+        val blockedMsg = securityBlockMessage()
+        if (blockedMsg != null) {
+            isSecurityBlocked = true
+            showOpenSettings = false
+            showStatus(reqToken, blockedMsg, keepAnchor = false)
+            if (aiPanelView != null) {
+                host.onShowAiPanel()
+            }
             return
         }
 
         val bridge = bridgeProvider()
         if (!bridge.isAvailable()) {
+            isSecurityBlocked = false
+            showOpenSettings = true
             showStatus(
-                token,
+                reqToken,
                 bridge.unavailableMessage().ifBlank { KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE },
+                keepAnchor = false,
             )
+            if (aiPanelView != null) {
+                host.onShowAiPanel()
+            }
             return
         }
 
         // Speculative on-device model warm-up ONLY on explicit user tap.
         bridge.warmUpIfAvailable()
+        isSecurityBlocked = false
+        showOpenSettings = false
         state = State.MODE_PICKER
         renderCurrentState()
+        if (aiPanelView != null) {
+            host.onShowAiPanel()
+        }
     }
 
     fun onModeSelected(mode: PolishMode) {
-        val token = sessionToken.incrementAndGet()
+        val reqToken = requestToken.incrementAndGet()
         bridgeProvider().cancel()
-        clearPendingData()
-        activeToken = token
+        expectingSelfEditSelectionUpdate = false
+        pendingPreviewText = null
+        pendingReplacement = null
+        activeRequestToken = reqToken
+        if (activePanelSession == 0L) {
+            activePanelSession = panelSessionToken.incrementAndGet()
+        }
 
-        // Defense-in-depth sensitive & incognito check before touching InputConnection.
-        if (isBlockedBySecurityOrIncognito()) {
-            showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
+        // Defense-in-depth sensitive & incognito check BEFORE touching InputConnection.
+        val blockedMsg = securityBlockMessage()
+        if (blockedMsg != null) {
+            isSecurityBlocked = true
+            showOpenSettings = false
+            showStatus(reqToken, blockedMsg, keepAnchor = false)
             return
         }
 
         val bridge = bridgeProvider()
         if (!bridge.isAvailable()) {
+            isSecurityBlocked = false
+            showOpenSettings = true
             showStatus(
-                token,
+                reqToken,
                 bridge.unavailableMessage().ifBlank { KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE },
+                keepAnchor = false,
             )
             return
         }
 
+        isSecurityBlocked = false
+        showOpenSettings = false
+
         // Composing-text safety: commit active composing span BEFORE reading target text.
         host.finishComposingText()
 
-        val selected = host.getSelectedText()
-        val target = if (!selected.isNullOrBlank()) {
-            KeyboardAiPolishTargetExtractor.extract(selected, null, null)
-        } else {
-            val before = host.getTextBeforeCursor(KeyboardAiPolishTargetExtractor.MAX_BEFORE_CURSOR_CHARS)
-            val after = host.getTextAfterCursor(KeyboardAiPolishTargetExtractor.MAX_AFTER_CURSOR_CHARS)
-            KeyboardAiPolishTargetExtractor.extract(null, before, after)
+        val existingAnchor = sessionAnchor?.takeIf { it.panelSession == activePanelSession }
+        val anchor: PolishSessionAnchor = when {
+            existingAnchor != null && existingAnchor.hasApplied -> {
+                val appliedSpan = existingAnchor.currentAppliedSpan
+                if (appliedSpan == null || !host.getSelectedText().isNullOrEmpty()) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                    return
+                }
+                val liveBefore = host.getTextBeforeCursor(appliedSpan.length)?.toString().orEmpty()
+                if (liveBefore != appliedSpan) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                    return
+                }
+                // Always polish true pre-AI original to prevent telephone-game degradation.
+                existingAnchor
+            }
+            existingAnchor != null && existingAnchor.restoredViaUndo -> {
+                val rawSpan = existingAnchor.originalRawSpan
+                if (!host.getSelectedText().isNullOrEmpty() ||
+                    host.getTextBeforeCursor(rawSpan.length)?.toString().orEmpty() != rawSpan
+                ) {
+                    val fresh = extractFreshTargetOrNull()
+                    if (fresh == null) {
+                        showStatus(reqToken, str(R.string.kb_ai_polish_nothing_to_polish, "Nothing to polish"), keepAnchor = false)
+                        return
+                    }
+                    createAnchor(activePanelSession, fresh)
+                } else {
+                    existingAnchor
+                }
+            }
+            else -> {
+                val fresh = extractFreshTargetOrNull()
+                if (fresh == null) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_nothing_to_polish, "Nothing to polish"), keepAnchor = false)
+                    return
+                }
+                createAnchor(activePanelSession, fresh)
+            }
         }
 
-        if (target == null) {
-            showStatus(token, str(R.string.kb_ai_polish_nothing_to_polish, "Nothing to polish"))
-            return
-        }
-
-        activeTarget = target
+        sessionAnchor = anchor
+        selectedMode = mode
         statusMessage = str(R.string.kb_ai_polish_running, "Polishing…")
         state = State.RUNNING
         renderCurrentState()
 
         bridge.polishText(
-            text = target.originalText,
+            text = anchor.originalSourceText,
             mode = mode,
             onStatus = { progress ->
                 host.postToUiThread {
-                    if (sessionToken.get() != token || state != State.RUNNING) return@postToUiThread
+                    if (requestToken.get() != reqToken || state != State.RUNNING) return@postToUiThread
                     statusMessage = progress.ifBlank { str(R.string.kb_ai_polish_running, "Polishing…") }
                     renderCurrentState()
                 }
             },
             onResult = { result ->
                 host.postToUiThread {
-                    if (sessionToken.get() != token || state != State.RUNNING) return@postToUiThread
-                    handlePolishResult(token, target, result)
+                    if (requestToken.get() != reqToken || state != State.RUNNING) return@postToUiThread
+                    handlePolishResult(reqToken, anchor, result)
                 }
             },
         )
     }
 
     fun onCancelRunningClicked() {
-        sessionToken.incrementAndGet()
+        requestToken.incrementAndGet()
         bridgeProvider().cancel()
+        pendingPreviewText = null
+        pendingReplacement = null
+        val anchor = sessionAnchor
+        if (anchor != null && anchor.hasApplied && anchor.panelSession == panelSessionToken.get()) {
+            statusMessage = str(R.string.kb_ai_polish_applied, "Applied")
+            state = State.APPLIED
+            renderCurrentState()
+            return
+        }
         dismissToIdle(notifyHost = true)
     }
 
     fun onApplyClicked() {
-        val token = activeToken
-        val target = activeTarget
+        val reqToken = activeRequestToken
+        val anchor = sessionAnchor
         val replacement = pendingReplacement
-        if (state != State.PREVIEW_READY || target == null || replacement == null || sessionToken.get() != token) {
+        if (state != State.PREVIEW_READY ||
+            anchor == null ||
+            replacement == null ||
+            requestToken.get() != reqToken ||
+            panelSessionToken.get() != anchor.panelSession
+        ) {
             dismissToIdle(notifyHost = true)
             return
         }
 
-        if (isBlockedBySecurityOrIncognito()) {
-            showStatus(token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
+        val blockedMsg = securityBlockMessage()
+        if (blockedMsg != null) {
+            isSecurityBlocked = true
+            showOpenSettings = false
+            showStatus(reqToken, blockedMsg, keepAnchor = false)
             return
         }
 
         // Commit any composing text before stale-text check and mutation.
         host.finishComposingText()
 
-        val appliedOk = when (target) {
-            is PolishTarget.Selection -> {
-                val liveSelected = host.getSelectedText()?.toString()
-                if (liveSelected != target.originalText) {
-                    showStatus(token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+        val appliedOk = when {
+            anchor.hasApplied -> {
+                val currentSpan = anchor.currentAppliedSpan
+                if (currentSpan == null || !host.getSelectedText().isNullOrEmpty()) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
                     return
                 }
-                host.replaceSelection(replacement)
+                val liveBefore = host.getTextBeforeCursor(currentSpan.length)?.toString().orEmpty()
+                if (liveBefore != currentSpan) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                    return
+                }
+                performSelfEdit { host.replaceSurrounding(currentSpan.length, 0, replacement) }
             }
-            is PolishTarget.Surrounding -> {
+            anchor.restoredViaUndo -> {
+                val rawSpan = anchor.originalRawSpan
                 if (!host.getSelectedText().isNullOrEmpty()) {
-                    showStatus(token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
                     return
                 }
-                val liveBefore = if (target.deleteBeforeCount > 0) {
-                    host.getTextBeforeCursor(target.deleteBeforeCount)?.toString().orEmpty()
-                } else {
-                    ""
-                }
-                val liveAfter = if (target.deleteAfterCount > 0) {
-                    host.getTextAfterCursor(target.deleteAfterCount)?.toString().orEmpty()
-                } else {
-                    ""
-                }
-                if (liveBefore.length != target.deleteBeforeCount ||
-                    liveAfter.length != target.deleteAfterCount ||
-                    (liveBefore + liveAfter) != target.expectedSpanText
-                ) {
-                    showStatus(token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+                val liveBefore = host.getTextBeforeCursor(rawSpan.length)?.toString().orEmpty()
+                if (liveBefore != rawSpan) {
+                    showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
                     return
                 }
-                host.replaceSurrounding(target.deleteBeforeCount, target.deleteAfterCount, replacement)
+                performSelfEdit { host.replaceSurrounding(rawSpan.length, 0, replacement) }
+            }
+            else -> when (val target = anchor.initialTarget) {
+                is PolishTarget.Selection -> {
+                    val liveSelected = host.getSelectedText()?.toString()
+                    if (liveSelected != target.originalText) {
+                        showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                        return
+                    }
+                    performSelfEdit { host.replaceSelection(replacement) }
+                }
+                is PolishTarget.Surrounding -> {
+                    if (!host.getSelectedText().isNullOrEmpty()) {
+                        showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                        return
+                    }
+                    val liveBefore = if (target.deleteBeforeCount > 0) {
+                        host.getTextBeforeCursor(target.deleteBeforeCount)?.toString().orEmpty()
+                    } else {
+                        ""
+                    }
+                    val liveAfter = if (target.deleteAfterCount > 0) {
+                        host.getTextAfterCursor(target.deleteAfterCount)?.toString().orEmpty()
+                    } else {
+                        ""
+                    }
+                    if (liveBefore.length != target.deleteBeforeCount ||
+                        liveAfter.length != target.deleteAfterCount ||
+                        (liveBefore + liveAfter) != target.expectedSpanText
+                    ) {
+                        showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
+                        return
+                    }
+                    performSelfEdit {
+                        host.replaceSurrounding(target.deleteBeforeCount, target.deleteAfterCount, replacement)
+                    }
+                }
             }
         }
 
         if (!appliedOk) {
-            showStatus(token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+            showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
             return
         }
 
-        val originalSpan = when (target) {
-            is PolishTarget.Selection -> target.originalText
-            is PolishTarget.Surrounding -> target.expectedSpanText
-        }
-        activeTarget = null
+        anchor.hasApplied = true
+        anchor.currentAppliedSpan = replacement
+        anchor.restoredViaUndo = false
+        lastAppliedPreviewText = pendingPreviewText ?: replacement.trim()
         pendingPreviewText = null
         pendingReplacement = null
-        undoRecord = UndoRecord(
-            token = token,
-            appliedText = replacement,
-            originalSpanText = originalSpan,
-        )
+        statusMessage = str(R.string.kb_ai_polish_applied, "Applied")
         state = State.APPLIED
         renderCurrentState()
     }
 
     fun onUndoClicked() {
-        val record = undoRecord
-        if (state != State.APPLIED || record == null || sessionToken.get() != record.token) {
+        val anchor = sessionAnchor
+        val appliedSpan = anchor?.currentAppliedSpan
+        if (anchor == null ||
+            !anchor.hasApplied ||
+            appliedSpan == null ||
+            panelSessionToken.get() != anchor.panelSession
+        ) {
             dismissToIdle(notifyHost = true)
             return
         }
 
-        if (isBlockedBySecurityOrIncognito()) {
-            showStatus(record.token, str(R.string.kb_ai_polish_sensitive_blocked, "Disabled in sensitive fields"))
+        val reqToken = requestToken.incrementAndGet()
+        bridgeProvider().cancel()
+        activeRequestToken = reqToken
+
+        val blockedMsg = securityBlockMessage()
+        if (blockedMsg != null) {
+            isSecurityBlocked = true
+            showOpenSettings = false
+            showStatus(reqToken, blockedMsg, keepAnchor = false)
             return
         }
 
         host.finishComposingText()
 
         if (!host.getSelectedText().isNullOrEmpty()) {
-            showStatus(record.token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+            showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
             return
         }
 
-        val liveBefore = host.getTextBeforeCursor(record.appliedText.length)?.toString().orEmpty()
-        if (liveBefore != record.appliedText) {
-            showStatus(record.token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+        val liveBefore = host.getTextBeforeCursor(appliedSpan.length)?.toString().orEmpty()
+        if (liveBefore != appliedSpan) {
+            showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
             return
         }
 
-        val restoredOk = host.replaceSurrounding(record.appliedText.length, 0, record.originalSpanText)
+        val restoredOk = performSelfEdit {
+            host.replaceSurrounding(appliedSpan.length, 0, anchor.originalRawSpan)
+        }
         if (!restoredOk) {
-            showStatus(record.token, str(R.string.kb_ai_polish_text_changed, "Text changed"))
+            showStatus(reqToken, str(R.string.kb_ai_polish_text_changed, "Text changed"), keepAnchor = false)
             return
         }
 
-        dismissToIdle(notifyHost = true)
+        anchor.hasApplied = false
+        anchor.currentAppliedSpan = null
+        anchor.restoredViaUndo = true
+        pendingPreviewText = null
+        pendingReplacement = null
+        lastAppliedPreviewText = ""
+        selectedMode = null
+
+        if (aiPanelView != null) {
+            state = State.MODE_PICKER
+            renderCurrentState()
+        } else {
+            dismissToIdle(notifyHost = true)
+        }
     }
 
     fun onDismissClicked() {
-        sessionToken.incrementAndGet()
+        requestToken.incrementAndGet()
+        panelSessionToken.incrementAndGet()
         bridgeProvider().cancel()
         dismissToIdle(notifyHost = true)
     }
@@ -330,52 +527,136 @@ class KeyboardAiPolishController @JvmOverloads constructor(
      * `onFinishInputView`, `onWindowHidden`, and `onDestroy`.
      */
     fun onLifecycleSessionReset() {
-        sessionToken.incrementAndGet()
+        requestToken.incrementAndGet()
+        panelSessionToken.incrementAndGet()
         bridgeProvider().cancel()
         dismissToIdle(notifyHost = false)
     }
 
     /**
-     * Dismisses the inline strip cleanly when the user types an ordinary key, or cancels an
-     * in-flight polish without swallowing the user's keystroke.
+     * Forwarded from `LatinIME.onUpdateSelection`.
+     * Self-edit callbacks triggered by our own Apply/Undo are safely ignored so `APPLIED` and
+     * Undo remain visible; external cursor/selection moves while `RUNNING` cancel cleanly.
+     */
+    fun onSelectionUpdated(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int) {
+        if (state == State.IDLE) return
+        if (newSelStart == oldSelStart && newSelEnd == oldSelEnd) return
+        if (expectingSelfEditSelectionUpdate) {
+            expectingSelfEditSelectionUpdate = false
+            return
+        }
+        if (state == State.RUNNING) {
+            val reqToken = requestToken.incrementAndGet()
+            activeRequestToken = reqToken
+            bridgeProvider().cancel()
+            showStatus(
+                reqToken,
+                str(R.string.kb_ai_polish_selection_changed, "Selection changed"),
+                keepAnchor = sessionAnchor?.hasApplied == true,
+            )
+        }
+    }
+
+    /**
+     * Dismisses cleanly when the user types an ordinary key, or cancels an in-flight polish
+     * without swallowing the user's keystroke.
      */
     fun onUserKeyEvent(keyCode: Int) {
         if (state == State.IDLE) return
         if (keyCode == KeyCode.AI_POLISH) return
-        sessionToken.incrementAndGet()
+        requestToken.incrementAndGet()
+        panelSessionToken.incrementAndGet()
         bridgeProvider().cancel()
         dismissToIdle(notifyHost = false)
     }
 
-    private fun handlePolishResult(token: Long, target: PolishTarget, result: PolishResult) {
-        if (sessionToken.get() != token) return
+    private inline fun performSelfEdit(block: () -> Boolean): Boolean {
+        expectingSelfEditSelectionUpdate = true
+        val ok = try {
+            block()
+        } catch (_: Throwable) {
+            false
+        }
+        if (!ok) {
+            expectingSelfEditSelectionUpdate = false
+        }
+        return ok
+    }
+
+    private fun extractFreshTargetOrNull(): PolishTarget? {
+        val selected = host.getSelectedText()
+        if (!selected.isNullOrEmpty()) {
+            // Whitespace-only selection MUST return Nothing to polish instead of falling through to Surrounding.
+            if (selected.isBlank()) return null
+            return KeyboardAiPolishTargetExtractor.extract(selected, null, null)
+        }
+        val before = host.getTextBeforeCursor(KeyboardAiPolishTargetExtractor.MAX_BEFORE_CURSOR_CHARS)
+        val after = host.getTextAfterCursor(KeyboardAiPolishTargetExtractor.MAX_AFTER_CURSOR_CHARS)
+        return KeyboardAiPolishTargetExtractor.extract(null, before, after)
+    }
+
+    private fun createAnchor(panelSession: Long, target: PolishTarget): PolishSessionAnchor {
+        val rawSpan = when (target) {
+            is PolishTarget.Selection -> target.originalText
+            is PolishTarget.Surrounding -> target.expectedSpanText
+        }
+        return PolishSessionAnchor(
+            panelSession = panelSession,
+            initialTarget = target,
+            originalSourceText = target.originalText,
+            originalRawSpan = rawSpan,
+        )
+    }
+
+    private fun handlePolishResult(reqToken: Long, anchor: PolishSessionAnchor, result: PolishResult) {
+        if (requestToken.get() != reqToken || panelSessionToken.get() != anchor.panelSession) return
         when (result) {
-            is PolishResult.Cancelled -> dismissToIdle(notifyHost = true)
+            is PolishResult.Cancelled -> {
+                if (anchor.hasApplied) {
+                    statusMessage = str(R.string.kb_ai_polish_applied, "Applied")
+                    state = State.APPLIED
+                    renderCurrentState()
+                } else {
+                    dismissToIdle(notifyHost = true)
+                }
+            }
             is PolishResult.Failure -> {
-                showStatus(token, result.userMessage.ifBlank { "AI Polish failed" })
+                showOpenSettings = !bridgeProvider().isAvailable()
+                showStatus(
+                    reqToken,
+                    result.userMessage.ifBlank { "AI Polish failed" },
+                    keepAnchor = anchor.hasApplied,
+                )
             }
             is PolishResult.Success -> {
                 val trimmed = result.polishedText.trim()
                 if (trimmed.isEmpty()) {
-                    showStatus(token, "AI Polish returned empty text")
+                    showStatus(reqToken, "AI Polish returned empty text", keepAnchor = anchor.hasApplied)
                     return
                 }
-                val replacement = when (target) {
-                    is PolishTarget.Surrounding -> target.formatReplacement(trimmed)
-                    is PolishTarget.Selection -> preserveOuterWhitespace(target.originalText, trimmed)
+                val replacement = when (val initial = anchor.initialTarget) {
+                    is PolishTarget.Surrounding -> initial.formatReplacement(trimmed)
+                    is PolishTarget.Selection -> preserveOuterWhitespace(initial.originalText, trimmed)
                 }
-                activeTarget = target
+                sessionAnchor = anchor
                 pendingPreviewText = trimmed
                 pendingReplacement = replacement
+                lastProviderLabel = result.providerLabel ?: if (result.usedLocalModel) "On-device" else null
                 state = State.PREVIEW_READY
                 renderCurrentState()
             }
         }
     }
 
-    private fun showStatus(token: Long, message: String) {
-        if (sessionToken.get() != token) return
-        clearPendingData()
+    private fun showStatus(reqToken: Long, message: String, keepAnchor: Boolean) {
+        if (requestToken.get() != reqToken) return
+        pendingPreviewText = null
+        pendingReplacement = null
+        if (!keepAnchor) {
+            sessionAnchor = null
+            selectedMode = null
+            lastAppliedPreviewText = ""
+        }
         statusMessage = message
         state = State.STATUS
         renderCurrentState()
@@ -383,23 +664,58 @@ class KeyboardAiPolishController @JvmOverloads constructor(
 
     private fun dismissToIdle(notifyHost: Boolean) {
         val wasActive = state != State.IDLE
-        clearPendingData()
+        clearSessionData()
         statusMessage = ""
         state = State.IDLE
         stripView?.setAiPolishOverlayView(null)
+        if (aiPanelView != null) {
+            host.onDismissAiPanel()
+        }
         if (notifyHost && wasActive) {
             host.onStripDismissed()
         }
     }
 
-    private fun clearPendingData() {
-        activeTarget = null
+    private fun clearSessionData() {
+        sessionAnchor = null
+        selectedMode = null
         pendingPreviewText = null
         pendingReplacement = null
-        undoRecord = null
+        lastAppliedPreviewText = ""
+        lastProviderLabel = null
+        isSecurityBlocked = false
+        showOpenSettings = false
+        expectingSelfEditSelectionUpdate = false
     }
 
     private fun renderCurrentState() {
+        val panel = aiPanelView
+        if (panel != null) {
+            stripView?.setAiPolishOverlayView(null)
+            if (state == State.IDLE) return
+            val engineInfo = if (isSecurityBlocked) {
+                AiPolishEngineInfo(isAvailable = false, providerLabel = "Protected")
+            } else {
+                bridgeProvider().engineInfo()
+            }
+            panel.render(
+                KeyboardAiPanelView.UiModel(
+                    state = state,
+                    selectedMode = selectedMode,
+                    engineInfo = engineInfo,
+                    engineStatus = latestEngineStatus,
+                    statusMessage = statusMessage,
+                    previewText = pendingPreviewText.orEmpty(),
+                    appliedText = lastAppliedPreviewText,
+                    providerLabel = lastProviderLabel,
+                    canUndoToOriginal = canUndoToOriginal(),
+                    isSecurityBlocked = isSecurityBlocked,
+                    showOpenSettings = showOpenSettings && !isSecurityBlocked,
+                ),
+            )
+            return
+        }
+
         val strip = stripView ?: return
         if (state == State.IDLE) {
             strip.setAiPolishOverlayView(null)
@@ -582,6 +898,13 @@ class KeyboardAiPolishController @JvmOverloads constructor(
                 )
                 modeRow.addView(
                     makePillButton(
+                        id = R.id.kb_ai_polish_mode_shorter_btn,
+                        label = str(R.string.kb_ai_polish_mode_shorter, "Shorter"),
+                        primary = false,
+                    ) { onModeSelected(PolishMode.SHORTER) },
+                )
+                modeRow.addView(
+                    makePillButton(
                         id = R.id.kb_ai_polish_mode_formal_btn,
                         label = str(R.string.kb_ai_polish_mode_formal, "Formal"),
                         primary = false,
@@ -714,7 +1037,7 @@ class KeyboardAiPolishController @JvmOverloads constructor(
     }
 
     private fun str(@StringRes resId: Int, fallback: String): String {
-        val ctx: Context = stripView?.context ?: return fallback
+        val ctx: Context = aiPanelView?.context ?: stripView?.context ?: return fallback
         return runCatching { ctx.getString(resId) }.getOrDefault(fallback)
     }
 

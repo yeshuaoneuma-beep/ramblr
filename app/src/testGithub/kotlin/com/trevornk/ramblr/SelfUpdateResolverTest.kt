@@ -90,6 +90,14 @@ class SelfUpdateResolverTest {
         val release = SelfUpdateJson.parseLatestRelease(sampleReleaseJson)!!
         val asset = SelfUpdateResolver.findReleaseApkAsset(release.assets)
         assertEquals("Ramblr-1.0.11-github-release.apk", asset?.name)
+
+        val versionedAsset = SelfUpdateResolver.findReleaseApkAsset(
+            listOf(
+                GithubReleaseAsset("Ramblr-1.0.57-v70-storefront-release.apk", "https://x/s.apk", 100L, null),
+                GithubReleaseAsset("Ramblr-1.0.57-v70-github-release.apk", "https://x/g.apk", 100L, null),
+            ),
+        )
+        assertEquals("Ramblr-1.0.57-v70-github-release.apk", versionedAsset?.name)
     }
 
     @Test fun `findReleaseApkAsset returns null when no matching asset exists`() {

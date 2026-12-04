@@ -23,7 +23,9 @@ class RhemaKeyboardBridgeTest {
     @After
     fun tearDown() {
         // Restore process-startup bridge so sibling tests stay unaffected
-        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(RuntimeEnvironment.getApplication()))
+        val app = RuntimeEnvironment.getApplication()
+        val aiAdapter = KeyboardAiPolishAdapter(app)
+        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardHostBridge(app, aiAdapter))
     }
 
     @Test
@@ -56,10 +58,11 @@ class RhemaKeyboardBridgeTest {
     }
 
     @Test
-    fun `application startup registers RhemaKeyboardBridgeStub`() {
+    fun `application startup registers RhemaKeyboardHostBridge`() {
         val app = RuntimeEnvironment.getApplication()
         assertTrue(app is RhemaApplication)
-        assertTrue(RhemaKeyboardBridgeRegistry.get() is RhemaKeyboardBridgeStub)
+        assertTrue(RhemaKeyboardBridgeRegistry.get() is RhemaKeyboardHostBridge)
+        assertTrue(RhemaKeyboardBridgeRegistry.get().isVoiceDictationAvailable())
     }
 
     @Test

@@ -121,8 +121,8 @@ public final class InputView extends FrameLayout {
             return true;
         }
         final KeyboardSwitcher switcher = KeyboardSwitcher.getInstance();
-        if (switcher.isShowingResizeOverlay() || switcher.isShowingOverflowToolsPanel()) {
-            // Never allow KeyboardTopPaddingForwarder to steal top-handle resize drags or drawer drags.
+        if (switcher.isShowingResizeOverlay() || switcher.isShowingOverflowToolsPanel() || switcher.isShowingAiPolishPanel()) {
+            // Never allow KeyboardTopPaddingForwarder to steal top-handle resize drags, drawer drags, or AI panel touches.
             mActiveForwarder = null;
             return false;
         }

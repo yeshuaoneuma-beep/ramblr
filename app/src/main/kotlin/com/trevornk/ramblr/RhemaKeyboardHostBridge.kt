@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+package com.trevornk.ramblr
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.inputmethod.EditorInfo
+import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
+import com.yeshua.rhemacadence.keyboard.KeyboardVoiceHost
+import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridge
+import com.yeshua.rhemacadence.keyboard.VoiceDictationPhase
+import com.yeshua.rhemacadence.keyboard.VoiceDictationUiState
+import java.lang.ref.WeakReference
+
+/**
+ * Narrow internal control interface over [DictationRuntime] so host-bridge unit tests can inject
+ * deterministic fakes without touching audio hardware or native transcriber binaries.
+ */
+internal interface DictationRuntimeControl {
+    fun currentState(): RecordingStateMachine.State
+    fun isRecording(): Boolean
+    fun onTap()
+    fun stopAndTranscribe()
+    fun cancelRecording(): Boolean
+    fun cancelTranscription()
+    fun onTrimMemory(level: Int)
+    fun onDefaultNetworkChanged()
+    fun beginShutdown()
+    fun finishShutdownAndReleaseTranscribers()
+}
+
+private class RealDictationRuntimeControl(
+    private val runtime: DictationRuntime,
+) : DictationRuntimeControl {
+    override fun currentState(): RecordingStateMachine.State = runtime.currentState()
+    override fun isRecording(): Boolean = runtime.isRecording()
+    override fun onTap() = runtime.onTap()
+    override fun stopAndTranscribe() = runtime.stopAndTranscribe()
+    override fun cancelRecording(): Boolean = runtime.cancelRecording()
+    override fun cancelTranscription() = runtime.cancelTranscription()
+    override fun onTrimMemory(level: Int) = runtime.onTrimMemory(level)
+    override fun onDefaultNetworkChanged() = runtime.onDefaultNetworkChanged()
+    override fun beginShutdown() = runtime.beginShutdown()
+    override fun finishShutdownAndReleaseTranscribers() = runtime.finishShutdownAndReleaseTranscribers()
+}
+
+/**
+ * Production `:app` host bridge connecting `:keyboard`'s [com.yeshua.rhemacadence.keyboard.RhemaLatinIME]
+ * to Rhema Cadence's unified voice-to-AI [DictationRuntime], [ActiveDictationHostRegistry],
+ * [KeyboardAiPolishAdapter], and [KeyboardSettingsActivity].
+ *
+ * Construction is deliberately lightweight (zero native/network/runtime work in `Application.onCreate()`).
+ * [DictationRuntime] is lazily constructed on first voice dictation interaction and torn down
+ * cleanly on host destruction without leaking IME instances, audio leases, or native models.
+ */
+class RhemaKeyboardHostBridge internal constructor(
+    context: Context,
+    private val aiPolishAdapter: KeyboardAiPolishAdapter,
+    private val leaseRegistry: DictationSessionLeaseRegistry = ProcessDictationSessionLeaseRegistry,
+    private val runtimeFactory: ((Context, RuntimeListener, DictationSessionLeaseRegistry) -> DictationRuntimeControl)? = null,
+    private val registerActiveHost: (DictationHostHandle) -> Unit = ActiveDictationHostRegistry::register,
+    private val unregisterActiveHost: (DictationHostHandle) -> Unit = ActiveDictationHostRegistry::unregister,
+    private val recordHistory: ((DictationHistoryEntry) -> Unit)? = null,
+    private val postToMain: (() -> Unit) -> Unit = { action ->
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            Handler(Looper.getMainLooper()).post(action)
+        }
+    },
+) : RhemaKeyboardBridge {
+
+    constructor(context: Context, aiPolishAdapter: KeyboardAiPolishAdapter) : this(
+        context = context,
+        aiPolishAdapter = aiPolishAdapter,
+        leaseRegistry = ProcessDictationSessionLeaseRegistry,
+    )
+
+    private val appContext: Context = context.applicationContext ?: context
+    private val historyStore by lazy { DictationHistoryStore.forContext(appContext) }
+
+    @Volatile
+    private var latestEngineStatus: KeyboardEngineStatus = KeyboardEngineStatus.UNINITIALIZED
+
+    @Volatile
+    private var voiceHostRef: WeakReference<KeyboardVoiceHost>? = null
+
+    @Volatile
+    private var currentPackageName: String? = null
+
+    @Volatile
+    private var currentInputType: Int = 0
+
+    @Volatile
+    private var currentImeOptions: Int = 0
+
+    @Volatile
+    private var currentUiState: VoiceDictationUiState = VoiceDictationUiState()
+
+    @Volatile
+    private var pendingErrorStatusOnIdle: Boolean = false
+
+    private val lifecycleLock = Any()
+    private var runtimeControl: DictationRuntimeControl? = null
+    private var nativeInitialization: ImeNativeRuntimeTaskQueue.Initialization? = null
+    private var modelReadyReload: ImeModelReadyReload? = null
+    private var activeHostHandle: DictationHostHandle? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var migrationsRun: Boolean = false
+
+    override fun isVoiceDictationAvailable(): Boolean = true
+
+    override fun getLatestEngineStatus(): KeyboardEngineStatus = latestEngineStatus
+
+    override fun onEngineStatusUpdated(status: KeyboardEngineStatus) {
+        latestEngineStatus = status
+    }
+
+    override fun onOpenKeyboardSettings() {
+        val intent = Intent(appContext, KeyboardSettingsActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        }
+        appContext.startActivity(intent)
+    }
+
+    override fun attachVoiceHost(host: KeyboardVoiceHost?) {
+        synchronized(lifecycleLock) {
+            if (host == null) {
+                voiceHostRef = null
+                unregisterActiveHostLocked()
+                return
+            }
+            voiceHostRef = WeakReference(host)
+            registerActiveHostLocked()
+            registerNetworkCallbackLocked()
+        }
+    }
+
+    override fun onEditorChanged(packageName: String?, inputType: Int, imeOptions: Int) {
+        currentPackageName = packageName
+        currentInputType = inputType
+        currentImeOptions = imeOptions
+        if (isBlockedEditor()) {
+            cancelActiveDictationInternal(pushIdle = false)
+        }
+    }
+
+    override fun onVoiceKeyTapped() {
+        val host = voiceHostRef?.get() ?: return
+        if (isBlockedEditor()) {
+            cancelActiveDictationInternal(pushIdle = false)
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.STATUS,
+                    statusText = "Voice disabled in sensitive fields",
+                    isError = true,
+                ),
+            )
+            return
+        }
+
+        val currentRuntime = synchronized(lifecycleLock) { runtimeControl }
+        val isStartingFresh = currentRuntime == null ||
+            currentRuntime.currentState() == RecordingStateMachine.State.IDLE
+        if (isStartingFresh) {
+            val pkg = host.currentEditorPackageName() ?: currentPackageName
+            if (PerAppExclusionStore.isExcluded(appContext, pkg)) {
+                pushUiState(
+                    VoiceDictationUiState(
+                        phase = VoiceDictationPhase.STATUS,
+                        statusText = "Dictation paused for this app",
+                        isError = false,
+                    ),
+                )
+                return
+            }
+        }
+
+        pendingErrorStatusOnIdle = false
+        val control = ensureRuntime()
+        control.onTap()
+    }
+
+    override fun onVoiceCancelRequested() {
+        cancelActiveDictationInternal(pushIdle = true)
+    }
+
+    override fun onKeyboardHidden() {
+        cancelActiveDictationInternal(pushIdle = true)
+    }
+
+    override fun onHostTrimMemory(level: Int) {
+        val control = synchronized(lifecycleLock) { runtimeControl }
+        control?.onTrimMemory(level)
+    }
+
+    override fun onHostDestroyed() {
+        val controlToTeardown: DictationRuntimeControl?
+        val initToTeardown: ImeNativeRuntimeTaskQueue.Initialization?
+        synchronized(lifecycleLock) {
+            voiceHostRef = null
+            unregisterActiveHostLocked()
+            unregisterNetworkCallbackLocked()
+            modelReadyReload?.let { reload ->
+                modelReadyReload = null
+                ProcessActiveImeModelReadyReload.unregister(reload)
+            }
+            controlToTeardown = runtimeControl
+            initToTeardown = nativeInitialization
+            runtimeControl = null
+            nativeInitialization = null
+            pendingErrorStatusOnIdle = false
+            currentUiState = VoiceDictationUiState()
+        }
+
+        if (controlToTeardown != null) {
+            runCatching { controlToTeardown.beginShutdown() }
+            if (initToTeardown != null) {
+                ProcessImeNativeRuntimeTasks.enqueueTeardown(initToTeardown) {
+                    runCatching { controlToTeardown.finishShutdownAndReleaseTranscribers() }
+                }
+            } else {
+                runCatching { controlToTeardown.finishShutdownAndReleaseTranscribers() }
+            }
+        }
+    }
+
+    internal fun isBlockedEditor(): Boolean {
+        val host = voiceHostRef?.get()
+        if (host != null && host.isSensitiveOrIncognitoEditor()) return true
+        val policy = imeEditorPolicy(currentInputType, currentImeOptions)
+        if (!policy.allowsDictation) return true
+        if ((currentImeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+        return false
+    }
+
+    internal fun allowsTranscriptRetentionForCurrentEditor(): Boolean {
+        if (isBlockedEditor()) return false
+        return imeEditorPolicy(currentInputType, currentImeOptions).allowsRetention
+    }
+
+    private fun cancelActiveDictationInternal(pushIdle: Boolean) {
+        val control = synchronized(lifecycleLock) { runtimeControl }
+        pendingErrorStatusOnIdle = false
+        if (control != null) {
+            when (control.currentState()) {
+                RecordingStateMachine.State.RECORDING -> runCatching { control.cancelRecording() }
+                RecordingStateMachine.State.TRANSCRIBING -> runCatching { control.cancelTranscription() }
+                RecordingStateMachine.State.IDLE -> Unit
+            }
+        }
+        if (pushIdle) {
+            pushUiState(VoiceDictationUiState(phase = VoiceDictationPhase.IDLE))
+        }
+    }
+
+    private fun ensureRuntime(): DictationRuntimeControl {
+        synchronized(lifecycleLock) {
+            runtimeControl?.let { return it }
+
+            if (!migrationsRun) {
+                migrationsRun = true
+                runCatching { CustomPersonaStore.ensureLegacySeeded(appContext) }
+                runCatching { ProviderChainMigration.runIfNeeded(appContext) }
+                runCatching { ProviderAccountMigration.runIfNeeded(appContext) }
+            }
+
+            val listener = createRuntimeListener()
+            val injected = runtimeFactory
+            val created: DictationRuntimeControl = if (injected != null) {
+                injected(appContext, listener, leaseRegistry)
+            } else {
+                val realRuntime = DictationRuntime(
+                    context = appContext,
+                    listener = listener,
+                    leaseRegistry = leaseRegistry,
+                    cloudLiveFactory = { CloudLiveWiring.factoryOrNull(appContext) },
+                    backgroundWork = BackgroundTranscriptionService.work(appContext),
+                )
+                val init = ProcessImeNativeRuntimeTasks.enqueueInitialization(
+                    local = realRuntime::initLocalModel,
+                    streaming = realRuntime::initStreamingModel,
+                )
+                nativeInitialization = init
+                val reload = ProcessImeNativeRuntimeTasks.newModelReadyReload(
+                    initialization = init,
+                    reloadLocal = realRuntime::initLocalModel,
+                    reloadStreaming = realRuntime::initStreamingModel,
+                )
+                modelReadyReload = reload
+                ProcessActiveImeModelReadyReload.register(reload)
+                RealDictationRuntimeControl(realRuntime)
+            }
+
+            runtimeControl = created
+            registerNetworkCallbackLocked()
+            return created
+        }
+    }
+
+    private fun createRuntimeListener(): RuntimeListener = object : RuntimeListener {
+        override fun onUserMessage(message: String) {
+            if (message.isBlank()) return
+            pendingErrorStatusOnIdle = true
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.STATUS,
+                    statusText = message,
+                    isError = true,
+                ),
+            )
+        }
+
+        override fun onRecordingStartRequested() {
+            pendingErrorStatusOnIdle = false
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    statusText = "Listening…",
+                ),
+            )
+        }
+
+        override fun onRecordingStartFailed() {
+            pendingErrorStatusOnIdle = true
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.STATUS,
+                    statusText = "Microphone unavailable",
+                    isError = true,
+                ),
+            )
+        }
+
+        override fun onRecordingStarted() {
+            pendingErrorStatusOnIdle = false
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    statusText = "Listening…",
+                ),
+            )
+        }
+
+        override fun onRecordingCountdown(remainingMs: Long) {
+            val current = currentUiState
+            if (current.phase != VoiceDictationPhase.RECORDING) return
+            pushUiState(
+                current.copy(
+                    countdownText = RecordingCountdown.formatRemaining(remainingMs),
+                ),
+            )
+        }
+
+        override fun onEnterTranscribingUi() {
+            pendingErrorStatusOnIdle = false
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.TRANSCRIBING,
+                    statusText = "Transcribing…",
+                ),
+            )
+        }
+
+        override fun onCleaningStarted() {
+            pendingErrorStatusOnIdle = false
+            pushUiState(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.CLEANING,
+                    statusText = "Cleaning…",
+                ),
+            )
+        }
+
+        override fun onStageStatus(statusText: String) {
+            if (statusText.isBlank()) return
+            val current = currentUiState
+            if (current.phase == VoiceDictationPhase.RECORDING ||
+                current.phase == VoiceDictationPhase.TRANSCRIBING ||
+                current.phase == VoiceDictationPhase.CLEANING
+            ) {
+                pushUiState(current.copy(statusText = statusText))
+            }
+        }
+
+        override fun onIdleUi() {
+            if (pendingErrorStatusOnIdle) {
+                pendingErrorStatusOnIdle = false
+                return
+            }
+            pushUiState(VoiceDictationUiState(phase = VoiceDictationPhase.IDLE))
+        }
+
+        override fun onStreamingTeardown() = Unit
+
+        override fun onStreamingPartial(text: String) {
+            val current = currentUiState
+            if (current.phase != VoiceDictationPhase.RECORDING) return
+            pushUiState(current.copy(partialText = text))
+        }
+
+        override fun onCloudLiveInterim(text: String, bufferOnly: Boolean) {
+            val current = currentUiState
+            if (current.phase != VoiceDictationPhase.RECORDING) return
+            pushUiState(current.copy(partialText = text))
+        }
+
+        override fun deliverText(
+            text: String,
+            rawText: String?,
+            paidFallbackGroup: CleanupStepGroup?,
+            cleanupError: String?,
+            feedbackDurationMs: Long,
+        ) {
+            deliverText(text, rawText, paidFallbackGroup, cleanupError, feedbackDurationMs, liveText = null)
+        }
+
+        override fun deliverText(
+            text: String,
+            rawText: String?,
+            paidFallbackGroup: CleanupStepGroup?,
+            cleanupError: String?,
+            feedbackDurationMs: Long,
+            liveText: String?,
+        ) {
+            val host = voiceHostRef?.get()
+            if (host == null || isBlockedEditor() || host.isSensitiveOrIncognitoEditor()) {
+                return
+            }
+            val committed = host.commitDictatedText(text = text, rawText = rawText)
+            if (committed) {
+                runCatching { DictationHaptics.forContext(appContext).onTextInserted() }
+                if (allowsTranscriptRetentionForCurrentEditor()) {
+                    val entry = DictationHistoryEntry(
+                        timestamp = System.currentTimeMillis(),
+                        rawText = rawText ?: text,
+                        cleanedText = if (rawText != null) text else null,
+                        paidFallbackGroup = paidFallbackGroup,
+                        liveText = liveText,
+                        insertedSource = if (rawText != null) "cleaned" else "raw",
+                    )
+                    persistHistoryEntry(entry)
+                }
+            }
+        }
+
+        override fun foregroundPackageName(): String? =
+            voiceHostRef?.get()?.currentEditorPackageName() ?: currentPackageName
+
+        override fun allowsTranscriptRetention(): Boolean = allowsTranscriptRetentionForCurrentEditor()
+
+        override fun translationTarget(): String? = KeyboardTranslation.target(appContext)?.englishName
+    }
+
+    private fun persistHistoryEntry(entry: DictationHistoryEntry) {
+        val overrideRecorder = recordHistory
+        if (overrideRecorder != null) {
+            overrideRecorder(entry)
+            return
+        }
+        val enabled = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DICTATION_HISTORY_ENABLED, true)
+        if (!enabled) return
+        ImeHistoryWriteExecutor.execute {
+            runCatching { historyStore.upsert(entry) }
+                .onFailure { Log.w(TAG, "Failed to persist keyboard dictation history") }
+        }
+    }
+
+    private fun pushUiState(state: VoiceDictationUiState) {
+        currentUiState = state
+        val host = voiceHostRef?.get() ?: return
+        postToMain {
+            voiceHostRef?.get()?.onVoiceStateChanged(state)
+        }
+    }
+
+    private fun registerActiveHostLocked() {
+        unregisterActiveHostLocked()
+        val handle = object : DictationHostHandle {
+            override val kind: DictationHostKind = DictationHostKind.IME
+
+            override fun currentState(): RecordingStateMachine.State =
+                synchronized(lifecycleLock) { runtimeControl?.currentState() }
+                    ?: RecordingStateMachine.State.IDLE
+
+            override fun canStartFromIdle(): Boolean =
+                voiceHostRef?.get() != null && !isBlockedEditor()
+
+            override fun requestToggleRecording(): Boolean {
+                if (voiceHostRef?.get() == null) return false
+                postToMain {
+                    val control = synchronized(lifecycleLock) { runtimeControl }
+                    when (control?.currentState() ?: RecordingStateMachine.State.IDLE) {
+                        RecordingStateMachine.State.IDLE -> onVoiceKeyTapped()
+                        RecordingStateMachine.State.RECORDING -> control?.stopAndTranscribe()
+                        RecordingStateMachine.State.TRANSCRIBING -> Unit
+                    }
+                }
+                return true
+            }
+
+            override fun requestCancelActive(): Boolean {
+                if (voiceHostRef?.get() == null && synchronized(lifecycleLock) { runtimeControl } == null) {
+                    return false
+                }
+                postToMain { onVoiceCancelRequested() }
+                return true
+            }
+        }
+        activeHostHandle = handle
+        registerActiveHost(handle)
+    }
+
+    private fun unregisterActiveHostLocked() {
+        activeHostHandle?.let { unregisterActiveHost(it) }
+        activeHostHandle = null
+    }
+
+    private fun registerNetworkCallbackLocked() {
+        if (networkCallback != null) return
+        val cm = runCatching { appContext.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                aiPolishAdapter.onNetworkChanged()
+                synchronized(lifecycleLock) { runtimeControl }?.onDefaultNetworkChanged()
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure {
+            Log.w(TAG, "Could not register network callback for keyboard bridge")
+        }
+    }
+
+    private fun unregisterNetworkCallbackLocked() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
+        }.onFailure {
+            Log.w(TAG, "Could not unregister network callback for keyboard bridge")
+        }
+    }
+
+    companion object {
+        private const val TAG = "RhemaKeyboardBridge"
+        private const val PREFS_NAME = "ramblr"
+        private const val KEY_DICTATION_HISTORY_ENABLED = "dictation_history_enabled"
+    }
+}

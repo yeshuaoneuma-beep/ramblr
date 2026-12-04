@@ -9,7 +9,7 @@ SSH_PORT   ?= 8022
 # override with `make build FLAVOR=storefront` to build the Play/F-Droid variant instead, which
 # has no self-update code at all.
 FLAVOR     ?= github
-APK        := app/build/outputs/apk/$(FLAVOR)/debug/Ramblr-$(shell grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')-$(FLAVOR)-debug.apk
+APK        := app/build/outputs/apk/$(FLAVOR)/debug/Ramblr-$(shell grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')-v$(shell grep -m1 'versionCode = ' app/build.gradle.kts | grep -oE '[0-9]+')-$(FLAVOR)-debug.apk
 
 export JAVA_HOME := /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME := $(HOME)/Library/Android/sdk

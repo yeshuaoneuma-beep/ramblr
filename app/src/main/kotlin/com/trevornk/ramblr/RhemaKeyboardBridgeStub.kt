@@ -17,7 +17,7 @@ class RhemaKeyboardBridgeStub(context: Context) : RhemaKeyboardBridge {
     @Volatile
     private var latestEngineStatus: KeyboardEngineStatus = KeyboardEngineStatus.UNINITIALIZED
 
-    fun getLatestEngineStatus(): KeyboardEngineStatus = latestEngineStatus
+    override fun getLatestEngineStatus(): KeyboardEngineStatus = latestEngineStatus
 
     override fun onVoiceKeyTapped() = Unit
 
@@ -43,9 +43,14 @@ class RhemaKeyboardBridgeStub(context: Context) : RhemaKeyboardBridge {
     }
 
     companion object {
-        fun getCurrentEngineStatus(): KeyboardEngineStatus =
-            (RhemaKeyboardBridgeRegistry.get() as? RhemaKeyboardBridgeStub)
-                ?.getLatestEngineStatus()
+        fun getCurrentEngineStatus(): KeyboardEngineStatus {
+            val bridge = RhemaKeyboardBridgeRegistry.get()
+            val fromBridge = bridge.getLatestEngineStatus()
+            if (fromBridge != KeyboardEngineStatus.UNINITIALIZED) {
+                return fromBridge
+            }
+            return (bridge as? RhemaKeyboardBridgeStub)?.getLatestEngineStatus()
                 ?: KeyboardEngineStatus.UNINITIALIZED
+        }
     }
 }

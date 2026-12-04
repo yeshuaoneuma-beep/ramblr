@@ -42,8 +42,14 @@
     <item name="kb_inline_removal_confirm_btn" type="id" />
     <item name="kb_inline_removal_cancel_btn" type="id" />
     <item name="kb_ai_polish_strip" type="id" />
+    <item name="kb_ai_polish_panel_view" type="id" />
+    <item name="kb_ai_polish_header_title" type="id" />
+    <item name="kb_ai_polish_engine_pill" type="id" />
+    <item name="kb_ai_polish_provider_label" type="id" />
+    <item name="kb_ai_polish_body_scroll" type="id" />
     <item name="kb_ai_polish_mode_fix_btn" type="id" />
     <item name="kb_ai_polish_mode_clean_btn" type="id" />
+    <item name="kb_ai_polish_mode_shorter_btn" type="id" />
     <item name="kb_ai_polish_mode_formal_btn" type="id" />
     <item name="kb_ai_polish_mode_casual_btn" type="id" />
     <item name="kb_ai_polish_progress" type="id" />
@@ -53,4 +59,13 @@
     <item name="kb_ai_polish_apply_btn" type="id" />
     <item name="kb_ai_polish_undo_btn" type="id" />
     <item name="kb_ai_polish_close_btn" type="id" />
+    <item name="kb_ai_polish_settings_btn" type="id" />
+    <item name="kb_voice_strip" type="id" />
+    <item name="kb_voice_indicator" type="id" />
+    <item name="kb_voice_status_text" type="id" />
+    <item name="kb_voice_progress" type="id" />
+    <item name="kb_voice_stop_btn" type="id" />
+    <item name="kb_voice_cancel_btn" type="id" />
+    <item name="kb_voice_undo_raw_btn" type="id" />
+    <item name="kb_voice_close_btn" type="id" />
 </resources>

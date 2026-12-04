@@ -108,7 +108,7 @@ object SelfUpdateResolver {
      *  `Ramblr-<version>-release.apk` naming (e.g. the real v1.0.10 asset) and simply won't
      *  match here -- expected, since those predate the versionCode-in-body convention below too
      *  and can't be sensibly offered as a self-update target regardless. */
-    private val GITHUB_RELEASE_APK_NAME = Regex("""^Ramblr-\d+\.\d+\.\d+-github-release\.apk$""")
+    private val GITHUB_RELEASE_APK_NAME = Regex("""^Ramblr-\d+\.\d+\.\d+(?:-v\d+)?-github-release\.apk$""")
 
     fun findReleaseApkAsset(assets: List<GithubReleaseAsset>): GithubReleaseAsset? =
         assets.firstOrNull { GITHUB_RELEASE_APK_NAME.matches(it.name) }

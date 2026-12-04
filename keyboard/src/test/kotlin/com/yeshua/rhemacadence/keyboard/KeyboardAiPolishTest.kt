@@ -21,6 +21,8 @@ import helium314.keyboard.latin.dictionary.Dictionary
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.suggestions.SuggestionStripView
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.SubtypeLocaleUtils
+import helium314.keyboard.latin.utils.SubtypeSettings
 import helium314.keyboard.latin.utils.ToolbarKey
 import helium314.keyboard.latin.utils.defaultToolbarPref
 import helium314.keyboard.latin.utils.getCodeForToolbarKey
@@ -52,7 +54,10 @@ class KeyboardAiPolishTest {
         context = RuntimeEnvironment.getApplication()
         DeviceProtectedUtils.getSharedPreferences(context).edit().clear().commit()
         KeyboardAiPolishBridgeRegistry.resetForTest()
+        KeyboardRuntimeInit.ensureInitialized(context)
         Settings.init(context)
+        SubtypeLocaleUtils.init(context)
+        SubtypeSettings.init(context)
         Settings.getInstance().loadSettings(
             context,
             Locale.US,
@@ -78,6 +83,10 @@ class KeyboardAiPolishTest {
     ) : KeyboardAiPolishController.EditorHost {
         val callLog = mutableListOf<String>()
         var stripDismissedCount = 0
+        var showPanelCount = 0
+        var dismissPanelCount = 0
+        var openSettingsCount = 0
+        var onEditCallback: (() -> Unit)? = null
 
         override fun currentEditorInfo(): EditorInfo? = editorInfo
 
@@ -105,6 +114,7 @@ class KeyboardAiPolishTest {
             if (selectedText == null) return false
             selectedText = null
             beforeCursor += replacement.toString()
+            onEditCallback?.invoke()
             return true
         }
 
@@ -113,6 +123,7 @@ class KeyboardAiPolishTest {
             if (beforeLength > beforeCursor.length || afterLength > afterCursor.length) return false
             beforeCursor = beforeCursor.dropLast(beforeLength) + replacement.toString()
             afterCursor = afterCursor.drop(afterLength)
+            onEditCallback?.invoke()
             return true
         }
 
@@ -123,11 +134,24 @@ class KeyboardAiPolishTest {
         override fun onStripDismissed() {
             stripDismissedCount++
         }
+
+        override fun onShowAiPanel() {
+            showPanelCount++
+        }
+
+        override fun onDismissAiPanel() {
+            dismissPanelCount++
+        }
+
+        override fun onOpenSettingsRequested() {
+            openSettingsCount++
+        }
     }
 
     private class FakeBridge(
         var available: Boolean = true,
         var unavailableMsg: String = KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE,
+        var customEngineInfo: AiPolishEngineInfo? = null,
     ) : KeyboardAiPolishBridge {
         var warmUpCount = 0
         var cancelCount = 0
@@ -138,6 +162,7 @@ class KeyboardAiPolishTest {
 
         override fun isAvailable(): Boolean = available
         override fun unavailableMessage(): String = unavailableMsg
+        override fun engineInfo(): AiPolishEngineInfo = customEngineInfo ?: super.engineInfo()
         override fun warmUpIfAvailable() {
             warmUpCount++
         }
@@ -485,5 +510,267 @@ class KeyboardAiPolishTest {
 
         KeyboardIconsSet.instance.loadIcons(context)
         assertNotNull(KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.AI_POLISH.name, context))
+    }
+
+    @Test
+    fun `KeyboardSensitiveFieldGuard blocks credit card and security code cues without false positives`() {
+        val cardHints = listOf(
+            "Credit card number",
+            "Debit card",
+            "Card number",
+            "Security code",
+        )
+        for (hint in cardHints) {
+            assertTrue(
+                "Card hint '$hint' must be blocked",
+                KeyboardSensitiveFieldGuard.isSensitiveEditor(
+                    EditorInfo().apply {
+                        inputType = InputType.TYPE_CLASS_TEXT
+                        hintText = hint
+                    },
+                ),
+            )
+        }
+        val safeHints = listOf(
+            "Share your opinion",
+            "Shipping address",
+            "Spin the wheel",
+            "Pine tree notes",
+            "Pinned message",
+            "Stop by later",
+            "Message",
+        )
+        for (hint in safeHints) {
+            assertFalse(
+                "Safe hint '$hint' must not be blocked",
+                KeyboardSensitiveFieldGuard.isSensitiveEditor(
+                    EditorInfo().apply {
+                        inputType = InputType.TYPE_CLASS_TEXT
+                        hintText = hint
+                    },
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `incognito mode blocks AI Polish BEFORE touching InputConnection or warming up bridge`() {
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit().putBoolean(Settings.PREF_ALWAYS_INCOGNITO_MODE, true).commit()
+        Settings.getInstance().loadSettings(
+            context,
+            Locale.US,
+            InputAttributes(EditorInfo(), false, context.packageName),
+        )
+
+        val panel = KeyboardAiPanelView(themedContext)
+        val host = FakeEditorHost(beforeCursor = "private incognito draft")
+        val bridge = FakeBridge(available = true)
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachSuggestionStripView(stripView)
+        controller.attachAiPanelView(panel)
+
+        controller.onAiPolishInvoked()
+
+        assertEquals(KeyboardAiPolishController.State.STATUS, controller.state)
+        assertTrue("Zero IC calls allowed in incognito", host.callLog.isEmpty())
+        assertEquals(0, bridge.warmUpCount)
+        assertNull(bridge.lastText)
+        assertEquals(1, host.showPanelCount)
+        assertEquals("Disabled in incognito mode", panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString())
+        assertNull("Open Settings button must NEVER show when S1-blocked", panel.findViewById(R.id.kb_ai_polish_settings_btn))
+        assertFalse(panel.findViewById<View>(R.id.kb_ai_polish_mode_fix_btn).isEnabled)
+    }
+
+    @Test
+    fun `KeyboardAiPanelView renders across Light, Dark, High-Contrast, Outlined, Minimal, and Compact modes with engine badge and Open Settings`() {
+        val panel = KeyboardAiPanelView(themedContext)
+        val modesToTest = listOf(
+            Triple(OneUiThemeMode.LIGHT, KeyboardTransparencyStyle.FROSTED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.FROSTED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.OUTLINED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.MINIMAL, true),
+        )
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        for ((themeMode, style, compact) in modesToTest) {
+            prefs.edit()
+                .putString(Settings.PREF_ONEUI_THEME_MODE, themeMode.key)
+                .putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, false)
+                .putString(Settings.PREF_TRANSPARENCY_STYLE, style.key)
+                .putBoolean(Settings.PREF_ONE_HANDED_MODE_PREFIX + "portrait", compact)
+                .commit()
+            Settings.getInstance().loadSettings(
+                context,
+                Locale.US,
+                InputAttributes(EditorInfo(), false, context.packageName),
+            )
+            panel.render(
+                KeyboardAiPanelView.UiModel(
+                    state = KeyboardAiPolishController.State.MODE_PICKER,
+                    engineInfo = AiPolishEngineInfo(
+                        isAvailable = true,
+                        providerLabel = "OpenAI + On-device",
+                        hasLocalFallback = true,
+                    ),
+                    engineStatus = KeyboardEngineStatus.UNINITIALIZED.copy(
+                        jniLoaded = true,
+                        mainDictStatus = MainDictStatus.LOADED,
+                        updatedAtMs = 1L,
+                    ),
+                ),
+            )
+            panel.refreshThemeColors()
+            assertEquals("Fix Grammar", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_fix_btn).text.toString())
+            assertEquals("Shorter", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_shorter_btn).text.toString())
+            assertEquals("Professional", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_formal_btn).text.toString())
+            assertEquals("Casual", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_casual_btn).text.toString())
+            val pill = panel.findViewById<android.widget.LinearLayout>(R.id.kb_ai_polish_engine_pill)
+            assertNotNull(pill)
+            val pillLabel = (0 until pill.childCount)
+                .map { pill.getChildAt(it) }
+                .filterIsInstance<TextView>()
+                .first()
+                .text
+                .toString()
+            assertTrue("Engine pill should combine provider + readiness: $pillLabel", pillLabel.contains("OpenAI + On-device") && pillLabel.contains("Ready"))
+        }
+
+        // High-Contrast palette + unconfigured Open Settings button
+        prefs.edit().putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, true).commit()
+        Settings.getInstance().loadSettings(
+            context,
+            Locale.US,
+            InputAttributes(EditorInfo(), false, context.packageName),
+        )
+        var settingsClicked = false
+        panel.onOpenSettingsClicked = { settingsClicked = true }
+        panel.render(
+            KeyboardAiPanelView.UiModel(
+                state = KeyboardAiPolishController.State.STATUS,
+                engineInfo = AiPolishEngineInfo(false, "Setup needed", unavailableReason = "Add key"),
+                statusMessage = "Set up an on-device model or cloud key in Settings",
+                showOpenSettings = true,
+                isSecurityBlocked = false,
+            ),
+        )
+        val settingsBtn = panel.findViewById<View>(R.id.kb_ai_polish_settings_btn)
+        assertNotNull("Open Settings button must show when unconfigured", settingsBtn)
+        settingsBtn.performClick()
+        assertTrue(settingsClicked)
+    }
+
+    @Test
+    fun `panel multi-preset workflow supports Preview A to Preview B, Casual Apply to Professional Apply to Undo true original, and Undo to re-Apply`() {
+        val panel = KeyboardAiPanelView(themedContext)
+        val host = FakeEditorHost(beforeCursor = "hey can u send the doc pls", afterCursor = "")
+        val bridge = FakeBridge(
+            available = true,
+            customEngineInfo = AiPolishEngineInfo(isAvailable = true, providerLabel = "OpenAI"),
+        )
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachSuggestionStripView(stripView)
+        controller.attachAiPanelView(panel)
+
+        // Open panel
+        controller.onAiPolishInvoked()
+        assertEquals(KeyboardAiPolishController.State.MODE_PICKER, controller.state)
+        assertEquals(1, host.showPanelCount)
+        assertFalse("Panel mode must not attach compact strip overlay", stripView.isAiPolishOverlayActive())
+
+        // Preview A (Fix Grammar) -> Preview B (Shorter) before applying
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_fix_btn).performClick()
+        assertEquals(PolishMode.FIX, bridge.lastMode)
+        assertEquals("hey can u send the doc pls", bridge.lastText)
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("Hey, can you send the doc, please?", false, "OpenAI"))
+        assertEquals(KeyboardAiPolishController.State.PREVIEW_READY, controller.state)
+
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_shorter_btn).performClick()
+        assertEquals(PolishMode.SHORTER, bridge.lastMode)
+        assertEquals("hey can u send the doc pls", bridge.lastText)
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("Please send the doc.", false, "OpenAI"))
+        assertEquals(KeyboardAiPolishController.State.PREVIEW_READY, controller.state)
+
+        // Switch to Casual -> Apply #1
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_casual_btn).performClick()
+        assertEquals(PolishMode.CASUAL, bridge.lastMode)
+        assertEquals("hey can u send the doc pls", bridge.lastText)
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("Hey, mind sending the doc?", false, "OpenAI"))
+        panel.findViewById<View>(R.id.kb_ai_polish_apply_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.APPLIED, controller.state)
+        assertEquals("Hey, mind sending the doc?", host.beforeCursor)
+        assertTrue(controller.canUndoToOriginal())
+
+        // Now tap Professional -> MUST polish true pre-AI original ("hey can u send the doc pls"), NOT Casual text!
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_formal_btn).performClick()
+        assertEquals(PolishMode.FORMAL, bridge.lastMode)
+        assertEquals("hey can u send the doc pls", bridge.lastText)
+        // Cancel while running on 2nd preset -> returns to APPLIED so Undo stays available!
+        panel.findViewById<View>(R.id.kb_ai_polish_cancel_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.APPLIED, controller.state)
+        assertTrue(controller.canUndoToOriginal())
+
+        // Tap Professional again -> Apply #2 -> replaces Casual with Professional
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_formal_btn).performClick()
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("Could you please send the document?", false, "OpenAI"))
+        panel.findViewById<View>(R.id.kb_ai_polish_apply_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.APPLIED, controller.state)
+        assertEquals("Could you please send the document?", host.beforeCursor)
+
+        // Undo / Original MUST restore the exact TRUE pre-AI original!
+        panel.findViewById<View>(R.id.kb_ai_polish_undo_btn).performClick()
+        assertEquals("hey can u send the doc pls", host.beforeCursor)
+        assertEquals(KeyboardAiPolishController.State.MODE_PICKER, controller.state)
+        assertFalse(controller.canUndoToOriginal())
+
+        // Re-Apply in the same panel session after Undo!
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_shorter_btn).performClick()
+        assertEquals("hey can u send the doc pls", bridge.lastText)
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("Send the doc please.", true, "On-device"))
+        panel.findViewById<View>(R.id.kb_ai_polish_apply_btn).performClick()
+        assertEquals("Send the doc please.", host.beforeCursor)
+        assertEquals(KeyboardAiPolishController.State.APPLIED, controller.state)
+
+        // Repeat tap on AI Polish toggles panel closed cleanly
+        controller.onAiPolishInvoked()
+        assertEquals(KeyboardAiPolishController.State.IDLE, controller.state)
+        assertTrue(host.dismissPanelCount >= 1)
+    }
+
+    @Test
+    fun `self-edit onSelectionUpdated preserves APPLIED and Undo while external cursor move cancels RUNNING and whitespace-only selection reports Nothing to polish`() {
+        val panel = KeyboardAiPanelView(themedContext)
+        val host = FakeEditorHost(beforeCursor = "teh wrld", afterCursor = "", selectedText = "   \t  ")
+        val bridge = FakeBridge(available = true)
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachAiPanelView(panel)
+
+        // 1. Whitespace-only selection MUST report "Nothing to polish" instead of falling through to Surrounding
+        controller.onAiPolishInvoked()
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_fix_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.STATUS, controller.state)
+        assertEquals("Nothing to polish", panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString())
+        assertNull(bridge.lastText)
+
+        // 2. External selection move while RUNNING cancels bridge and shows "Selection changed"
+        host.selectedText = null
+        controller.onDismissClicked()
+        controller.onAiPolishInvoked()
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_fix_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.RUNNING, controller.state)
+        val cancelsBefore = bridge.cancelCount
+        controller.onSelectionUpdated(8, 8, 2, 2)
+        assertTrue(bridge.cancelCount > cancelsBefore)
+        assertEquals(KeyboardAiPolishController.State.STATUS, controller.state)
+        assertEquals("Selection changed", panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString())
+
+        // 3. Self-edit onSelectionUpdated (both sync inside edit and async after edit) preserves APPLIED + Undo
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_fix_btn).performClick()
+        bridge.pendingOnResult!!.invoke(PolishResult.Success("The world.", true, "On-device"))
+        panel.findViewById<View>(R.id.kb_ai_polish_apply_btn).performClick()
+        // Simulate Android async onUpdateSelection right after replaceSurrounding
+        controller.onSelectionUpdated(8, 8, 10, 10)
+        assertEquals(KeyboardAiPolishController.State.APPLIED, controller.state)
+        assertTrue(controller.canUndoToOriginal())
+        assertEquals(View.VISIBLE, panel.findViewById<View>(R.id.kb_ai_polish_undo_btn).visibility)
     }
 }

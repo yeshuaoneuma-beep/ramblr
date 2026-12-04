@@ -18,3 +18,10 @@
 -keep class helium314.keyboard.latin.dictionary.Dictionary
 -keep class helium314.keyboard.latin.NgramContext
 -keep class helium314.keyboard.latin.makedict.ProbabilityInfo
+
+# Keep XML-inflated custom keyboard panel views so R8 never strips constructors.
+-keep class com.yeshua.rhemacadence.keyboard.KeyboardAiPanelView {
+    public <init>(android.content.Context);
+    public <init>(android.content.Context, android.util.AttributeSet);
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}

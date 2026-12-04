@@ -146,6 +146,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     private var direction = 1 // 1 if LTR, -1 if RTL
     private var isToolsPanelOpen = false
+    private var isAiPanelOpen = false
     private var predictionsCollapsedByUser = false
     private var pendingRelayoutForWidth = false
     private var lastLaidOutStripWidth = -1
@@ -160,6 +161,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var inlineRemovalBar: LinearLayout? = null
     private var pendingRemovalWord: String? = null
     private var aiPolishOverlayView: View? = null
+    private var voiceOverlayView: View? = null
 
     private fun isCompactWidthMode(): Boolean =
         Settings.getValues()?.isCompactWidthMode() == true
@@ -420,7 +422,40 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     fun isAiPolishOverlayActive(): Boolean = aiPolishOverlayView != null
 
+    fun isVoiceOverlayActive(): Boolean = voiceOverlayView != null
+
+    fun isAiPanelOpen(): Boolean = isAiPanelOpen
+
     fun isInlineRemovalBarVisible(): Boolean = inlineRemovalBar != null && inlineRemovalBar?.isVisible == true
+
+    fun setAiPanelOpen(open: Boolean) {
+        if (open) {
+            dismissInlineRemovalBarSilent()
+        }
+        if (isAiPanelOpen == open) return
+        isAiPanelOpen = open
+        updateStripZonesVisibility()
+    }
+
+    fun setVoiceOverlayView(view: View?) {
+        voiceOverlayView?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+        }
+        voiceOverlayView = null
+        if (view != null) {
+            dismissInlineRemovalBarSilent()
+            dismissMoreSuggestionsPanel()
+            (view.parent as? ViewGroup)?.removeView(view)
+            val lp = FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL,
+            )
+            commandCenterSlot.addView(view, lp)
+            voiceOverlayView = view
+        }
+        updateStripZonesVisibility()
+    }
 
     fun setAiPolishOverlayView(view: View?) {
         aiPolishOverlayView?.let { existing ->
@@ -494,17 +529,27 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         autoShowToolbar: Boolean = Settings.getValues()?.mAutoShowToolbar ?: true,
     ) {
         val toolbarHiddenMode = Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN
-        val showAiPolish = aiPolishOverlayView != null
-        val showInlineRemoval = !showAiPolish && inlineRemovalBar != null
-        val showExternal = !showAiPolish && !showInlineRemoval && isExternalSuggestionVisible
-        val showLivePredictions = !showAiPolish &&
+        val showVoice = voiceOverlayView != null
+        val showAiPolish = !showVoice && aiPolishOverlayView != null
+        val showInlineRemoval = !showVoice && !showAiPolish && !isAiPanelOpen && inlineRemovalBar != null
+        val showExternal = !showVoice && !showAiPolish && !isAiPanelOpen && !showInlineRemoval && isExternalSuggestionVisible
+        val showLivePredictions = !showVoice &&
+            !showAiPolish &&
+            !isAiPanelOpen &&
             !showInlineRemoval &&
             !showExternal &&
             !isToolsPanelOpen &&
             !predictionsCollapsedByUser &&
             hasLiveDictionarySuggestions(suggestedWords)
 
-        if (showAiPolish) {
+        if (showVoice) {
+            voiceOverlayView?.isVisible = true
+            aiPolishOverlayView?.isVisible = false
+            inlineRemovalBar?.isVisible = false
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = false
+        } else if (showAiPolish) {
             aiPolishOverlayView?.isVisible = true
             inlineRemovalBar?.isVisible = false
             toolbarContainer.isVisible = false
@@ -539,12 +584,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun setToolbarVisibility(toolbarVisible: Boolean) {
-        if (isAiPolishOverlayActive()) return
+        if (isVoiceOverlayActive() || isAiPolishOverlayActive()) return
         updateStripZonesVisibility(autoShowToolbar = toolbarVisible)
     }
 
     fun setSuggestions(suggestions: SuggestedWords, isRtlLanguage: Boolean) {
-        if (isAiPolishOverlayActive()) {
+        if (isVoiceOverlayActive() || isAiPolishOverlayActive() || isAiPanelOpen) {
             suggestedWords = suggestions
             updateStripZonesVisibility()
             return
@@ -614,7 +659,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun setExternalSuggestionView(view: View?, addCloseButton: Boolean) {
-        if (isAiPolishOverlayActive()) return
+        if (isVoiceOverlayActive() || isAiPolishOverlayActive() || isAiPanelOpen) return
         dismissInlineRemovalBarSilent()
         clear()
         isExternalSuggestionVisible = true
@@ -813,6 +858,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             !predictionsCollapsedByUser &&
             !isExternalSuggestionVisible &&
             !isToolsPanelOpen &&
+            !isAiPanelOpen &&
+            !isVoiceOverlayActive() &&
             !isAiPolishOverlayActive() &&
             !isInlineRemovalBarVisible()
         ) {

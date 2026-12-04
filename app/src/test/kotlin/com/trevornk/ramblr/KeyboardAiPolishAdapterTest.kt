@@ -258,4 +258,137 @@ class KeyboardAiPolishAdapterTest {
             worker.shutdownNow()
         }
     }
+
+    @Test
+    fun `SHORTER mode routes to CleanupPersonas CONCISE prompt with fidelityGuard false while keeping checkSafety active`() {
+        val shorterSpec = KeyboardAiPolishPrompts.specFor(PolishMode.SHORTER, listOf("RhemaCadence"))
+        assertFalse(shorterSpec.fidelityGuard)
+        assertTrue(
+            shorterSpec.cloudPrompt.startsWith(
+                PostProcessor.interpolateVocabulary(CleanupPersonas.CONCISE.prompt, listOf("RhemaCadence")),
+            ),
+        )
+
+        val openAiEntry = ProviderChainEntry(kind = ProviderKind.OPENAI, model = "gpt-4o-mini", id = "e1")
+        val env = FakeEnv(
+            chain = ProviderChain(listOf(openAiEntry)),
+            cloudCleanupEnabled = true,
+            allowLocalFallback = false,
+            localModelPath = null,
+            entryKeys = mapOf("e1" to "sk-test-valid"),
+        )
+
+        val safeTransport = CleanupHttpTransport { _, _, _, _, _, cb ->
+            cb(CleanupHttpOutcome.Ok(openAiOkJson("Please send the report.")))
+        }
+        val okLatch = CountDownLatch(1)
+        val okResult = AtomicReference<PolishResult>()
+        KeyboardAiPolishAdapter(env = env, transport = safeTransport).polishText(
+            "Hey I was wondering if you could please send over the report whenever you have a chance",
+            PolishMode.SHORTER,
+            {},
+            {
+                okResult.set(it)
+                okLatch.countDown()
+            },
+        )
+        assertTrue(okLatch.await(5, TimeUnit.SECONDS))
+        val success = okResult.get() as PolishResult.Success
+        assertEquals("Please send the report.", success.polishedText)
+        assertEquals("OpenAI", success.providerLabel)
+        assertFalse(success.usedLocalModel)
+
+        val refusalTransport = CleanupHttpTransport { _, _, _, _, _, cb ->
+            cb(CleanupHttpOutcome.Ok(openAiOkJson("I'm sorry, as an AI language model I cannot help with that.")))
+        }
+        val failLatch = CountDownLatch(1)
+        val failResult = AtomicReference<PolishResult>()
+        KeyboardAiPolishAdapter(env = env, transport = refusalTransport).polishText(
+            "Hey please shorten this",
+            PolishMode.SHORTER,
+            {},
+            {
+                failResult.set(it)
+                failLatch.countDown()
+            },
+        )
+        assertTrue(failLatch.await(5, TimeUnit.SECONDS))
+        assertTrue("checkSafety must reject refusal in SHORTER mode", failResult.get() is PolishResult.Failure)
+    }
+
+    @Test
+    fun `engineInfo matrix reports local-only, cloud-only, cloud plus local fallback, and unconfigured setups`() {
+        // Local only
+        val localInfo = KeyboardAiPolishAdapter(
+            FakeEnv(
+                chain = ProviderChain(emptyList()),
+                cloudCleanupEnabled = false,
+                localModelPath = "/models/mumble.gguf",
+            ),
+        ).engineInfo()
+        assertTrue(localInfo.isAvailable)
+        assertTrue(localInfo.isLocalOnly)
+        assertFalse(localInfo.hasLocalFallback)
+        assertEquals("On-device", localInfo.providerLabel)
+
+        // Cloud only (Gemini)
+        val geminiEntry = ProviderChainEntry(kind = ProviderKind.GEMINI, model = "gemini-2.5-flash", id = "g1")
+        val cloudOnlyInfo = KeyboardAiPolishAdapter(
+            FakeEnv(
+                chain = ProviderChain(listOf(geminiEntry)),
+                cloudCleanupEnabled = true,
+                allowLocalFallback = false,
+                localModelPath = null,
+                entryKeys = mapOf("g1" to "gm-key"),
+            ),
+        ).engineInfo()
+        assertTrue(cloudOnlyInfo.isAvailable)
+        assertFalse(cloudOnlyInfo.isLocalOnly)
+        assertFalse(cloudOnlyInfo.hasLocalFallback)
+        assertEquals("Gemini", cloudOnlyInfo.providerLabel)
+
+        // Cloud + On-device fallback (Anthropic + Local)
+        val anthropicEntry = ProviderChainEntry(kind = ProviderKind.ANTHROPIC, model = "claude-haiku-4-5", id = "a1")
+        val hybridInfo = KeyboardAiPolishAdapter(
+            FakeEnv(
+                chain = ProviderChain(listOf(anthropicEntry)),
+                cloudCleanupEnabled = true,
+                allowLocalFallback = true,
+                localModelPath = "/models/mumble.gguf",
+                entryKeys = mapOf("a1" to "sk-ant-key"),
+            ),
+        ).engineInfo()
+        assertTrue(hybridInfo.isAvailable)
+        assertFalse(hybridInfo.isLocalOnly)
+        assertTrue(hybridInfo.hasLocalFallback)
+        assertEquals("Anthropic + On-device", hybridInfo.providerLabel)
+
+        // Unconfigured
+        val unconfigured = KeyboardAiPolishAdapter(
+            FakeEnv(chain = ProviderChain(emptyList()), cloudCleanupEnabled = true, localModelPath = null),
+        ).engineInfo()
+        assertFalse(unconfigured.isAvailable)
+        assertEquals("Setup needed", unconfigured.providerLabel)
+        assertNotNull(unconfigured.unavailableReason)
+    }
+
+    @Test
+    fun `sanitizeFailureMessage maps offline, DNS, and network errors to No internet connection`() {
+        val networkErrors = listOf(
+            "java.net.UnknownHostException: api.openai.com",
+            "Unable to resolve host \"api.openai.com\": No address associated with hostname",
+            "Network is unreachable",
+            "Failed to connect to api.anthropic.com/1.2.3.4:443",
+            "Connection refused",
+            "java.net.ConnectException: failed",
+            "Device is offline",
+        )
+        for (err in networkErrors) {
+            assertEquals(
+                "Error '$err' should sanitize to No internet connection",
+                "No internet connection",
+                KeyboardAiPolishPrompts.sanitizeFailureMessage(err),
+            )
+        }
+    }
 }

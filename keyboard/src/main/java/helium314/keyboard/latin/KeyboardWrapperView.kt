@@ -199,7 +199,8 @@ class KeyboardWrapperView @JvmOverloads constructor(
                         MeasureSpec.makeMeasureSpec(innerHeight, MeasureSpec.EXACTLY),
                     )
                 }
-                R.id.kb_overflow_tools_view -> {
+                R.id.kb_overflow_tools_view,
+                R.id.kb_ai_polish_panel_view -> {
                     val targetWidth = if (oneHandedModeEnabled) kbColumnWidth else innerWidth
                     child.measure(
                         MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
@@ -277,6 +278,16 @@ class KeyboardWrapperView @JvmOverloads constructor(
                 MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
             )
             overflowPanel.layout(targetLeft, 0, targetLeft + targetWidth, height)
+        }
+        val aiPolishPanel = findViewById<View?>(R.id.kb_ai_polish_panel_view)
+        if (aiPolishPanel != null && aiPolishPanel.visibility == VISIBLE) {
+            val targetWidth = if (oneHandedModeEnabled) kbWidth else fullWidth
+            val targetLeft = if (oneHandedModeEnabled) keyboardLeft else 0
+            aiPolishPanel.measure(
+                MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            aiPolishPanel.layout(targetLeft, 0, targetLeft + targetWidth, height)
         }
         val resizeOverlay = findViewById<View?>(R.id.kb_resize_overlay_view)
         if (resizeOverlay != null && resizeOverlay.visibility == VISIBLE) {

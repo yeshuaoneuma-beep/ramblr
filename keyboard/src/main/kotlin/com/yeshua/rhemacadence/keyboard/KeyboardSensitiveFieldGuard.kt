@@ -12,7 +12,7 @@ import android.view.inputmethod.EditorInfo
 object KeyboardSensitiveFieldGuard {
 
     private val SENSITIVE_HINT_REGEX = Regex(
-        pattern = """\b(?:otp|passcode|pin|one[- ]?time[- ]?(?:code|password)|verification\s+code|2fa|mfa|cvv|cvc)\b""",
+        pattern = """\b(?:otp|passcode|pin|one[- ]?time[- ]?(?:code|password)|verification\s+code|2fa|mfa|cvv|cvc|(?:credit|debit)\s+card|card\s+number|security\s+code)\b""",
         option = RegexOption.IGNORE_CASE,
     )
 

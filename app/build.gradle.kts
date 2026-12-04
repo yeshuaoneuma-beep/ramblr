@@ -289,15 +289,10 @@ kotlin {
     }
 }
 
-// Names the built APK "Ramblr-<versionName>-<flavor>-<buildType>.apk" (e.g.
-// Ramblr-1.0.10-github-debug.apk) instead of Gradle's generic default
+// Names the built APK "Ramblr-<versionName>-v<versionCode>-<flavor>-<buildType>.apk" (e.g.
+// Ramblr-1.0.57-v70-github-debug.apk) instead of Gradle's generic default
 // "app-github-debug.apk"/"app-storefront-release.apk", so a file downloaded from GitHub
-// Releases or shared directly is recognizable by filename alone. The flavor name was added
-// alongside the "distribution" flavor split (self-update mechanism) -- before that split
-// there was only ever one flavor-less variant, so this used to just be
-// "Ramblr-<versionName>-<buildType>.apk"; anything reading that old filename pattern (CI
-// artifact globs, the release workflow, scripts/cut-release.sh, SelfUpdateResolver) needs
-// updating in lockstep with this rename.
+// Releases or shared directly is recognizable by filename and versionCode alone.
 //
 // AGP 9 removed the legacy android.applicationVariants API this used to hang off; the
 // replacement is the androidComponents Variant API (VariantOutput.outputFileName).
@@ -305,8 +300,9 @@ androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
             val versionName = output.versionName.get()
+            val versionCode = output.versionCode.get()
             output.outputFileName.set(
-                "Ramblr-$versionName-${variant.flavorName}-${variant.buildType}.apk",
+                "Ramblr-$versionName-v$versionCode-${variant.flavorName}-${variant.buildType}.apk",
             )
         }
     }

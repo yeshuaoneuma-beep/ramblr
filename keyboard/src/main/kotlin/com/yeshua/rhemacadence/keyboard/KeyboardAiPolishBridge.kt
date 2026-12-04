@@ -9,14 +9,24 @@ package com.yeshua.rhemacadence.keyboard
 enum class PolishMode {
     FIX,
     CLEAN,
+    SHORTER,
     FORMAL,
     CASUAL,
 }
+
+data class AiPolishEngineInfo(
+    val isAvailable: Boolean,
+    val providerLabel: String,
+    val isLocalOnly: Boolean = false,
+    val hasLocalFallback: Boolean = false,
+    val unavailableReason: String? = null,
+)
 
 sealed class PolishResult {
     data class Success(
         val polishedText: String,
         val usedLocalModel: Boolean,
+        val providerLabel: String? = null,
     ) : PolishResult()
 
     data class Failure(
@@ -29,6 +39,18 @@ sealed class PolishResult {
 interface KeyboardAiPolishBridge {
     fun isAvailable(): Boolean
     fun unavailableMessage(): String
+    fun engineInfo(): AiPolishEngineInfo = if (isAvailable()) {
+        AiPolishEngineInfo(
+            isAvailable = true,
+            providerLabel = "AI ready",
+        )
+    } else {
+        AiPolishEngineInfo(
+            isAvailable = false,
+            providerLabel = "Setup needed",
+            unavailableReason = unavailableMessage(),
+        )
+    }
     fun warmUpIfAvailable() {}
     fun polishText(
         text: String,

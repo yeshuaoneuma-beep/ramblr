@@ -269,7 +269,8 @@ class RingTranslationTest {
         assertEquals(
             setOf(
                 "CleanupStyleMenu.kt", "DictationRuntime.kt",
-                "RamblrImeService.kt", "ImePanelController.kt", "WhisperAccessibilityService.kt",
+                "RamblrImeService.kt", "ImePanelController.kt",
+                "RhemaKeyboardHostBridge.kt", "WhisperAccessibilityService.kt",
             ),
             readers,
         )

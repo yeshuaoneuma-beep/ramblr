@@ -6,13 +6,14 @@ import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 
 /**
  * Application entry point for Rhema Cadence.
- * Registers [RhemaKeyboardBridgeStub] and [KeyboardAiPolishAdapter] at process startup so
- * [com.yeshua.rhemacadence.keyboard.RhemaLatinIME] receives host bridges even on a cold IME boot.
+ * Registers [KeyboardAiPolishAdapter] and [RhemaKeyboardHostBridge] at process startup so
+ * [com.yeshua.rhemacadence.keyboard.RhemaLatinIME] receives live host bridges even on a cold IME boot.
  */
 class RhemaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardBridgeStub(this))
-        KeyboardAiPolishBridgeRegistry.register(KeyboardAiPolishAdapter(this))
+        val aiPolishAdapter = KeyboardAiPolishAdapter(this)
+        KeyboardAiPolishBridgeRegistry.register(aiPolishAdapter)
+        RhemaKeyboardBridgeRegistry.register(RhemaKeyboardHostBridge(this, aiPolishAdapter))
     }
 }

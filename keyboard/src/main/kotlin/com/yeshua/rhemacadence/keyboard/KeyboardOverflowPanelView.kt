@@ -99,6 +99,7 @@ object KeyboardOverflowToolsRegistry {
             labelFallback = "AI Polish",
             iconName = ToolbarKey.AI_POLISH.name.lowercase(Locale.US),
             keyCode = KeyCode.AI_POLISH,
+            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingAiPolishPanel() },
         ),
         OverflowToolItem(
             id = "one_handed",

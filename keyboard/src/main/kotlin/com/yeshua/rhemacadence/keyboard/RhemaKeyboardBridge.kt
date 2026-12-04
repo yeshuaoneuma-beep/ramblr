@@ -2,10 +2,44 @@
 package com.yeshua.rhemacadence.keyboard
 
 /**
+ * Pure `:keyboard` voice dictation UI phase emitted by the `:app` host bridge.
+ */
+enum class VoiceDictationPhase {
+    IDLE,
+    RECORDING,
+    TRANSCRIBING,
+    CLEANING,
+    STATUS,
+}
+
+/**
+ * Immutable UI snapshot pushed from `:app` into `:keyboard`'s [KeyboardVoiceHost].
+ */
+data class VoiceDictationUiState(
+    val phase: VoiceDictationPhase = VoiceDictationPhase.IDLE,
+    val statusText: String = "",
+    val partialText: String = "",
+    val countdownText: String? = null,
+    val audioLevel: Float = 0f,
+    val isError: Boolean = false,
+)
+
+/**
+ * Active IME voice surface attached to [RhemaKeyboardBridge] while [RhemaLatinIME] is alive.
+ * `:app` communicates back to `:keyboard` strictly through this narrow interface.
+ */
+interface KeyboardVoiceHost {
+    fun onVoiceStateChanged(state: VoiceDictationUiState)
+    fun commitDictatedText(text: String, rawText: String? = null): Boolean
+    fun isSensitiveOrIncognitoEditor(): Boolean
+    fun currentEditorPackageName(): String?
+}
+
+/**
  * Narrow one-way callback boundary from the isolated `:keyboard` IME module up to `:app`.
  *
- * Phase K1 registers a safe no-op/settings stub from `:app`; subsequent phases wire voice dictation
- * and AI toolbar actions without coupling `:keyboard` to `:app` internals.
+ * `:app` registers its concrete host bridge at process startup via [RhemaKeyboardBridgeRegistry];
+ * `:keyboard` never imports or references `:app`.
  */
 interface RhemaKeyboardBridge {
     fun onVoiceKeyTapped()
@@ -14,6 +48,11 @@ interface RhemaKeyboardBridge {
     fun onKeyboardHidden()
     fun isVoiceDictationAvailable(): Boolean
     fun onEngineStatusUpdated(status: KeyboardEngineStatus) = Unit
+    fun getLatestEngineStatus(): KeyboardEngineStatus = KeyboardEngineStatus.UNINITIALIZED
+    fun attachVoiceHost(host: KeyboardVoiceHost?) = Unit
+    fun onVoiceCancelRequested() = Unit
+    fun onHostTrimMemory(level: Int) = Unit
+    fun onHostDestroyed() = Unit
 
     companion object {
         val NO_OP: RhemaKeyboardBridge = object : RhemaKeyboardBridge {
