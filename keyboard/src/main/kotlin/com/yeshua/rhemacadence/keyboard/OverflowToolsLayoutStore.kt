@@ -317,6 +317,10 @@ object OverflowToolsLayoutStore {
         }
     }
 
+    fun saveActiveOrder(context: Context, activeIds: List<String>) {
+        save(context, activeIds, emptyList())
+    }
+
     private fun save(context: Context, activeIds: List<String>, hiddenIds: List<String>) {
         prefs(context).edit {
             putString(Settings.PREF_OVERFLOW_TOOLS_ORDER, serialize(activeIds, hiddenIds))

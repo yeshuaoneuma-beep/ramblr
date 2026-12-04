@@ -17,6 +17,12 @@ object KeyboardMotionUtil {
 
     const val DURATION_SWIPE_OUT_MS = 150L
     const val DURATION_UNDO_FADE_MS = 140L
+    const val DURATION_TOOLBAR_EXPAND_MS = 180L
+    const val DURATION_TOOLBAR_COLLAPSE_MS = 140L
+    const val DURATION_PANEL_ENTER_MS = 200L
+    const val DURATION_PANEL_EXIT_MS = 160L
+    const val DURATION_ICON_MORPH_MS = 150L
+    const val PANEL_GLIDE_DP = 12f
 
     fun areAnimationsEnabled(context: Context): Boolean {
         val scale = runCatching {

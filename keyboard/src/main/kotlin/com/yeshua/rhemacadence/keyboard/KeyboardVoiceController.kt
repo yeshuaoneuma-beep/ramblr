@@ -102,6 +102,8 @@ class KeyboardVoiceController @JvmOverloads constructor(
         val ringView: KeyboardVoiceRingView,
         val stopGlyph: View,
         val cancelBtn: ImageButton,
+        val localePill: TextView?,
+        val isDualRow: Boolean,
         val compact: Boolean,
         val stripBg: Int,
         val isHighContrast: Boolean,
@@ -131,12 +133,21 @@ class KeyboardVoiceController @JvmOverloads constructor(
                 renderCurrentState()
             } else if (view.isVoiceOverlayActive()) {
                 view.setVoiceOverlayView(null)
+                view.setVoiceRow1OverlayView(null)
             }
         }
     }
 
     fun isStripPriorityActive(): Boolean =
         uiState.phase != VoiceDictationPhase.IDLE || pendingRawUndo != null
+
+    fun isVoiceOccupyingPredictionSlot(): Boolean {
+        if (!isStripPriorityActive()) return false
+        if (stripView?.isDualRowModeActive() == true) {
+            return uiState.phase == VoiceDictationPhase.IDLE && pendingRawUndo != null
+        }
+        return true
+    }
 
     fun isDictationActive(): Boolean =
         uiState.phase == VoiceDictationPhase.RECORDING ||
@@ -355,6 +366,7 @@ class KeyboardVoiceController @JvmOverloads constructor(
                     renderCurrentState()
                 } else {
                     stripView?.setVoiceOverlayView(null)
+                    stripView?.setVoiceRow1OverlayView(null)
                     host.onVoiceStripDismissed()
                 }
                 return@postToUiThread
@@ -424,6 +436,7 @@ class KeyboardVoiceController @JvmOverloads constructor(
             pendingRawUndo = null
             uiState = VoiceDictationUiState(phase = VoiceDictationPhase.IDLE)
             stripView?.setVoiceOverlayView(null)
+            stripView?.setVoiceRow1OverlayView(null)
             host.onVoiceStripDismissed()
         }
         return true
@@ -499,6 +512,7 @@ class KeyboardVoiceController @JvmOverloads constructor(
         uiState = VoiceDictationUiState(phase = VoiceDictationPhase.IDLE)
         pendingRawUndo = null
         stripView?.setVoiceOverlayView(null)
+        stripView?.setVoiceRow1OverlayView(null)
         if (notifyHost && wasActive) {
             host.onVoiceStripDismissed()
         }
@@ -509,14 +523,23 @@ class KeyboardVoiceController @JvmOverloads constructor(
         if (!isStripPriorityActive()) {
             clearActiveDictationViews()
             strip.setVoiceOverlayView(null)
+            strip.setVoiceRow1OverlayView(null)
             return
         }
+        val dualRow = strip.isDualRowModeActive()
         if (isInPlaceReusablePhase(uiState.phase)) {
-            renderActiveDictationInPlace(strip)
+            renderActiveDictationInPlace(strip, dualRow)
             return
         }
         clearActiveDictationViews()
-        strip.setVoiceOverlayView(buildNonActiveOverlayView(strip))
+        val overlay = buildNonActiveOverlayView(strip)
+        if (dualRow && uiState.phase != VoiceDictationPhase.IDLE) {
+            strip.setVoiceOverlayView(null)
+            strip.setVoiceRow1OverlayView(overlay)
+        } else {
+            strip.setVoiceRow1OverlayView(null)
+            strip.setVoiceOverlayView(overlay)
+        }
     }
 
     private data class StripPalette(
@@ -586,15 +609,17 @@ class KeyboardVoiceController @JvmOverloads constructor(
         )
     }
 
-    private fun renderActiveDictationInPlace(strip: SuggestionStripView) {
+    private fun renderActiveDictationInPlace(strip: SuggestionStripView, dualRow: Boolean) {
         val palette = resolvePalette(strip)
         val existing = activeDictationViews
+        val mounted = if (dualRow) strip.isVoiceRow1OverlayActive() else strip.isVoiceOccupyingPredictionSlot()
         if (existing != null &&
             existing.strip === strip &&
+            existing.isDualRow == dualRow &&
             existing.compact == palette.compact &&
             existing.stripBg == palette.stripBg &&
             existing.isHighContrast == palette.isHighContrast &&
-            strip.isVoiceOverlayActive() &&
+            mounted &&
             existing.root.parent != null
         ) {
             updateActiveDictationViews(existing)
@@ -602,15 +627,22 @@ class KeyboardVoiceController @JvmOverloads constructor(
         }
 
         clearActiveDictationViews()
-        val created = buildActiveDictationViews(strip, palette)
+        val created = buildActiveDictationViews(strip, palette, dualRow)
         activeDictationViews = created
         updateActiveDictationViews(created)
-        strip.setVoiceOverlayView(created.root)
+        if (dualRow) {
+            strip.setVoiceOverlayView(null)
+            strip.setVoiceRow1OverlayView(created.root)
+        } else {
+            strip.setVoiceRow1OverlayView(null)
+            strip.setVoiceOverlayView(created.root)
+        }
     }
 
     private fun buildActiveDictationViews(
         strip: SuggestionStripView,
         palette: StripPalette,
+        dualRow: Boolean,
     ): ActiveDictationViews {
         val context = strip.context
         val density = palette.density
@@ -709,12 +741,51 @@ class KeyboardVoiceController @JvmOverloads constructor(
             id = R.id.kb_voice_cancel_btn,
             sizeDp = if (palette.compact) 28f else 30f,
             contentDesc = str(R.string.kb_voice_cancel, "Cancel"),
+            iconRes = if (dualRow) R.drawable.kb_ic_chevron_left else R.drawable.kb_ic_close,
         ) { onCancelClicked() }
 
-        root.addView(waveform)
-        root.addView(textScroll)
-        root.addView(stopContainer)
-        root.addView(cancelBtn)
+        var localePill: TextView? = null
+        if (dualRow) {
+            (cancelBtn.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = palette.gapPx
+            val localeCode = (Settings.getValues()?.mLocale?.language ?: "en")
+                .uppercase(java.util.Locale.US)
+                .take(2)
+                .ifBlank { "EN" }
+            val pill = TextView(context).apply {
+                id = R.id.kb_voice_locale_pill
+                text = localeCode
+                setTextColor(palette.secondaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 10.5f else 11.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                val padH = ((if (palette.compact) 6f else 8f) * density).toInt()
+                setPadding(padH, (2f * density).toInt(), padH, (2f * density).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 10f * density
+                    setColor(palette.secondaryBg)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ((if (palette.compact) 22f else 24f) * density).toInt(),
+                ).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    marginEnd = palette.gapPx
+                }
+            }
+            localePill = pill
+            (stopContainer.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = 0
+            root.addView(cancelBtn)
+            root.addView(pill)
+            root.addView(textScroll)
+            root.addView(waveform)
+            root.addView(stopContainer)
+        } else {
+            root.addView(waveform)
+            root.addView(textScroll)
+            root.addView(stopContainer)
+            root.addView(cancelBtn)
+        }
 
         return ActiveDictationViews(
             strip = strip,
@@ -726,6 +797,8 @@ class KeyboardVoiceController @JvmOverloads constructor(
             ringView = ringView,
             stopGlyph = stopGlyph,
             cancelBtn = cancelBtn,
+            localePill = localePill,
+            isDualRow = dualRow,
             compact = palette.compact,
             stripBg = palette.stripBg,
             isHighContrast = palette.isHighContrast,
@@ -746,8 +819,17 @@ class KeyboardVoiceController @JvmOverloads constructor(
             val displayText = buildString {
                 when {
                     hasLiveWords -> append(uiState.partialText)
-                    uiState.statusText.isNotBlank() -> append(uiState.statusText)
-                    else -> append(str(R.string.kb_voice_listening, "Listening…"))
+                    uiState.statusText.isNotBlank() -> {
+                        if (views.isDualRow && uiState.statusText == "Listening…") {
+                            append(str(R.string.kb_voice_speak_now, "Speak now"))
+                        } else {
+                            append(uiState.statusText)
+                        }
+                    }
+                    else -> append(
+                        if (views.isDualRow) str(R.string.kb_voice_speak_now, "Speak now")
+                        else str(R.string.kb_voice_listening, "Listening…"),
+                    )
                 }
                 if (!uiState.countdownText.isNullOrBlank()) {
                     append(" • ")
@@ -929,6 +1011,7 @@ class KeyboardVoiceController @JvmOverloads constructor(
         id: Int,
         sizeDp: Float,
         contentDesc: String,
+        iconRes: Int = R.drawable.kb_ic_close,
         onClick: () -> Unit,
     ): ImageButton {
         val sizePx = (sizeDp * palette.density).toInt()
@@ -962,7 +1045,7 @@ class KeyboardVoiceController @JvmOverloads constructor(
             setPadding(padPx, padPx, padPx, padPx)
             contentDescription = contentDesc
             background = circleBg
-            val icon = ContextCompat.getDrawable(context, R.drawable.kb_ic_close)?.mutate()
+            val icon = ContextCompat.getDrawable(context, iconRes)?.mutate()
             icon?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
                 palette.secondaryText,
                 BlendModeCompat.SRC_IN,

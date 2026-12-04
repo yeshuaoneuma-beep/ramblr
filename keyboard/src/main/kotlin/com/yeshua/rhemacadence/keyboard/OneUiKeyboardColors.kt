@@ -149,6 +149,37 @@ class OneUiKeyboardColors(
     }
 
     @ColorInt
+    fun getDualRowToolbarBackground(): Int {
+        if (transparencyStyle != KeyboardTransparencyStyle.FROSTED || effectiveSurfaceGlassAlphaPercent <= 0) {
+            return Color.TRANSPARENT
+        }
+        if (spec.isHighContrast) {
+            return spec.stripBackground
+        }
+        val shaded = if (isDarkSurface) {
+            ColorUtils.blendARGB(spec.canvasBackground, Color.WHITE, 0.08f)
+        } else {
+            ColorUtils.blendARGB(spec.canvasBackground, Color.BLACK, 0.05f)
+        }
+        return applySurfaceGlassAlpha(shaded)
+    }
+
+    @ColorInt
+    fun getDualRowPredictionBackground(): Int {
+        if (transparencyStyle != KeyboardTransparencyStyle.FROSTED || effectiveSurfaceGlassAlphaPercent <= 0) {
+            return Color.TRANSPARENT
+        }
+        return applySurfaceGlassAlpha(spec.canvasBackground)
+    }
+
+    @ColorInt
+    fun getHairlineDividerColor(): Int = if (spec.isHighContrast) {
+        ColorUtils.setAlphaComponent(spec.keyText, 128)
+    } else {
+        ColorUtils.setAlphaComponent(spec.toolbarIcon, if (isDarkSurface) 34 else 28)
+    }
+
+    @ColorInt
     override fun get(color: ColorType): Int = when (color) {
         MAIN_BACKGROUND -> applySurfaceGlassAlpha(spec.canvasBackground)
         NAVIGATION_BAR -> spec.canvasBackground

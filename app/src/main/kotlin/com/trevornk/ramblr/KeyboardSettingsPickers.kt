@@ -563,8 +563,54 @@ object KeyboardSettingsPolicy {
         ToolbarKey.PAGE_END -> "Document end"
         ToolbarKey.BACKGROUND_GATHERING -> "Diagnostics"
         ToolbarKey.MORE_TOOLS -> "More tools"
-        ToolbarKey.AI_POLISH -> "AI Polish"
+        ToolbarKey.AI_POLISH -> "Writing assistant"
         ToolbarKey.BUBBLE -> "Floating bubble"
+        ToolbarKey.TRANSLATE -> "Translate"
+        ToolbarKey.MODES -> "Modes"
+        ToolbarKey.LAYOUTS -> "Layouts"
+        ToolbarKey.THEMES -> "Themes"
+        ToolbarKey.LANGUAGES -> "Languages"
+        ToolbarKey.RESIZE -> "Resize"
+    }
+
+    @DrawableRes
+    fun toolbarKeyIconRes(key: ToolbarKey): Int = when (key) {
+        ToolbarKey.VOICE -> KeyboardR.drawable.kb_ic_mic
+        ToolbarKey.CLIPBOARD -> KeyboardR.drawable.kb_ic_clipboard
+        ToolbarKey.NUMPAD -> KeyboardR.drawable.sym_keyboard_numpad_key_lxx
+        ToolbarKey.DPAD -> KeyboardR.drawable.kb_ic_text_editing
+        ToolbarKey.UNDO -> KeyboardR.drawable.kb_ic_undo
+        ToolbarKey.REDO -> KeyboardR.drawable.kb_ic_redo
+        ToolbarKey.SETTINGS -> KeyboardR.drawable.kb_ic_settings
+        ToolbarKey.SELECT_ALL -> KeyboardR.drawable.ic_select_all
+        ToolbarKey.SELECT_WORD -> KeyboardR.drawable.ic_select
+        ToolbarKey.COPY -> KeyboardR.drawable.sym_keyboard_copy
+        ToolbarKey.CUT -> KeyboardR.drawable.sym_keyboard_cut
+        ToolbarKey.PASTE -> KeyboardR.drawable.sym_keyboard_paste
+        ToolbarKey.ONE_HANDED -> KeyboardR.drawable.kb_ic_one_handed
+        ToolbarKey.FLOATING -> KeyboardR.drawable.kb_ic_floating
+        ToolbarKey.SPLIT -> KeyboardR.drawable.kb_ic_split
+        ToolbarKey.INCOGNITO -> KeyboardR.drawable.sym_keyboard_incognito_lxx
+        ToolbarKey.AUTOCORRECT -> KeyboardR.drawable.kb_ic_autocorrect
+        ToolbarKey.CLEAR_CLIPBOARD -> KeyboardR.drawable.kb_ic_trash
+        ToolbarKey.CLOSE_HISTORY -> KeyboardR.drawable.kb_ic_close
+        ToolbarKey.EMOJI -> KeyboardR.drawable.kb_ic_emoji
+        ToolbarKey.LEFT, ToolbarKey.WORD_LEFT, ToolbarKey.FULL_LEFT, ToolbarKey.PAGE_START ->
+            KeyboardR.drawable.ic_dpad_left
+        ToolbarKey.RIGHT, ToolbarKey.WORD_RIGHT, ToolbarKey.FULL_RIGHT, ToolbarKey.PAGE_END ->
+            KeyboardR.drawable.ic_dpad_right
+        ToolbarKey.UP, ToolbarKey.PAGE_UP -> KeyboardR.drawable.ic_dpad_up
+        ToolbarKey.DOWN, ToolbarKey.PAGE_DOWN -> KeyboardR.drawable.ic_dpad_down
+        ToolbarKey.BACKGROUND_GATHERING -> KeyboardR.drawable.kb_ic_settings
+        ToolbarKey.MORE_TOOLS -> KeyboardR.drawable.kb_ic_more_horiz
+        ToolbarKey.AI_POLISH -> KeyboardR.drawable.kb_ic_writing_assistant
+        ToolbarKey.BUBBLE -> KeyboardR.drawable.kb_ic_bubble
+        ToolbarKey.TRANSLATE -> KeyboardR.drawable.kb_ic_translate
+        ToolbarKey.MODES -> KeyboardR.drawable.kb_ic_modes
+        ToolbarKey.LAYOUTS -> KeyboardR.drawable.kb_ic_layouts
+        ToolbarKey.THEMES -> KeyboardR.drawable.kb_ic_themes
+        ToolbarKey.LANGUAGES -> KeyboardR.drawable.kb_ic_languages
+        ToolbarKey.RESIZE -> KeyboardR.drawable.kb_ic_keyboard_size
     }
 
     fun formatHexColor(@ColorInt color: Int): String =

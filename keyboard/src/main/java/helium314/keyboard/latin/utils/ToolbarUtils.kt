@@ -27,6 +27,7 @@ import java.util.EnumMap
 import java.util.Locale
 
 const val MAX_TOOLBAR_ICONS = 7
+const val MAX_MINIMAL_TOOLBAR_ICONS = 6
 
 fun createToolbarKey(context: Context, key: ToolbarKey): ImageButton {
     val button = ImageButton(context, null, R.attr.suggestionWordStyle)
@@ -36,6 +37,12 @@ fun createToolbarKey(context: Context, key: ToolbarKey): ImageButton {
         MORE_TOOLS -> context.getString(R.string.kb_more_tools)
         AI_POLISH -> context.getString(R.string.kb_overflow_tool_ai_polish)
         BUBBLE -> context.getString(R.string.kb_overflow_tool_bubble)
+        TRANSLATE -> context.getString(R.string.kb_overflow_tool_translate)
+        MODES -> context.getString(R.string.kb_overflow_tool_modes)
+        LAYOUTS -> context.getString(R.string.kb_overflow_tool_layouts)
+        THEMES -> context.getString(R.string.kb_overflow_tool_themes)
+        LANGUAGES -> context.getString(R.string.kb_overflow_tool_languages)
+        RESIZE -> context.getString(R.string.kb_overflow_tool_keyboard_size)
         else -> key.name.lowercase().getStringResourceOrName("", context)
     }
     setToolbarButtonActivatedState(button)
@@ -106,6 +113,12 @@ fun getCodeForToolbarKey(key: ToolbarKey) = Settings.getInstance().getCustomTool
     MORE_TOOLS -> KeyCode.MORE_TOOLS
     AI_POLISH -> KeyCode.AI_POLISH
     BUBBLE -> KeyCode.TOGGLE_BUBBLE_PARK
+    TRANSLATE -> KeyCode.KEYBOARD_TRANSLATE
+    MODES -> KeyCode.KEYBOARD_MODES
+    LAYOUTS -> KeyCode.KEYBOARD_LAYOUTS
+    THEMES -> KeyCode.KEYBOARD_THEMES
+    LANGUAGES -> KeyCode.KEYBOARD_LANGUAGES
+    RESIZE -> KeyCode.KEYBOARD_RESIZE
 }
 
 fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getCustomToolbarLongpressCode(key) ?: when (key) {
@@ -132,7 +145,8 @@ fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getC
 enum class ToolbarKey {
     VOICE, CLIPBOARD, NUMPAD, DPAD, UNDO, REDO, SETTINGS, SELECT_ALL, SELECT_WORD, COPY, CUT, PASTE, ONE_HANDED, FLOATING, SPLIT,
     INCOGNITO, AUTOCORRECT, CLEAR_CLIPBOARD, CLOSE_HISTORY, EMOJI, LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT,
-    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING, MORE_TOOLS, AI_POLISH, BUBBLE
+    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING, MORE_TOOLS, AI_POLISH, BUBBLE,
+    TRANSLATE, MODES, LAYOUTS, THEMES, LANGUAGES, RESIZE
 }
 
 enum class ToolbarMode {

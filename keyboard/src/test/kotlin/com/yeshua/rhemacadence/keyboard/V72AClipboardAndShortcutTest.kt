@@ -380,8 +380,6 @@ class V72AClipboardAndShortcutTest {
         val inputView = switcher.onCreateInputView(themedContext, false)
         val clipboardHistoryView = inputView.findViewById<ClipboardHistoryView>(R.id.clipboard_history_view)
         val clipboardRecycler = clipboardHistoryView.findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list)
-        val undoBar = clipboardHistoryView.findViewById<View>(R.id.kb_clipboard_undo_bar)
-        val undoBtn = clipboardHistoryView.findViewById<View>(R.id.kb_clipboard_undo_btn)
         val clipboardStrip = switcher.clipboardStrip
 
         val manager = ClipboardHistoryManager(ime)
@@ -413,15 +411,23 @@ class V72AClipboardAndShortcutTest {
         RhemaKeyboardBridgeRegistry.reset()
         manageBtn.performClick()
 
-        // Swipe-to-delete unpinned item (index 1) -> shows Undo delete bar immediately (scale == 0f)
-        assertEquals(View.GONE, undoBar.visibility)
+        // Swipe-to-delete unpinned item (index 1) -> replaces swiped slot in-place with high-contrast white Undo delete card
+        assertFalse(adapter.hasPendingUndoSlot())
         clipboardRecycler.swipeForTest(1)
         dao.awaitPendingIoForTest()
         assertEquals(1, dao.count())
         assertNull(dao.get(unpinned.id))
-        assertEquals(View.VISIBLE, undoBar.visibility)
+        assertTrue(adapter.hasPendingUndoSlot())
+        assertEquals(1, adapter.pendingUndoPosition)
+        assertEquals(2, adapter.itemCount)
 
-        // Tap Undo delete -> restores exact entry (same ID, text, shortcut) and hides bar immediately
+        val undoHolder = adapter.onCreateViewHolder(clipboardRecycler, 0)
+        adapter.onBindViewHolder(undoHolder, 1)
+        val undoCard = undoHolder.itemView.findViewById<View>(R.id.kb_clipboard_undo_card)
+        val undoBtn = undoHolder.itemView.findViewById<View>(R.id.kb_clipboard_undo_btn)
+        assertEquals(View.VISIBLE, undoCard.visibility)
+
+        // Tap Undo delete -> restores exact entry (same ID, text, shortcut) and clears undo slot immediately
         undoBtn.performClick()
         dao.awaitPendingIoForTest()
         shadowOf(Looper.getMainLooper()).idle()
@@ -431,7 +437,7 @@ class V72AClipboardAndShortcutTest {
         assertEquals("Temporary snippet", restored?.text)
         assertEquals("tmp", restored?.shortcut)
         assertEquals(pinned.id, dao.get(pinned.id)?.id)
-        assertEquals(View.GONE, undoBar.visibility)
+        assertFalse(adapter.hasPendingUndoSlot())
 
         clipboardHistoryView.stopClipboardHistory()
         manager.onDestroy()

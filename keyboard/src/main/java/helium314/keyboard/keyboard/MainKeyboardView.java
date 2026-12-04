@@ -774,8 +774,10 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         super.onDrawKeyTopVisuals(key, canvas, paint, params);
         final int code = key.getCode();
         if (code == Constants.CODE_SPACE) {
-            // If input language are explicitly selected.
-            if (mLanguageOnSpacebarFormatType != LanguageOnSpacebarUtils.FORMAT_TYPE_NONE) {
+            final SettingsValues sv = Settings.getValues();
+            final boolean showBrandLabel = sv != null && sv.mSpacebarBrandLabel;
+            // Draw spacebar text if input language is enabled OR brand label is enabled.
+            if (mLanguageOnSpacebarFormatType != LanguageOnSpacebarUtils.FORMAT_TYPE_NONE || showBrandLabel) {
                 drawLanguageOnSpacebar(key, canvas, paint);
             }
             // Whether space key needs to show the "..." popup hint for special purposes
@@ -842,6 +844,29 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         super.refreshColorsInPlace(colors);
     }
 
+    /**
+     * Resolves the effective spacebar label honoring precedence:
+     * 1. Explicit custom spacebar text override (`mSpaceBarText`)
+     * 2. Brand label (`"Rhema Cadence"` / `"Rhema"` when narrow) when `mSpacebarBrandLabel` is enabled
+     * 3. Locale label (`"EN (UK)"`, `"EN (US)"`, etc.)
+     */
+    @NonNull
+    public static String resolveSpacebarLabel(
+            @Nullable final String customText,
+            final boolean brandLabelEnabled,
+            @NonNull final String fullBrandLabel,
+            @NonNull final String shortBrandLabel,
+            final boolean fitsFullBrand,
+            @NonNull final String localeLabel) {
+        if (customText != null && !customText.isEmpty()) {
+            return customText;
+        }
+        if (brandLabelEnabled) {
+            return fitsFullBrand ? fullBrandLabel : shortBrandLabel;
+        }
+        return localeLabel;
+    }
+
     private void drawLanguageOnSpacebar(final Key key, final Canvas canvas, final Paint paint) {
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -851,16 +876,35 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         final int height = key.getHeight();
         paint.setTextAlign(Align.CENTER);
         paint.setTextSize(mLanguageOnSpacebarTextSize);
-        final String customText = Settings.getValues().mSpaceBarText;
-        final String spaceText = !customText.isEmpty()
-                ? customText
-                : layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
+        final SettingsValues sv = Settings.getValues();
+        final String customText = sv != null ? sv.mSpaceBarText : "";
+        final boolean brandEnabled = sv != null && sv.mSpacebarBrandLabel;
+        final String fullBrand = getContext().getString(R.string.kb_spacebar_brand);
+        final String shortBrand = getContext().getString(R.string.kb_spacebar_brand_short);
+        final boolean fitsFullBrand = !brandEnabled || fitsTextIntoWidth(width, fullBrand, paint);
+        paint.setTextScaleX(1.0f);
+        final String localeText = layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
+        paint.setTextScaleX(1.0f);
+        final String spaceText = resolveSpacebarLabel(
+                customText,
+                brandEnabled,
+                fullBrand,
+                shortBrand,
+                fitsFullBrand,
+                localeText);
+        final boolean drawingBrand = (customText == null || customText.isEmpty()) && brandEnabled;
         paint.setTypeface(KeyboardTypeface.resolve(spaceText, Typeface.DEFAULT));
-        // Draw language text with optical vertical centering
+        // Draw language or brand text with optical vertical centering
         final Paint.FontMetrics fm = paint.getFontMetrics();
         final float baseline = height * 0.5f - (fm.ascent + fm.descent) * 0.5f;
         paint.setColor(mLanguageOnSpacebarTextColor);
-        paint.setAlpha(mLanguageOnSpacebarAnimAlpha);
+        final boolean preserveFullContrast = mColors.needsAdaptiveContrastShadow()
+                || (mColors instanceof com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors oneUi
+                    && oneUi.getSpec().isHighContrast());
+        final int targetAlpha = (drawingBrand && !preserveFullContrast)
+                ? Math.max(96, Math.round(mLanguageOnSpacebarAnimAlpha * 0.72f))
+                : mLanguageOnSpacebarAnimAlpha;
+        paint.setAlpha(targetAlpha);
         if (mColors.needsAdaptiveContrastShadow()) {
             final float density = getResources().getDisplayMetrics().density;
             final boolean isLightText = androidx.core.graphics.ColorUtils.calculateLuminance(mLanguageOnSpacebarTextColor) >= 0.45;

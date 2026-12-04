@@ -52,10 +52,35 @@ class RhemaLatinIME : LatinIME() {
         },
     )
 
+    private val translateController = KeyboardTranslateController(
+        host = object : KeyboardTranslateController.EditorHost {
+            override fun currentEditorInfo(): EditorInfo? = currentInputEditorInfo
+            override fun isIncognitoEnabled(): Boolean = Settings.getValues()?.mIncognitoModeEnabled == true
+            override fun finishComposingText() = finishComposingTextForBridge()
+            override fun getSelectedText(): CharSequence? = getSelectedTextForBridge()
+            override fun getTextBeforeCursor(maxChars: Int): CharSequence? = getTextBeforeCursorForBridge(maxChars)
+            override fun getTextAfterCursor(maxChars: Int): CharSequence? = getTextAfterCursorForBridge(maxChars)
+            override fun replaceSurrounding(beforeLength: Int, afterLength: Int, replacement: CharSequence): Boolean =
+                replaceSurroundingForBridge(beforeLength, afterLength, replacement)
+
+            override fun postToUiThread(action: Runnable) {
+                mHandler.post(action)
+            }
+
+            override fun onTranslateBarDismissed() {
+                mKeyboardSwitcher.updateStripRowHeight()
+                if (isInputViewShown && hasSuggestionStripView()) {
+                    setNeutralSuggestionStrip()
+                }
+            }
+        },
+    )
+
     override fun onCreate() {
         KeyboardRuntimeInit.ensureInitialized(applicationContext)
         super.onCreate()
         activeInstance = WeakReference(this)
+        mKeyboardSwitcher.setOnDismissExternalInlineBar { translateController.dismissTranslateBar() }
         val bridge = RhemaKeyboardBridgeRegistry.get()
         bridge.attachVoiceHost(voiceController)
         bridge.setBubbleParkedStateListener(bubbleParkedStateListener)
@@ -67,6 +92,8 @@ class RhemaLatinIME : LatinIME() {
         }
         clearSizePreviewLift(notifyListener = true)
         mHandler.removeCallbacks(liveReloadRunnable)
+        mKeyboardSwitcher.setOnDismissExternalInlineBar(null)
+        translateController.onDestroy()
         voiceController.onDestroy()
         val bridge = RhemaKeyboardBridgeRegistry.get()
         bridge.setBubbleParkedStateListener(null)
@@ -77,9 +104,10 @@ class RhemaLatinIME : LatinIME() {
 
     override fun onSuggestionStripUpdated(stripView: SuggestionStripView?) {
         voiceController.attachSuggestionStripView(stripView)
+        translateController.attachSuggestionStripView(stripView)
     }
 
-    override fun isVoiceOverlayPriorityActive(): Boolean = voiceController.isStripPriorityActive()
+    override fun isVoiceOverlayPriorityActive(): Boolean = voiceController.isVoiceOccupyingPredictionSlot()
 
     override fun onVoiceUserKeyEvent(keyCode: Int) {
         voiceController.onUserKeyEvent(keyCode)
@@ -87,6 +115,7 @@ class RhemaLatinIME : LatinIME() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        translateController.onEditorChanged()
         voiceController.onEditorChanged(attribute)
         RhemaKeyboardBridgeRegistry.get().onEditorChanged(
             packageName = attribute?.packageName,
@@ -97,6 +126,7 @@ class RhemaLatinIME : LatinIME() {
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
+        translateController.onEditorChanged()
         voiceController.onEditorChanged(editorInfo)
         val bridge = RhemaKeyboardBridgeRegistry.get()
         bridge.attachVoiceHost(voiceController)
@@ -114,6 +144,7 @@ class RhemaLatinIME : LatinIME() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        translateController.onFinishInputView()
         voiceController.onFinishInputView()
         super.onFinishInputView(finishingInput)
     }
@@ -131,6 +162,7 @@ class RhemaLatinIME : LatinIME() {
         pendingResizeMode.set(false)
         clearSizePreviewLift(notifyListener = true)
         mKeyboardSwitcher.dismissResizeOverlay()
+        translateController.onWindowHidden()
         voiceController.onWindowHidden()
         super.onWindowHidden()
         RhemaKeyboardBridgeRegistry.get().onKeyboardHidden()
@@ -143,16 +175,34 @@ class RhemaLatinIME : LatinIME() {
 
     override fun onVoiceInputKeyTapped() {
         getAiPolishController().cancelIdleWritingCheck(true)
+        translateController.dismissTranslateBar()
         val bridge = RhemaKeyboardBridgeRegistry.get()
         if (bridge.isVoiceDictationAvailable()) {
+            mKeyboardSwitcher.dismissModesBar()
             mKeyboardSwitcher.dismissOverflowToolsPanelImmediate()
             mKeyboardSwitcher.dismissAiPolishPanelImmediate()
+            mKeyboardSwitcher.dismissLayoutsPanelImmediate()
             mAiPolishController.onLifecycleSessionReset()
             bridge.attachVoiceHost(voiceController)
             voiceController.onVoiceKeyTapped()
         } else {
             super.onVoiceInputKeyTapped()
         }
+    }
+
+    override fun onKeyboardTranslateTapped() {
+        getAiPolishController().cancelIdleWritingCheck(true)
+        mKeyboardSwitcher.dismissModesBar()
+        mKeyboardSwitcher.dismissOverflowToolsPanelImmediate()
+        mKeyboardSwitcher.dismissAiPolishPanelImmediate()
+        mKeyboardSwitcher.dismissLayoutsPanelImmediate()
+        mKeyboardSwitcher.dismissResizeOverlay()
+        translateController.toggleTranslateBar()
+        mKeyboardSwitcher.updateStripRowHeight()
+    }
+
+    override fun onTranslateUserTypingActivity() {
+        translateController.onUserTypingActivity()
     }
 
     override fun onToggleFloatingBubbleTapped() {

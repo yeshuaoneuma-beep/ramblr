@@ -45,6 +45,9 @@ import androidx.core.graphics.ColorUtils;
 
 import com.yeshua.rhemacadence.keyboard.EmojiSearchEngine;
 import com.yeshua.rhemacadence.keyboard.KeyboardAiPanelView;
+import com.yeshua.rhemacadence.keyboard.KeyboardLayoutsPanelView;
+import com.yeshua.rhemacadence.keyboard.KeyboardModesBarView;
+import com.yeshua.rhemacadence.keyboard.KeyboardMotionUtil;
 import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView;
 import com.yeshua.rhemacadence.keyboard.KeyboardResizeOverlayView;
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle;
@@ -113,9 +116,19 @@ public final class KeyboardSwitcher {
     private String mEmojiSearchQuery = "";
     private FrameLayout mStripContainer;
     private ClipboardHistoryView mClipboardHistoryView;
+    public enum KeyboardDisplayMode {
+        FULL,
+        ONE_HAND,
+        FLOAT,
+        THUMB
+    }
+
     private KeyboardOverflowPanelView mOverflowToolsView;
     private KeyboardAiPanelView mAiPolishPanelView;
+    private KeyboardLayoutsPanelView mLayoutsPanelView;
+    private KeyboardModesBarView mModesBarView;
     private KeyboardResizeOverlayView mResizeOverlayView;
+    @Nullable private Runnable mOnDismissExternalInlineBar;
     private TextView mFakeToastView;
     private ImageView mBackgroundGatheringIndicator;
     private LatinIME mLatinIME;
@@ -135,9 +148,11 @@ public final class KeyboardSwitcher {
     private boolean mSuppressNextPanelCloseAnimation = false;
     private boolean mIsOverflowToolsClosing = false;
     private boolean mIsAiPolishClosing = false;
+    private boolean mIsLayoutsPanelClosing = false;
+    private boolean mIsModesBarShowing = false;
     private static final Interpolator ONE_UI_DECELERATE_INTERPOLATOR = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
-    private static final long PANEL_OPEN_DURATION_MS = 240L;
-    private static final long PANEL_CLOSE_DURATION_MS = 200L;
+    private static final long PANEL_OPEN_DURATION_MS = KeyboardMotionUtil.DURATION_PANEL_ENTER_MS;
+    private static final long PANEL_CLOSE_DURATION_MS = KeyboardMotionUtil.DURATION_PANEL_EXIT_MS;
 
     @SuppressLint("StaticFieldLeak") // this is a keyboard, we want to keep it alive in background
     private static final KeyboardSwitcher sInstance = new KeyboardSwitcher();
@@ -238,8 +253,11 @@ public final class KeyboardSwitcher {
         exitEmojiSearchMode(false);
         cancelPanelAnimator(mEmojiPalettesView);
         cancelPanelAnimator(mClipboardHistoryView);
+        dismissExternalInlineBarIfAny();
         dismissOverflowToolsPanelImmediate();
         dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
+        dismissModesBar();
         dismissResizeOverlay();
         if (mKeyboardView != null) {
             mKeyboardView.onHideWindow();
@@ -332,6 +350,7 @@ public final class KeyboardSwitcher {
         }
         dismissOverflowToolsPanelImmediate();
         dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
         updateOneHandedStripAlignment(settingsValues);
         applyDockedBottomOffset(settingsValues);
         applySizePreviewLiftState();
@@ -388,21 +407,32 @@ public final class KeyboardSwitcher {
             lp.gravity = targetGravity;
             mStripContainer.setLayoutParams(lp);
         }
-        if (mStripRow != null) {
-            final ViewGroup.LayoutParams stripRowLp = mStripRow.getLayoutParams();
-            if (stripRowLp != null) {
-                final Resources res = mStripRow.getResources();
-                final int desiredHeight = settingsValues.isCompactWidthMode()
-                        ? Math.round(36f * res.getDisplayMetrics().density)
-                        : res.getDimensionPixelSize(R.dimen.config_suggestions_strip_height);
-                if (stripRowLp.height != desiredHeight) {
-                    stripRowLp.height = desiredHeight;
-                    mStripRow.setLayoutParams(stripRowLp);
-                }
-            }
-        }
         if (mSuggestionStripView != null) {
             mSuggestionStripView.applyProportionalSizing();
+        }
+        updateStripRowHeight();
+    }
+
+    public void updateStripRowHeight() {
+        if (mStripRow == null) return;
+        final ViewGroup.LayoutParams stripRowLp = mStripRow.getLayoutParams();
+        if (stripRowLp == null) return;
+        final SettingsValues sv = Settings.getValues();
+        final Resources res = mStripRow.getResources();
+        final int singleRowHeight = (sv != null && sv.isCompactWidthMode())
+                ? Math.round(36f * res.getDisplayMetrics().density)
+                : res.getDimensionPixelSize(R.dimen.config_suggestions_strip_height);
+        final boolean showingMainStrip = mSuggestionStripView != null
+                && mSuggestionStripView.getVisibility() == View.VISIBLE;
+        final int desiredHeight = showingMainStrip
+                ? mSuggestionStripView.getDesiredStripHeightPx()
+                : singleRowHeight;
+        if (stripRowLp.height != desiredHeight) {
+            stripRowLp.height = desiredHeight;
+            mStripRow.setLayoutParams(stripRowLp);
+            if (mLatinIME != null) {
+                mLatinIME.requestInsetsRecompute();
+            }
         }
     }
 
@@ -722,7 +752,9 @@ public final class KeyboardSwitcher {
     public KeyboardSwitchState getKeyboardSwitchState() {
         boolean hidden = !isShowingEmojiPalettes() && !isShowingClipboardHistory()
                 && !isShowingOverflowToolsPanel() && !mIsOverflowToolsClosing
-                && !isShowingAiPolishPanel() && !mIsAiPolishClosing && !isShowingResizeOverlay()
+                && !isShowingAiPolishPanel() && !mIsAiPolishClosing
+                && !isShowingLayoutsPanel() && !mIsLayoutsPanelClosing
+                && !isShowingResizeOverlay()
                 && (mKeyboardLayoutSet == null
                 || mKeyboardView == null
                 || !mKeyboardView.isShown());
@@ -769,7 +801,8 @@ public final class KeyboardSwitcher {
     }
 
     public void updateShiftState(final int autoCapsFlags, @Nullable final RecapitalizeMode recapitalizeMode) {
-        if (isShowingOverflowToolsPanel() || isShowingAiPolishPanel() || isShowingEmojiPalettes() || isShowingClipboardHistory()) {
+        if (isShowingOverflowToolsPanel() || isShowingAiPolishPanel() || isShowingLayoutsPanel()
+                || isShowingEmojiPalettes() || isShowingClipboardHistory()) {
             return;
         }
         if (SwitchActions.DEBUG_ACTION) {
@@ -1031,6 +1064,12 @@ public final class KeyboardSwitcher {
         if (mAiPolishPanelView != null && mAiPolishPanelView.getVisibility() == View.VISIBLE) {
             mAiPolishPanelView.refreshThemeColors();
         }
+        if (mLayoutsPanelView != null && mLayoutsPanelView.getVisibility() == View.VISIBLE) {
+            mLayoutsPanelView.refreshLayouts();
+        }
+        if (mModesBarView != null && mIsModesBarShowing) {
+            mModesBarView.refreshState(getActiveKeyboardDisplayMode());
+        }
         if (mEmojiPalettesView != null && mEmojiPalettesView.getVisibility() == View.VISIBLE) {
             mEmojiPalettesView.refreshThemeColors();
         }
@@ -1168,7 +1207,10 @@ public final class KeyboardSwitcher {
             return false;
         }
         final boolean effectivelyActive = mKeyboardView.isShown()
-                || ((isShowingOverflowToolsPanel() || mIsOverflowToolsClosing || isShowingAiPolishPanel() || mIsAiPolishClosing || isShowingResizeOverlay())
+                || ((isShowingOverflowToolsPanel() || mIsOverflowToolsClosing
+                    || isShowingAiPolishPanel() || mIsAiPolishClosing
+                    || isShowingLayoutsPanel() || mIsLayoutsPanelClosing
+                    || isShowingResizeOverlay())
                     && (mMainKeyboardFrame == null || mMainKeyboardFrame.getVisibility() == View.VISIBLE)
                     && !isShowingEmojiPalettes()
                     && !isShowingClipboardHistory());
@@ -1212,10 +1254,252 @@ public final class KeyboardSwitcher {
                 && !mIsAiPolishClosing;
     }
 
+    public void setOnDismissExternalInlineBar(@Nullable final Runnable callback) {
+        mOnDismissExternalInlineBar = callback;
+    }
+
+    private void dismissExternalInlineBarIfAny() {
+        if (mOnDismissExternalInlineBar != null) {
+            mOnDismissExternalInlineBar.run();
+        }
+    }
+
+    @NonNull
+    public KeyboardDisplayMode getActiveKeyboardDisplayMode() {
+        final SettingsValues sv = Settings.getValues();
+        if (sv == null) return KeyboardDisplayMode.FULL;
+        if (sv.mIsFloatingKeyboard) return KeyboardDisplayMode.FLOAT;
+        if (sv.mOneHandedModeEnabled) return KeyboardDisplayMode.ONE_HAND;
+        if (sv.mIsThumbModeEnabled || sv.mIsSplitKeyboardEnabled) return KeyboardDisplayMode.THUMB;
+        return KeyboardDisplayMode.FULL;
+    }
+
+    public boolean isShowingModesBar() {
+        return mIsModesBarShowing;
+    }
+
+    public void showModesBar() {
+        if (mSuggestionStripView == null) return;
+        if (mIsModesBarShowing) {
+            dismissModesBar();
+            return;
+        }
+        dismissExternalInlineBarIfAny();
+        dismissOverflowToolsPanelImmediate();
+        dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
+        dismissResizeOverlay();
+        exitEmojiSearchMode(false);
+        final Context ctx = mThemeContext != null ? mThemeContext : mSuggestionStripView.getContext();
+        if (mModesBarView == null) {
+            mModesBarView = new KeyboardModesBarView(ctx);
+            mModesBarView.setOnCloseRequested(() -> {
+                dismissModesBar();
+                return Unit.INSTANCE;
+            });
+            mModesBarView.setOnModeSelected(mode -> {
+                activateKeyboardMode(mode);
+                return Unit.INSTANCE;
+            });
+            mModesBarView.setOnResizeRequested(() -> {
+                dismissModesBar();
+                showResizeOverlay();
+                return Unit.INSTANCE;
+            });
+        }
+        mModesBarView.refreshState(getActiveKeyboardDisplayMode());
+        mIsModesBarShowing = true;
+        mSuggestionStripView.setInlineRow1BarView(mModesBarView, false);
+        updateStripRowHeight();
+    }
+
+    public void dismissModesBar() {
+        if (!mIsModesBarShowing) return;
+        mIsModesBarShowing = false;
+        if (mSuggestionStripView != null && mModesBarView != null) {
+            if (mSuggestionStripView.isInlineRow1BarActive()) {
+                mSuggestionStripView.setInlineRow1BarView(null, false);
+            }
+        }
+        updateStripRowHeight();
+    }
+
+    public void activateKeyboardMode(@NonNull final KeyboardDisplayMode mode) {
+        final Context ctx = mThemeContext != null ? mThemeContext : mLatinIME;
+        if (ctx == null) return;
+        mSuppressNextPanelCloseAnimation = true;
+        dismissOverflowToolsPanelImmediate();
+        dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
+        dismissResizeOverlay();
+        exitEmojiSearchMode(false);
+
+        final Settings settings = Settings.getInstance();
+        final SettingsValues current = settings.getCurrent();
+        final SharedPreferences prefs = KtxKt.prefs(ctx);
+        final boolean landscape = mCurrentOrientation == Configuration.ORIENTATION_LANDSCAPE;
+        final boolean folded = FoldableUtils.INSTANCE.isFolded();
+
+        switch (mode) {
+            case FULL -> {
+                SettingsKt.setFullFloatKeyboardEnabled(ctx, false);
+                SettingsKt.setFloatingKeyboardEnabled(ctx, false);
+                settings.writeOneHandedModeEnabled(false);
+                prefs.edit().putBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, false).apply();
+                if (ResourceUtils.isSplitLayoutSupported(ctx)) {
+                    settings.writeSplitKeyboardEnabled(false, landscape, folded);
+                }
+            }
+            case ONE_HAND -> {
+                SettingsKt.setFullFloatKeyboardEnabled(ctx, false);
+                SettingsKt.setFloatingKeyboardEnabled(ctx, false);
+                prefs.edit().putBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, false).apply();
+                if (ResourceUtils.isSplitLayoutSupported(ctx)) {
+                    settings.writeSplitKeyboardEnabled(false, landscape, folded);
+                }
+                settings.writeOneHandedModeEnabled(true);
+            }
+            case FLOAT -> {
+                settings.writeOneHandedModeEnabled(false);
+                prefs.edit().putBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, false).apply();
+                SettingsKt.setFullFloatKeyboardEnabled(ctx, false);
+                SettingsKt.setFloatingKeyboardEnabled(ctx, true);
+            }
+            case THUMB -> {
+                SettingsKt.setFullFloatKeyboardEnabled(ctx, false);
+                SettingsKt.setFloatingKeyboardEnabled(ctx, false);
+                settings.writeOneHandedModeEnabled(false);
+                prefs.edit().putBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, true).apply();
+            }
+        }
+
+        if (current != null) {
+            settings.loadSettings(ctx, current.mLocale, current.mInputAttributes);
+        } else {
+            settings.loadSettings(ctx);
+        }
+        final SettingsValues updated = settings.getCurrent();
+        if (mKeyboardViewWrapper != null && updated != null) {
+            mKeyboardViewWrapper.setOneHandedModeEnabled(updated.mOneHandedModeEnabled && !updated.mIsFloatingKeyboard);
+            mKeyboardViewWrapper.setOneHandedGravity(updated.mOneHandedModeGravity);
+        }
+        if (mCurrentInputView != null) {
+            if (mode == KeyboardDisplayMode.FLOAT) {
+                FloatingKeyboardUtils.setFloating(mCurrentInputView);
+            } else {
+                FloatingKeyboardUtils.disableFloating(mCurrentInputView);
+            }
+        }
+        setBackgroundGatheringIndicatorPosition();
+        reloadKeyboard();
+        if (updated != null && mKeyboardView != null) {
+            mSuppressNextPanelCloseAnimation = true;
+            setMainKeyboardFrame(updated, KeyboardSwitchState.OTHER);
+        }
+        if (mModesBarView != null && mIsModesBarShowing) {
+            mModesBarView.refreshState(getActiveKeyboardDisplayMode());
+        }
+    }
+
+    public boolean isShowingLayoutsPanel() {
+        return mLayoutsPanelView != null
+                && mLayoutsPanelView.getVisibility() == View.VISIBLE
+                && !mIsLayoutsPanelClosing;
+    }
+
+    public void showLayoutsPanel() {
+        if (mLayoutsPanelView == null) return;
+        if (isShowingLayoutsPanel()) {
+            dismissLayoutsPanel();
+            return;
+        }
+        mIsLayoutsPanelClosing = false;
+        dismissExternalInlineBarIfAny();
+        dismissModesBar();
+        dismissOverflowToolsPanelImmediate();
+        dismissAiPolishPanelImmediate();
+        dismissResizeOverlay();
+        exitEmojiSearchMode(false);
+        if (mEmojiPalettesView != null) {
+            cancelPanelAnimator(mEmojiPalettesView);
+            if (mEmojiPalettesView.getVisibility() != View.GONE) {
+                mEmojiPalettesView.setVisibility(View.GONE);
+                mEmojiPalettesView.stopEmojiPalettes();
+            }
+        }
+        if (mEmojiTabStripView != null) {
+            mEmojiTabStripView.setVisibility(View.GONE);
+        }
+        if (mClipboardHistoryView != null) {
+            cancelPanelAnimator(mClipboardHistoryView);
+            if (mClipboardHistoryView.getVisibility() != View.GONE) {
+                mClipboardHistoryView.setVisibility(View.GONE);
+                mClipboardHistoryView.stopClipboardHistory();
+            }
+        }
+        if (mClipboardStripScrollView != null) {
+            mClipboardStripScrollView.setVisibility(View.GONE);
+        }
+        if (mMainKeyboardFrame != null) {
+            mMainKeyboardFrame.setVisibility(View.VISIBLE);
+        }
+        if (mSuggestionStripView != null) {
+            final int stripVisibility = (mLatinIME == null || mLatinIME.hasSuggestionStripView())
+                    ? View.VISIBLE : View.GONE;
+            mSuggestionStripView.setVisibility(stripVisibility);
+            if (mStripContainer != null) {
+                mStripContainer.setVisibility(stripVisibility);
+            }
+            mSuggestionStripView.setToolsPanelOpen(false);
+        }
+        if (mKeyboardView != null) {
+            mKeyboardView.closing();
+            mKeyboardView.setVisibility(View.INVISIBLE);
+        }
+        mLayoutsPanelView.refreshLayouts();
+        mLayoutsPanelView.bringToFront();
+        animatePanelIn(mLayoutsPanelView);
+        if (mKeyboardViewWrapper != null) {
+            mKeyboardViewWrapper.requestLayout();
+        }
+    }
+
+    public void dismissLayoutsPanel() {
+        if (mLayoutsPanelView == null || mLayoutsPanelView.getVisibility() == View.GONE) {
+            mIsLayoutsPanelClosing = false;
+            restoreMainKeyboardVisibilityIfAppropriate();
+            return;
+        }
+        if (mSuppressNextPanelCloseAnimation || !arePanelAnimationsEnabled(mLayoutsPanelView.getContext())) {
+            mSuppressNextPanelCloseAnimation = false;
+            dismissLayoutsPanelImmediate();
+            return;
+        }
+        mIsLayoutsPanelClosing = true;
+        animatePanelOut(mLayoutsPanelView, () -> {
+            mIsLayoutsPanelClosing = false;
+            restoreMainKeyboardVisibilityIfAppropriate();
+        });
+    }
+
+    public void dismissLayoutsPanelImmediate() {
+        mIsLayoutsPanelClosing = false;
+        if (mLayoutsPanelView != null) {
+            cancelPanelAnimator(mLayoutsPanelView);
+            if (mLayoutsPanelView.getVisibility() != View.GONE) {
+                mLayoutsPanelView.setVisibility(View.GONE);
+            }
+        }
+        restoreMainKeyboardVisibilityIfAppropriate();
+    }
+
     public void showAiPolishPanel() {
         if (mAiPolishPanelView == null) return;
         mIsAiPolishClosing = false;
+        dismissExternalInlineBarIfAny();
+        dismissModesBar();
         dismissOverflowToolsPanelImmediate();
+        dismissLayoutsPanelImmediate();
         if (mEmojiPalettesView != null) {
             cancelPanelAnimator(mEmojiPalettesView);
             if (mEmojiPalettesView.getVisibility() != View.GONE) {
@@ -1309,11 +1593,17 @@ public final class KeyboardSwitcher {
     public void showResizeOverlay() {
         if (mResizeOverlayView == null) return;
         mSuppressNextPanelCloseAnimation = true;
+        dismissExternalInlineBarIfAny();
+        dismissModesBar();
         dismissOverflowToolsPanelImmediate();
         dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
         exitEmojiSearchMode(false);
         if (mKeyboardView != null) {
             mKeyboardView.closing();
+        }
+        if (mKeyboardViewWrapper != null) {
+            mKeyboardViewWrapper.setResizeOverlayActive(true);
         }
         mResizeOverlayView.refreshVisualState();
         mResizeOverlayView.setVisibility(View.VISIBLE);
@@ -1339,6 +1629,9 @@ public final class KeyboardSwitcher {
         if (wasVisible) {
             mResizeOverlayView.clearFocus();
             mResizeOverlayView.setVisibility(View.GONE);
+        }
+        if (mKeyboardViewWrapper != null) {
+            mKeyboardViewWrapper.setResizeOverlayActive(false);
         }
         if (mStripRow != null && mStripRow.getVisibility() != View.VISIBLE) {
             mStripRow.setVisibility(View.VISIBLE);
@@ -1378,7 +1671,8 @@ public final class KeyboardSwitcher {
                 && mMainKeyboardFrame != null
                 && mMainKeyboardFrame.getVisibility() != View.VISIBLE;
         if (!hardwareSuppressed && !isShowingEmojiPalettes() && !isShowingClipboardHistory()
-                && !isShowingAiPolishPanel() && !mIsAiPolishClosing) {
+                && !isShowingAiPolishPanel() && !mIsAiPolishClosing
+                && !isShowingLayoutsPanel() && !mIsLayoutsPanelClosing) {
             mKeyboardView.setVisibility(View.VISIBLE);
         }
     }
@@ -1503,7 +1797,10 @@ public final class KeyboardSwitcher {
                 mStripContainer.setVisibility(stripVisibility);
             }
         }
+        dismissExternalInlineBarIfAny();
+        dismissModesBar();
         dismissAiPolishPanelImmediate();
+        dismissLayoutsPanelImmediate();
         dismissResizeOverlay();
         exitEmojiSearchMode(false);
         if (mKeyboardView != null) {
@@ -1562,14 +1859,7 @@ public final class KeyboardSwitcher {
     }
 
     private boolean arePanelAnimationsEnabled(@NonNull Context context) {
-        try {
-            return android.provider.Settings.Global.getFloat(
-                    context.getContentResolver(),
-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                    1.0f) != 0.0f;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return KeyboardMotionUtil.INSTANCE.areAnimationsEnabled(context);
     }
 
     private void animatePanelIn(@Nullable View view) {
@@ -1584,7 +1874,7 @@ public final class KeyboardSwitcher {
             view.setScaleY(1f);
             return;
         }
-        final float slidePx = 20f * view.getResources().getDisplayMetrics().density;
+        final float slidePx = KeyboardMotionUtil.PANEL_GLIDE_DP * view.getResources().getDisplayMetrics().density;
         view.setAlpha(0f);
         view.setTranslationY(slidePx);
         view.setScaleX(0.98f);
@@ -1595,7 +1885,7 @@ public final class KeyboardSwitcher {
                 .scaleX(1f)
                 .scaleY(1f)
                 .setDuration(PANEL_OPEN_DURATION_MS)
-                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
+                .setInterpolator(KeyboardMotionUtil.INSTANCE.getENTER_INTERPOLATOR())
                 .withEndAction(() -> {
                     view.setAlpha(1f);
                     view.setTranslationY(0f);
@@ -1617,14 +1907,14 @@ public final class KeyboardSwitcher {
             if (onHidden != null) onHidden.run();
             return;
         }
-        final float slidePx = 16f * view.getResources().getDisplayMetrics().density;
+        final float slidePx = KeyboardMotionUtil.PANEL_GLIDE_DP * view.getResources().getDisplayMetrics().density;
         view.animate()
                 .alpha(0f)
                 .translationY(slidePx)
                 .scaleX(0.98f)
                 .scaleY(0.98f)
                 .setDuration(PANEL_CLOSE_DURATION_MS)
-                .setInterpolator(ONE_UI_DECELERATE_INTERPOLATOR)
+                .setInterpolator(KeyboardMotionUtil.INSTANCE.getEXIT_INTERPOLATOR())
                 .withEndAction(() -> {
                     view.setAlpha(1f);
                     view.setTranslationY(0f);
@@ -1739,6 +2029,18 @@ public final class KeyboardSwitcher {
         if (mAiPolishPanelView != null) {
             mAiPolishPanelView.setVisibility(View.GONE);
         }
+        mLayoutsPanelView = mCurrentInputView.findViewById(R.id.kb_layouts_panel_view);
+        if (mLayoutsPanelView != null) {
+            mLayoutsPanelView.setVisibility(View.GONE);
+            mLayoutsPanelView.setOnDismissRequested(() -> {
+                dismissLayoutsPanel();
+                return Unit.INSTANCE;
+            });
+            mLayoutsPanelView.setOnLayoutSelected(layoutName -> Unit.INSTANCE);
+            mLayoutsPanelView.setOnLanguageSelected(tag -> Unit.INSTANCE);
+        }
+        mModesBarView = null;
+        mIsModesBarShowing = false;
         mResizeOverlayView = mCurrentInputView.findViewById(R.id.kb_resize_overlay_view);
         if (mResizeOverlayView != null) {
             mResizeOverlayView.setVisibility(View.GONE);
@@ -1773,6 +2075,12 @@ public final class KeyboardSwitcher {
         mClipboardStripView = mCurrentInputView.findViewById(R.id.clipboard_strip);
         mClipboardStripScrollView = mCurrentInputView.findViewById(R.id.clipboard_strip_scroll_view);
         mSuggestionStripView = mCurrentInputView.findViewById(R.id.suggestion_strip_view);
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setOnStripHeightChanged(() -> {
+                updateStripRowHeight();
+                return Unit.INSTANCE;
+            });
+        }
         mStripRow = mCurrentInputView.findViewById(R.id.kb_strip_row);
         mOneHandedRailTopCap = mCurrentInputView.findViewById(R.id.kb_one_handed_rail_top_cap);
         mDockedBottomSpacer = mCurrentInputView.findViewById(R.id.kb_docked_bottom_spacer);
@@ -1885,8 +2193,11 @@ public final class KeyboardSwitcher {
             }
             cancelPanelAnimator(mEmojiPalettesView);
             cancelPanelAnimator(mClipboardHistoryView);
+            dismissExternalInlineBarIfAny();
+            dismissModesBar();
             dismissOverflowToolsPanelImmediate();
             dismissAiPolishPanelImmediate();
+            dismissLayoutsPanelImmediate();
             dismissResizeOverlay();
             exitEmojiSearchMode(false);
             mMainKeyboardFrame.setVisibility(View.VISIBLE);
@@ -1919,8 +2230,11 @@ public final class KeyboardSwitcher {
             }
             cancelPanelAnimator(mEmojiPalettesView);
             cancelPanelAnimator(mClipboardHistoryView);
+            dismissExternalInlineBarIfAny();
+            dismissModesBar();
             dismissOverflowToolsPanelImmediate();
             dismissAiPolishPanelImmediate();
+            dismissLayoutsPanelImmediate();
             dismissResizeOverlay();
             exitEmojiSearchMode(false);
             mMainKeyboardFrame.setVisibility(View.VISIBLE);

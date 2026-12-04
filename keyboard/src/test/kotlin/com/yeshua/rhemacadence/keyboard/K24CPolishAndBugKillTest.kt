@@ -239,7 +239,8 @@ class K24CPolishAndBugKillTest {
     fun `ToolbarDragSwapHelper maps tool ids, swaps slots, and removes items cleanly`() {
         assertEquals(ToolbarKey.CLIPBOARD, ToolbarDragSwapHelper.toolbarKeyForToolId("clipboard"))
         assertEquals(ToolbarKey.UNDO, ToolbarDragSwapHelper.toolbarKeyForToolId("undo"))
-        assertNull(ToolbarDragSwapHelper.toolbarKeyForToolId("keyboard_size"))
+        assertEquals(ToolbarKey.RESIZE, ToolbarDragSwapHelper.toolbarKeyForToolId("keyboard_size"))
+        assertNull(ToolbarDragSwapHelper.toolbarKeyForToolId("full_float"))
 
         val swapped = ToolbarDragSwapHelper.swapOrAppendToToolbar(
             currentKeys = listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE),

@@ -100,4 +100,43 @@
     <item name="kb_voice_use_batch_btn" type="id" />
     <item name="kb_voice_undo_raw_btn" type="id" />
     <item name="kb_voice_close_btn" type="id" />
+    <item name="kb_voice_locale_pill" type="id" />
+    <item name="kb_strip_vertical_host" type="id" />
+    <item name="kb_dual_row1_container" type="id" />
+    <item name="kb_dual_row1_toolbar_row" type="id" />
+    <item name="kb_dual_row1_voice_slot" type="id" />
+    <item name="kb_dual_row1_inline_bar_slot" type="id" />
+    <item name="kb_dual_row_divider" type="id" />
+    <item name="kb_toolbar_collapse_btn" type="id" />
+    <item name="kb_overflow_minimal_container" type="id" />
+    <item name="kb_overflow_reorder_btn" type="id" />
+    <item name="kb_overflow_minimal_scroll" type="id" />
+    <item name="kb_overflow_reorder_container" type="id" />
+    <item name="kb_reorder_back_btn" type="id" />
+    <item name="kb_reorder_done_btn" type="id" />
+    <item name="kb_reorder_pinned_row" type="id" />
+    <item name="kb_reorder_drawer_scroll" type="id" />
+    <item name="kb_modes_bar" type="id" />
+    <item name="kb_modes_back_btn" type="id" />
+    <item name="kb_modes_full_btn" type="id" />
+    <item name="kb_modes_one_hand_btn" type="id" />
+    <item name="kb_modes_float_btn" type="id" />
+    <item name="kb_modes_thumb_btn" type="id" />
+    <item name="kb_modes_resize_btn" type="id" />
+    <item name="kb_layouts_panel_view" type="id" />
+    <item name="kb_layouts_back_btn" type="id" />
+    <item name="kb_layouts_add_btn" type="id" />
+    <item name="kb_layouts_cards_row" type="id" />
+    <item name="kb_layouts_lang_tabs" type="id" />
+    <item name="kb_translate_bar" type="id" />
+    <item name="kb_translate_source_btn" type="id" />
+    <item name="kb_translate_swap_btn" type="id" />
+    <item name="kb_translate_target_btn" type="id" />
+    <item name="kb_translate_lang_picker_scroll" type="id" />
+    <item name="kb_translate_lang_picker_row" type="id" />
+    <item name="kb_translate_close_btn" type="id" />
+    <item name="kb_translate_pill_text" type="id" />
+    <item name="kb_translate_action_btn" type="id" />
+    <item name="kb_clipboard_normal_content" type="id" />
+    <item name="kb_clipboard_undo_card" type="id" />
 </resources>

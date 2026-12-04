@@ -51,6 +51,13 @@ object ToolbarDragSwapHelper {
         "clipboard" -> ToolbarKey.CLIPBOARD
         "voice" -> ToolbarKey.VOICE
         "bubble" -> ToolbarKey.BUBBLE
+        "translate" -> ToolbarKey.TRANSLATE
+        "modes" -> ToolbarKey.MODES
+        "layouts" -> ToolbarKey.LAYOUTS
+        "themes" -> ToolbarKey.THEMES
+        "languages" -> ToolbarKey.LANGUAGES
+        "keyboard_size" -> ToolbarKey.RESIZE
+        "incognito" -> ToolbarKey.INCOGNITO
         else -> null
     }
 
@@ -68,6 +75,13 @@ object ToolbarDragSwapHelper {
         ToolbarKey.CLIPBOARD -> "clipboard"
         ToolbarKey.VOICE -> "voice"
         ToolbarKey.BUBBLE -> "bubble"
+        ToolbarKey.TRANSLATE -> "translate"
+        ToolbarKey.MODES -> "modes"
+        ToolbarKey.LAYOUTS -> "layouts"
+        ToolbarKey.THEMES -> "themes"
+        ToolbarKey.LANGUAGES -> "languages"
+        ToolbarKey.RESIZE -> "keyboard_size"
+        ToolbarKey.INCOGNITO -> "incognito"
         else -> null
     }
 
@@ -75,11 +89,13 @@ object ToolbarDragSwapHelper {
         currentKeys: List<ToolbarKey>,
         draggedKey: ToolbarKey,
         targetSlotIndex: Int = -1,
+        maxIcons: Int = MAX_TOOLBAR_ICONS,
     ): ToolbarSwapResult {
+        val cap = maxIcons.coerceAtLeast(1)
         val sanitized = currentKeys
             .filterNot { it == ToolbarKey.MORE_TOOLS }
             .distinct()
-            .take(MAX_TOOLBAR_ICONS)
+            .take(cap)
             .toMutableList()
         if (draggedKey == ToolbarKey.MORE_TOOLS) {
             return ToolbarSwapResult(sanitized, null)
@@ -91,21 +107,21 @@ object ToolbarDragSwapHelper {
                 sanitized[targetSlotIndex] = draggedKey
                 sanitized[existingIndex] = displaced
             }
-            return ToolbarSwapResult(sanitized.take(MAX_TOOLBAR_ICONS), null)
+            return ToolbarSwapResult(sanitized.take(cap), null)
         }
         if (targetSlotIndex in sanitized.indices) {
             val displaced = sanitized[targetSlotIndex]
             sanitized[targetSlotIndex] = draggedKey
-            return ToolbarSwapResult(sanitized.take(MAX_TOOLBAR_ICONS), displaced)
+            return ToolbarSwapResult(sanitized.take(cap), displaced)
         }
-        if (sanitized.size < MAX_TOOLBAR_ICONS) {
+        if (sanitized.size < cap) {
             sanitized.add(draggedKey)
-            return ToolbarSwapResult(sanitized.take(MAX_TOOLBAR_ICONS), null)
+            return ToolbarSwapResult(sanitized.take(cap), null)
         }
         if (sanitized.isNotEmpty()) {
             val displaced = sanitized[sanitized.lastIndex]
             sanitized[sanitized.lastIndex] = draggedKey
-            return ToolbarSwapResult(sanitized.take(MAX_TOOLBAR_ICONS), displaced)
+            return ToolbarSwapResult(sanitized.take(cap), displaced)
         }
         return ToolbarSwapResult(listOf(draggedKey), null)
     }
@@ -114,18 +130,21 @@ object ToolbarDragSwapHelper {
         currentKeys: List<ToolbarKey>,
         draggedKey: ToolbarKey,
         targetSlotIndex: Int = -1,
+        maxIcons: Int = MAX_TOOLBAR_ICONS,
     ): List<ToolbarKey> =
-        swapOrReplaceWithDisplaced(currentKeys, draggedKey, targetSlotIndex).updatedKeys
+        swapOrReplaceWithDisplaced(currentKeys, draggedKey, targetSlotIndex, maxIcons).updatedKeys
 
     fun reorderToolbarKey(
         currentKeys: List<ToolbarKey>,
         draggedKey: ToolbarKey,
         targetSlotIndex: Int,
+        maxIcons: Int = MAX_TOOLBAR_ICONS,
     ): List<ToolbarKey> {
+        val cap = maxIcons.coerceAtLeast(1)
         val sanitized = currentKeys
             .filterNot { it == ToolbarKey.MORE_TOOLS }
             .distinct()
-            .take(MAX_TOOLBAR_ICONS)
+            .take(cap)
             .toMutableList()
         if (draggedKey == ToolbarKey.MORE_TOOLS) return sanitized
         val fromIndex = sanitized.indexOf(draggedKey)
@@ -134,7 +153,7 @@ object ToolbarDragSwapHelper {
         if (clampedTarget == fromIndex) return sanitized
         sanitized.removeAt(fromIndex)
         sanitized.add(clampedTarget, draggedKey)
-        return sanitized.take(MAX_TOOLBAR_ICONS)
+        return sanitized.take(cap)
     }
 
     fun removeFromToolbar(

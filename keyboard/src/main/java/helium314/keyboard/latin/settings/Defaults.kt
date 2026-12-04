@@ -93,6 +93,17 @@ object Defaults {
     const val PREF_LANGUAGE_SWITCH_KEY = "internal"
     const val PREF_SHOW_EMOJI_KEY = false
     const val PREF_SHOW_DPAD_KEY = true
+    const val PREF_DUAL_ROW_TOP_BAR = false
+    const val PREF_MINIMAL_HAIRLINE_DRAWER = false
+    const val PREF_SPACEBAR_BRAND_LABEL = false
+    const val PREF_COMMA_MIC_LONG_PRESS = true
+    const val PREF_EMOJI_ON_ENTER_KEY = false
+    const val PREF_THUMB_SPLIT_ENABLED = false
+    const val PREF_ONE_HAND_HEIGHT_SCALE = 1.0f
+    const val PREF_ONE_HAND_WIDTH_SCALE = 0.75f
+    const val PREF_ONE_HAND_BOTTOM_OFFSET_DP = 0
+    const val PREF_THUMB_HEIGHT_SCALE = 1.0f
+    const val PREF_THUMB_BOTTOM_OFFSET_DP = 0
     const val PREF_VARIABLE_TOOLBAR_DIRECTION = true
     const val PREF_ADDITIONAL_SUBTYPES = "de${Separators.SET}${ExtraValue.KEYBOARD_LAYOUT_SET}=MAIN:qwerty${Separators.SETS}" +
             "fr${Separators.SET}${ExtraValue.KEYBOARD_LAYOUT_SET}=MAIN:qwertz${Separators.SETS}" +

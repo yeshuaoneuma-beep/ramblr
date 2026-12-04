@@ -108,6 +108,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_SHOW_LANGUAGE_SWITCH_KEY = "show_language_switch_key";
     public static final String PREF_LANGUAGE_SWITCH_KEY = "language_switch_key";
     public static final String PREF_SHOW_EMOJI_KEY = "show_emoji_key";
+    public static final String PREF_DEDICATED_EMOJI_KEY = PREF_SHOW_EMOJI_KEY;
+    public static final String PREF_EMOJI_ON_ENTER_KEY = "rhema_kb_emoji_on_enter_key";
+    public static final String PREF_DUAL_ROW_TOP_BAR = "rhema_kb_dual_row_top_bar";
+    public static final String PREF_MINIMAL_HAIRLINE_DRAWER = "rhema_kb_minimal_hairline_drawer";
+    public static final String PREF_SPACEBAR_BRAND_LABEL = "rhema_kb_spacebar_brand_label";
+    public static final String PREF_COMMA_MIC_LONG_PRESS = "rhema_kb_comma_mic_long_press";
+    public static final String PREF_THUMB_SPLIT_ENABLED = "rhema_kb_thumb_split_enabled";
     public static final String PREF_SHOW_DPAD_KEY = "show_dpad_key";
    public static final String PREF_VARIABLE_TOOLBAR_DIRECTION = "var_toolbar_direction";
     public static final String PREF_ADDITIONAL_SUBTYPES = "additional_subtypes";
@@ -131,6 +138,11 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_FULL_FLOAT_POS_X_PREFIX = "full_float_pos_x";
     public static final String PREF_FULL_FLOAT_POS_Y_PREFIX = "full_float_pos_y";
     public static final String PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX = "kb_docked_bottom_offset_dp";
+    public static final String PREF_ONE_HAND_HEIGHT_SCALE_PREFIX = "kb_one_hand_height_scale";
+    public static final String PREF_ONE_HAND_WIDTH_SCALE_PREFIX = "kb_one_hand_width_scale";
+    public static final String PREF_ONE_HAND_BOTTOM_OFFSET_DP_PREFIX = "kb_one_hand_bottom_offset_dp";
+    public static final String PREF_THUMB_HEIGHT_SCALE_PREFIX = "kb_thumb_height_scale";
+    public static final String PREF_THUMB_BOTTOM_OFFSET_DP_PREFIX = "kb_thumb_bottom_offset_dp";
     public static final String PREF_FONT_SCALE = "font_scale";
     public static final String PREF_HINT_FONT_SCALE = "hint_font_scale";
     public static final String PREF_EMOJI_FONT_SCALE = "emoji_font_scale";
@@ -299,7 +311,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
                 || key.startsWith(PREF_FLOATING_WIDTH_PREFIX)
                 || key.startsWith(PREF_FULL_FLOAT_WIDTH_PREFIX)
                 || key.startsWith(PREF_FLOATING_HEIGHT_PREFIX)
-                || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX);
+                || key.startsWith(PREF_DOCKED_BOTTOM_OFFSET_DP_PREFIX)
+                || key.startsWith(PREF_ONE_HAND_HEIGHT_SCALE_PREFIX)
+                || key.startsWith(PREF_ONE_HAND_WIDTH_SCALE_PREFIX)
+                || key.startsWith(PREF_ONE_HAND_BOTTOM_OFFSET_DP_PREFIX)
+                || key.startsWith(PREF_THUMB_HEIGHT_SCALE_PREFIX)
+                || key.startsWith(PREF_THUMB_BOTTOM_OFFSET_DP_PREFIX)
+                || key.startsWith(PREF_SPLIT_SPACER_SCALE_PREFIX);
     }
 
     @Override

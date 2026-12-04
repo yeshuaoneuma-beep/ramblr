@@ -56,7 +56,7 @@ object FloatingKeyboardUtils {
         }
         val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
         val isResizeShowing = switcher?.isShowingResizeOverlay() == true
-        val stripHeight = if (isResizeShowing) 0 else getSuggestionStripHeight(view.resources)
+        val stripHeight = if (isResizeShowing) 0 else getSuggestionStripHeight(view)
         extraHeight = stripHeight + getFloatingHandleHeight(view.resources)
         val availableWidth = (windowFrame.right - windowFrame.left).coerceAtLeast(sv.mFloatingWidth)
         val availableHeight = (windowFrame.bottom - windowFrame.top).coerceAtLeast(extraHeight.toInt() + sv.mFloatingHeight)
@@ -167,9 +167,14 @@ object FloatingKeyboardUtils {
         return oneUi != null && oneUi.effectiveSurfaceGlassAlphaPercent == 0
     }
 
-    private fun getSuggestionStripHeight(resources: Resources): Int =
-        if (Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN) 0
-        else resources.getDimension(R.dimen.config_suggestions_strip_height).toInt()
+    private fun getSuggestionStripHeight(rootView: View): Int {
+        if (Settings.getValues()?.mToolbarMode == ToolbarMode.HIDDEN) return 0
+        val strip = rootView.findViewById<helium314.keyboard.latin.suggestions.SuggestionStripView>(R.id.suggestion_strip_view)
+        if (strip != null) {
+            return strip.getDesiredStripHeightPx()
+        }
+        return rootView.resources.getDimension(R.dimen.config_suggestions_strip_height).toInt()
+    }
 
     @JvmStatic
     fun applyFloatingCardAppearance(frame: View?, isDragging: Boolean, inDockZone: Boolean) {

@@ -42,6 +42,24 @@ interface KeyboardVoiceHost {
 }
 
 /**
+ * Pure `:keyboard` descriptor of a supported inline translation language.
+ */
+data class KeyboardTranslationLanguage(
+    val code: String,
+    val englishName: String,
+    val nativeName: String,
+)
+
+/**
+ * Pure `:keyboard` result type returned asynchronously from [RhemaKeyboardBridge.translateInlineText].
+ */
+sealed class KeyboardTranslationResult {
+    data class Success(val translatedText: String) : KeyboardTranslationResult()
+    data class Failure(val userMessage: String) : KeyboardTranslationResult()
+    data object Cancelled : KeyboardTranslationResult()
+}
+
+/**
  * Narrow one-way callback boundary from the isolated `:keyboard` IME module up to `:app`.
  *
  * `:app` registers its concrete host bridge at process startup via [RhemaKeyboardBridgeRegistry];
@@ -69,11 +87,28 @@ interface RhemaKeyboardBridge {
     fun isFloatingBubbleAvailable(): Boolean = false
     fun onToggleFloatingBubbleParked(): Boolean = false
     fun setBubbleParkedStateListener(listener: ((Boolean) -> Unit)?) = Unit
+    fun getTranslationLanguages(): List<KeyboardTranslationLanguage> = emptyList()
+    fun getInlineTranslateSourceCode(): String = "auto"
+    fun setInlineTranslateSourceCode(code: String) = Unit
+    fun getInlineTranslateTargetCode(): String = "en"
+    fun setInlineTranslateTargetCode(code: String) = Unit
+    fun isInlineTranslateAvailable(): Boolean = false
+    fun translateInlineText(
+        text: String,
+        sourceCode: String,
+        targetCode: String,
+        onResult: (KeyboardTranslationResult) -> Unit,
+    ) {
+        onResult(KeyboardTranslationResult.Failure("Translation is not configured"))
+    }
+    fun cancelInlineTranslation() = Unit
     fun onHostTrimMemory(level: Int) = Unit
     fun onHostDestroyed() = Unit
 
     companion object {
         const val SETTINGS_PAGE_CLIPBOARD = "clipboard"
+        const val SETTINGS_PAGE_THEME = "theme"
+        const val SETTINGS_PAGE_LANGUAGES = "languages"
 
         val NO_OP: RhemaKeyboardBridge = object : RhemaKeyboardBridge {
             override fun onVoiceKeyTapped() = Unit

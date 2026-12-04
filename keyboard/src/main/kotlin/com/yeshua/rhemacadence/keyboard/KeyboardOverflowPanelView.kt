@@ -44,6 +44,7 @@ import helium314.keyboard.latin.R
 import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.common.Colors
 import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.utils.MAX_MINIMAL_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.ResourceUtils
 import helium314.keyboard.latin.utils.ToolbarKey
 import java.util.Locale
@@ -198,6 +199,72 @@ object KeyboardOverflowToolsRegistry {
 
     fun getAllTools(): List<OverflowToolItem> = getDefaultTools() + extensionTools
 
+    fun getMinimalDrawerExtraTools(): List<OverflowToolItem> = listOf(
+        OverflowToolItem(
+            id = "translate",
+            labelRes = R.string.kb_overflow_tool_translate,
+            labelFallback = "Translate",
+            iconName = ToolbarKey.TRANSLATE.name.lowercase(Locale.US),
+            keyCode = KeyCode.KEYBOARD_TRANSLATE,
+        ),
+        OverflowToolItem(
+            id = "modes",
+            labelRes = R.string.kb_overflow_tool_modes,
+            labelFallback = "Modes",
+            iconName = ToolbarKey.MODES.name.lowercase(Locale.US),
+            keyCode = KeyCode.KEYBOARD_MODES,
+        ),
+        OverflowToolItem(
+            id = "layouts",
+            labelRes = R.string.kb_overflow_tool_layouts,
+            labelFallback = "Layouts",
+            iconName = ToolbarKey.LAYOUTS.name.lowercase(Locale.US),
+            keyCode = KeyCode.KEYBOARD_LAYOUTS,
+            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingLayoutsPanel() },
+        ),
+        OverflowToolItem(
+            id = "themes",
+            labelRes = R.string.kb_overflow_tool_themes,
+            labelFallback = "Themes",
+            iconName = ToolbarKey.THEMES.name.lowercase(Locale.US),
+            keyCode = KeyCode.KEYBOARD_THEMES,
+        ),
+        OverflowToolItem(
+            id = "languages",
+            labelRes = R.string.kb_overflow_tool_languages,
+            labelFallback = "Languages",
+            iconName = ToolbarKey.LANGUAGES.name.lowercase(Locale.US),
+            keyCode = KeyCode.KEYBOARD_LANGUAGES,
+        ),
+        OverflowToolItem(
+            id = "incognito",
+            labelRes = R.string.kb_overflow_tool_incognito,
+            labelFallback = "Incognito",
+            iconName = ToolbarKey.INCOGNITO.name.lowercase(Locale.US),
+            keyCode = KeyCode.TOGGLE_INCOGNITO_MODE,
+            isActiveProvider = { Settings.getValues()?.mIncognitoModeEnabled == true },
+        ),
+    )
+
+    fun getMinimalAllTools(): List<OverflowToolItem> {
+        val byId = LinkedHashMap<String, OverflowToolItem>()
+        val preferredOrder = listOf(
+            "themes", "modes", "layouts", "keyboard_size",
+            "settings", "incognito", "languages", "translate",
+            "ai_polish", "dpad", "undo", "redo",
+            "autocorrect", "bubble", "one_handed", "split",
+            "floating", "full_float",
+        )
+        val pool = (getMinimalDrawerExtraTools() + getAllTools()).associateBy { it.id }
+        for (id in preferredOrder) {
+            pool[id]?.let { byId[id] = it }
+        }
+        for ((id, item) in pool) {
+            if (id !in byId) byId[id] = item
+        }
+        return byId.values.toList()
+    }
+
     fun getToolbarOriginTools(): List<OverflowToolItem> = listOf(
         OverflowToolItem(
             id = "emoji",
@@ -224,7 +291,7 @@ object KeyboardOverflowToolsRegistry {
         ),
     )
 
-    fun getAllKnownTools(): List<OverflowToolItem> = getAllTools() + getToolbarOriginTools()
+    fun getAllKnownTools(): List<OverflowToolItem> = getMinimalAllTools() + getToolbarOriginTools()
 }
 
 /**
@@ -253,13 +320,35 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     var isToolsEditMode: Boolean = false
         private set
 
+    var isMinimalReorderMode: Boolean = false
+        private set
+
     private val normalContainer: LinearLayout
     private val headerHintView: TextView
     private val viewPager: ViewPager2
     private val pageDotsRow: LinearLayout
     private val editContainer: LinearLayout
+    private val minimalContainer: LinearLayout
+    private val reorderContainer: FrameLayout
+    private val reorderContentColumn: LinearLayout
+    private val reorderDragOverlay: FrameLayout
     private val dragHandler = Handler(Looper.getMainLooper())
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
+    // Working draft for Minimal full-panel "Customise your toolbar" 6-tile drag-and-drop editor
+    private var reorderDraftPinned: MutableList<ToolbarKey> = ArrayList()
+    private var reorderDraftDrawer: MutableList<OverflowToolItem> = ArrayList()
+    private var reorderPinnedRowRef: LinearLayout? = null
+    private var reorderDrawerScrollRef: ScrollView? = null
+    private val reorderTopTileViews: MutableList<View> = ArrayList()
+    private val reorderDrawerTileViews: MutableList<Pair<Int, View>> = ArrayList()
+    private var activeReorderGhost: View? = null
+    private var activeReorderDragFromTop: Boolean = false
+    private var activeReorderDragIndex: Int = -1
+    private var activeReorderDragKey: ToolbarKey? = null
+    private var activeReorderDragItem: OverflowToolItem? = null
+    private var activeReorderSourceView: View? = null
+    private var isReorderDragging: Boolean = false
 
     private var currentPageIndex = 0
     private var totalPages = 1
@@ -396,8 +485,51 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             )
         }
 
+        minimalContainer = LinearLayout(context).apply {
+            id = R.id.kb_overflow_minimal_container
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = GONE
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        reorderContainer = FrameLayout(context).apply {
+            id = R.id.kb_overflow_reorder_container
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = GONE
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+        reorderContentColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+        reorderDragOverlay = FrameLayout(context).apply {
+            isClickable = false
+            isFocusable = false
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            )
+        }
+        reorderContainer.addView(reorderContentColumn)
+        reorderContainer.addView(reorderDragOverlay)
+
         addView(normalContainer)
         addView(editContainer)
+        addView(minimalContainer)
+        addView(reorderContainer)
     }
 
     override fun setVisibility(visibility: Int) {
@@ -416,20 +548,31 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
     private fun resetEditModeOnHide() {
         cancelDragEdgePaging()
+        cancelMinimalReorderDrag()
         dragHandler.removeCallbacksAndMessages(null)
         clearReorderDropHighlight()
+        reorderContainer.animate().cancel()
+        if (isMinimalReorderMode) {
+            isMinimalReorderMode = false
+            reorderContainer.visibility = GONE
+            reorderContainer.alpha = 1f
+            reorderContainer.translationY = 0f
+        }
         if (isToolsEditMode) {
             isToolsEditMode = false
             editContainer.visibility = GONE
-            normalContainer.visibility = VISIBLE
+            normalContainer.visibility = if (Settings.getValues()?.mMinimalHairlineDrawer == true) GONE else VISIBLE
         }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         cancelDragEdgePaging()
+        cancelMinimalReorderDrag()
         dragHandler.removeCallbacksAndMessages(null)
+        reorderContainer.animate().cancel()
         isToolsEditMode = false
+        isMinimalReorderMode = false
         clearReorderDropHighlight()
         normalModeCellsByPage.clear()
         normalModeAddTileByPage.clear()
@@ -711,6 +854,26 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             applyAdaptiveShadow(this, headerColor, cfg)
         }
 
+        val useMinimalDrawer = sv?.mMinimalHairlineDrawer == true
+        if (useMinimalDrawer) {
+            normalContainer.visibility = GONE
+            editContainer.visibility = GONE
+            if (isMinimalReorderMode) {
+                minimalContainer.visibility = GONE
+                reorderContainer.visibility = VISIBLE
+                renderMinimalReorderView(cfg)
+            } else {
+                reorderContainer.visibility = GONE
+                minimalContainer.visibility = VISIBLE
+                renderMinimalHairlineDrawer(cfg)
+            }
+            return
+        }
+
+        minimalContainer.visibility = GONE
+        reorderContainer.visibility = GONE
+        isMinimalReorderMode = false
+
         val resolved = OverflowToolsLayoutStore.resolve(context)
         editActiveTools = resolved.activeTools
 
@@ -735,6 +898,725 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             rebuildPageDots()
         }
     }
+
+    // ---- Minimal 4-Column Hairline Drawer & Full-Panel "Customise your toolbar" Editor ----
+
+    private fun resolveMinimalDrawerTools(): List<OverflowToolItem> {
+        val minimalAll = KeyboardOverflowToolsRegistry.getMinimalAllTools()
+        val extras = KeyboardOverflowToolsRegistry.getToolbarOriginTools()
+        val pinnedIds = KeyboardSettingsController.getToolbarKeys(context)
+            .take(MAX_MINIMAL_TOOLBAR_ICONS)
+            .mapNotNull { ToolbarDragSwapHelper.toolIdForToolbarKey(it) }
+            .toSet()
+        val raw = helium314.keyboard.latin.utils.DeviceProtectedUtils.getSharedPreferences(context)
+            .getString(Settings.PREF_OVERFLOW_TOOLS_ORDER, helium314.keyboard.latin.settings.Defaults.PREF_OVERFLOW_TOOLS_ORDER)
+        return OverflowToolsLayoutStore.resolveFromSerialized(
+            serialized = raw,
+            allTools = minimalAll,
+            extraCatalogTools = extras,
+            pinnedToolIds = pinnedIds,
+        ).activeTools
+    }
+
+    private fun resolveHairlineColor(cfg: RenderConfig): Int {
+        val oneUi = Settings.getValues()?.mColors as? OneUiKeyboardColors
+        return oneUi?.getHairlineDividerColor() ?: ColorUtils.setAlphaComponent(cfg.textColor, 34)
+    }
+
+    private fun renderMinimalHairlineDrawer(cfg: RenderConfig) {
+        minimalContainer.removeAllViews()
+        val tools = resolveMinimalDrawerTools()
+        editActiveTools = tools
+        val hairlineColor = resolveHairlineColor(cfg)
+        val density = resources.displayMetrics.density
+
+        // Top centered white-outlined rounded pill "Reorder items"
+        val topBar = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val pillStrokeColor = if (cfg.isHighContrast) cfg.textColor else ColorUtils.setAlphaComponent(cfg.textColor, 180)
+        val reorderBtn = TextView(context).apply {
+            id = R.id.kb_overflow_reorder_btn
+            text = runCatching { context.getString(R.string.kb_overflow_reorder_items) }.getOrDefault("Reorder items")
+            setTextColor(cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 11.5f else 12.5f)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            background = buildPillStateDrawable(
+                normal = Color.TRANSPARENT,
+                pressed = ColorUtils.setAlphaComponent(cfg.textColor, 32),
+                strokeWidthPx = (1.1f * density).toInt().coerceAtLeast(1),
+                strokeColor = pillStrokeColor,
+                cornerDp = 18f,
+            )
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setOnClickListener { view ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+                enterMinimalReorderMode()
+            }
+        }
+        topBar.addView(reorderBtn)
+        minimalContainer.addView(topBar)
+
+        // Subtle horizontal hairline below top bar
+        minimalContainer.addView(View(context).apply {
+            setBackgroundColor(hairlineColor)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        })
+
+        // Vertically scrolling 4-column flat hairline grid (monochrome icon + 1-line label, no medallions)
+        val scroll = ScrollView(context).apply {
+            id = R.id.kb_overflow_minimal_scroll
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+        val grid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        val cellHeight = dp(if (cfg.compact) 68 else 76)
+        var idx = 0
+        while (idx < tools.size) {
+            if (idx > 0) {
+                grid.addView(View(context).apply {
+                    setBackgroundColor(hairlineColor)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                })
+            }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cellHeight)
+            }
+            for (col in 0 until UNIFIED_COLUMN_COUNT) {
+                if (col > 0) {
+                    row.addView(View(context).apply {
+                        setBackgroundColor(hairlineColor)
+                        layoutParams = LinearLayout.LayoutParams(1, LinearLayout.LayoutParams.MATCH_PARENT)
+                    })
+                }
+                if (idx < tools.size) {
+                    val item = tools[idx]
+                    val cell = buildMinimalHairlineToolCell(item, cfg)
+                    row.addView(cell)
+                    idx++
+                } else {
+                    row.addView(Space(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    })
+                }
+            }
+            grid.addView(row)
+        }
+        scroll.addView(grid)
+        minimalContainer.addView(scroll)
+    }
+
+    private fun buildMinimalHairlineToolCell(item: OverflowToolItem, cfg: RenderConfig): LinearLayout {
+        val enabled = item.isEnabledProvider?.invoke(context) ?: true
+        val active = enabled && (item.isActiveProvider?.invoke(context) ?: false)
+        val label = runCatching { context.getString(item.labelRes) }
+            .getOrElse { item.labelFallback.ifEmpty { item.id } }
+
+        val cell = LinearLayout(context).apply {
+            tag = item.id
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = enabled
+            isFocusable = enabled
+            isEnabled = enabled
+            alpha = if (enabled) 1f else DISABLED_ALPHA
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = buildRoundedOverlay(
+                normal = if (active) ColorUtils.setAlphaComponent(cfg.activeRingColor, 24) else Color.TRANSPARENT,
+                pressed = ColorUtils.setAlphaComponent(cfg.textColor, 26),
+                cornerDp = 0f,
+            )
+            contentDescription = label
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            setOnClickListener { view ->
+                if (!enabled) return@setOnClickListener
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+                onToolSelected?.invoke(item)
+            }
+        }
+
+        val iconSize = dp(if (cfg.compact) 20 else 22)
+        val iconTint = if (active) cfg.activeRingColor else cfg.iconColor
+        val iconView = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                bottomMargin = dp(6)
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val drawable = cfg.iconsSet.getNewDrawable(item.iconName, context)
+            drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                iconTint,
+                BlendModeCompat.SRC_IN,
+            )
+            setImageDrawable(drawable)
+        }
+
+        val labelView = TextView(context).apply {
+            text = label
+            setTextColor(if (active) cfg.activeRingColor else cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10.5f else 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            applyAdaptiveShadow(this, currentTextColor, cfg)
+        }
+
+        cell.addView(iconView)
+        cell.addView(labelView)
+        return cell
+    }
+
+    fun enterMinimalReorderMode() {
+        val cfg = renderConfig ?: run {
+            refreshTools()
+            renderConfig
+        } ?: return
+        isMinimalReorderMode = true
+        reorderDraftPinned = KeyboardSettingsController.getToolbarKeys(context)
+            .filterNot { it == ToolbarKey.MORE_TOOLS }
+            .distinct()
+            .take(MAX_MINIMAL_TOOLBAR_ICONS)
+            .toMutableList()
+        reorderDraftDrawer = resolveMinimalDrawerTools().toMutableList()
+
+        minimalContainer.visibility = GONE
+        reorderContainer.visibility = VISIBLE
+        renderMinimalReorderView(cfg)
+
+        reorderContainer.animate().cancel()
+        if (KeyboardMotionUtil.areAnimationsEnabled(context)) {
+            val glidePx = KeyboardMotionUtil.PANEL_GLIDE_DP * resources.displayMetrics.density
+            reorderContainer.alpha = 0f
+            reorderContainer.translationY = glidePx
+            reorderContainer.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(KeyboardMotionUtil.DURATION_PANEL_ENTER_MS)
+                .setInterpolator(KeyboardMotionUtil.ENTER_INTERPOLATOR)
+                .start()
+        } else {
+            reorderContainer.alpha = 1f
+            reorderContainer.translationY = 0f
+        }
+    }
+
+    fun exitMinimalReorderMode(commit: Boolean) {
+        cancelMinimalReorderDrag()
+        if (commit) {
+            KeyboardSettingsController.setToolbarKeys(context, reorderDraftPinned.take(MAX_MINIMAL_TOOLBAR_ICONS))
+            OverflowToolsLayoutStore.saveActiveOrder(context, reorderDraftDrawer.map { it.id })
+            runCatching { KeyboardSwitcher.getInstance().refreshToolbarKeysInPlace() }
+        }
+        isMinimalReorderMode = false
+        reorderContainer.animate().cancel()
+        if (KeyboardMotionUtil.areAnimationsEnabled(context)) {
+            val glidePx = KeyboardMotionUtil.PANEL_GLIDE_DP * resources.displayMetrics.density
+            reorderContainer.animate()
+                .alpha(0f)
+                .translationY(glidePx)
+                .setDuration(KeyboardMotionUtil.DURATION_PANEL_EXIT_MS)
+                .setInterpolator(KeyboardMotionUtil.EXIT_INTERPOLATOR)
+                .withEndAction {
+                    reorderContainer.visibility = GONE
+                    reorderContainer.alpha = 1f
+                    reorderContainer.translationY = 0f
+                    refreshTools()
+                }
+                .start()
+        } else {
+            reorderContainer.visibility = GONE
+            reorderContainer.alpha = 1f
+            reorderContainer.translationY = 0f
+            refreshTools()
+        }
+    }
+
+    private fun renderMinimalReorderView(cfg: RenderConfig) {
+        reorderContentColumn.removeAllViews()
+        reorderTopTileViews.clear()
+        reorderDrawerTileViews.clear()
+        val hairlineColor = resolveHairlineColor(cfg)
+        val density = resources.displayMetrics.density
+
+        // Header: [<] | Customise your toolbar | [Done]
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val backBtn = ImageView(context).apply {
+            id = R.id.kb_reorder_back_btn
+            val size = dp(32)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(6)
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            isClickable = true
+            isFocusable = true
+            contentDescription = runCatching { context.getString(R.string.kb_overflow_close) }.getOrDefault("Back")
+            val icon = ContextCompat.getDrawable(context, R.drawable.kb_ic_chevron_left)?.mutate()
+            icon?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(cfg.iconColor, BlendModeCompat.SRC_IN)
+            setImageDrawable(icon)
+            setOnClickListener {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                exitMinimalReorderMode(commit = false)
+            }
+        }
+        val titleView = TextView(context).apply {
+            text = runCatching { context.getString(R.string.kb_reorder_title) }.getOrDefault("Customise your toolbar")
+            setTextColor(cfg.textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 13f else 14.5f)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val doneBtn = TextView(context).apply {
+            id = R.id.kb_reorder_done_btn
+            text = runCatching { context.getString(R.string.kb_reorder_done) }.getOrDefault("Done")
+            setTextColor(cfg.activeRingColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 12.5f else 13.5f)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = buildRoundedOverlay(Color.TRANSPARENT, ColorUtils.setAlphaComponent(cfg.activeRingColor, 32), 12f)
+            setOnClickListener {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                exitMinimalReorderMode(commit = true)
+            }
+        }
+        header.addView(backBtn)
+        header.addView(titleView)
+        header.addView(doneBtn)
+        reorderContentColumn.addView(header)
+
+        // Top zone: 6 hairline-bordered icon-only tiles (NO text labels underneath; far-right ... is excluded)
+        val pinnedRow = LinearLayout(context).apply {
+            id = R.id.kb_reorder_pinned_row
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52),
+            )
+        }
+        reorderPinnedRowRef = pinnedRow
+        val tileGap = dp(6)
+        val slotStrokePx = (1f * density).toInt().coerceAtLeast(1)
+        val occupiedStroke = if (cfg.isHighContrast) cfg.textColor else ColorUtils.setAlphaComponent(cfg.textColor, 72)
+        val emptyStroke = ColorUtils.setAlphaComponent(cfg.textColor, 36)
+
+        for (slotIdx in 0 until MAX_MINIMAL_TOOLBAR_ICONS) {
+            val pinnedKey = reorderDraftPinned.getOrNull(slotIdx)
+            val tile = FrameLayout(context).apply {
+                tag = pinnedKey?.name ?: "empty_slot_$slotIdx"
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (slotIdx > 0) marginStart = tileGap
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(if (pinnedKey != null) ColorUtils.setAlphaComponent(cfg.textColor, 12) else Color.TRANSPARENT)
+                    setStroke(slotStrokePx, if (pinnedKey != null) occupiedStroke else emptyStroke)
+                }
+            }
+            if (pinnedKey != null) {
+                val iconView = ImageView(context).apply {
+                    val iconSz = dp(20)
+                    layoutParams = LayoutParams(iconSz, iconSz, Gravity.CENTER)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    val d = cfg.iconsSet.getNewDrawable(pinnedKey.name, context)
+                    d?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(cfg.iconColor, BlendModeCompat.SRC_IN)
+                    setImageDrawable(d)
+                }
+                tile.addView(iconView)
+                attachMinimalReorderTouchListener(tile, fromTop = true, index = slotIdx, key = pinnedKey, item = null, cfg = cfg)
+            }
+            reorderTopTileViews.add(tile)
+            pinnedRow.addView(tile)
+        }
+        reorderContentColumn.addView(pinnedRow)
+
+        // Prompt strip
+        val promptView = TextView(context).apply {
+            text = runCatching { context.getString(R.string.kb_reorder_prompt) }
+                .getOrDefault("Drag icons to reorder or add to the toolbar")
+            setTextColor(ColorUtils.setAlphaComponent(cfg.textColor, 175))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cfg.compact) 10.5f else 11.5f)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(2), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        reorderContentColumn.addView(promptView)
+        reorderContentColumn.addView(View(context).apply {
+            setBackgroundColor(hairlineColor)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        })
+
+        // Bottom zone: 4-column hairline grid of unpinned drawer tools
+        val drawerScroll = ScrollView(context).apply {
+            id = R.id.kb_reorder_drawer_scroll
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+        reorderDrawerScrollRef = drawerScroll
+        val grid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val cellHeight = dp(if (cfg.compact) 62 else 68)
+        var idx = 0
+        while (idx < reorderDraftDrawer.size) {
+            if (idx > 0) {
+                grid.addView(View(context).apply {
+                    setBackgroundColor(hairlineColor)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                })
+            }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cellHeight)
+            }
+            for (col in 0 until UNIFIED_COLUMN_COUNT) {
+                if (col > 0) {
+                    row.addView(View(context).apply {
+                        setBackgroundColor(hairlineColor)
+                        layoutParams = LinearLayout.LayoutParams(1, LinearLayout.LayoutParams.MATCH_PARENT)
+                    })
+                }
+                if (idx < reorderDraftDrawer.size) {
+                    val toolIndex = idx
+                    val item = reorderDraftDrawer[toolIndex]
+                    val cell = buildMinimalHairlineToolCell(item, cfg).apply {
+                        setOnClickListener(null)
+                    }
+                    val tk = ToolbarDragSwapHelper.toolbarKeyForToolId(item.id)
+                    attachMinimalReorderTouchListener(cell, fromTop = false, index = toolIndex, key = tk, item = item, cfg = cfg)
+                    reorderDrawerTileViews.add(toolIndex to cell)
+                    row.addView(cell)
+                    idx++
+                } else {
+                    row.addView(Space(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    })
+                }
+            }
+            grid.addView(row)
+        }
+        drawerScroll.addView(grid)
+        reorderContentColumn.addView(drawerScroll)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachMinimalReorderTouchListener(
+        view: View,
+        fromTop: Boolean,
+        index: Int,
+        key: ToolbarKey?,
+        item: OverflowToolItem?,
+        cfg: RenderConfig,
+    ) {
+        var downX = 0f
+        var downY = 0f
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isReorderDragging) {
+                        val dist = hypot((event.rawX - downX).toDouble(), (event.rawY - downY).toDouble())
+                        if (dist > touchSlopPx * 0.5f) {
+                            startMinimalReorderDrag(fromTop, index, key, item, v, event.rawX, event.rawY, cfg)
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    } else {
+                        updateMinimalReorderGhost(event.rawX, event.rawY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (isReorderDragging) {
+                        finishMinimalReorderDrag(event.rawX, event.rawY, cfg)
+                    }
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelMinimalReorderDrag()
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun startMinimalReorderDrag(
+        fromTop: Boolean,
+        index: Int,
+        key: ToolbarKey?,
+        item: OverflowToolItem?,
+        sourceView: View,
+        rawX: Float,
+        rawY: Float,
+        cfg: RenderConfig,
+    ) {
+        cancelMinimalReorderDrag()
+        val iconName = key?.name ?: item?.iconName ?: return
+        isReorderDragging = true
+        activeReorderDragFromTop = fromTop
+        activeReorderDragIndex = index
+        activeReorderDragKey = key
+        activeReorderDragItem = item
+        activeReorderSourceView = sourceView
+        sourceView.alpha = 0.30f
+
+        // Circular drag glow halo behind the lifted icon
+        val density = resources.displayMetrics.density
+        val haloSizePx = dp(52)
+        val ghost = FrameLayout(context).apply {
+            tag = "kb_reorder_drag_glow_halo"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = haloSizePx * 0.5f
+                colors = intArrayOf(
+                    ColorUtils.setAlphaComponent(cfg.activeRingColor, 110),
+                    ColorUtils.setAlphaComponent(Color.WHITE, 36),
+                    Color.TRANSPARENT,
+                )
+            }
+            val icon = ImageView(context).apply {
+                val sz = dp(24)
+                layoutParams = LayoutParams(sz, sz, Gravity.CENTER)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val d = cfg.iconsSet.getNewDrawable(iconName, context)
+                d?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(cfg.iconColor, BlendModeCompat.SRC_IN)
+                setImageDrawable(d)
+            }
+            addView(icon)
+        }
+        activeReorderGhost = ghost
+        reorderDragOverlay.addView(ghost, LayoutParams(haloSizePx, haloSizePx))
+        updateMinimalReorderGhost(rawX, rawY)
+        AudioAndHapticFeedbackManager.getInstance()
+            .performHapticFeedback(sourceView, HapticEvent.KEY_LONG_PRESS)
+    }
+
+    private fun updateMinimalReorderGhost(rawX: Float, rawY: Float) {
+        val ghost = activeReorderGhost ?: return
+        val loc = IntArray(2)
+        reorderDragOverlay.getLocationOnScreen(loc)
+        val size = ghost.layoutParams.width.coerceAtLeast(1)
+        ghost.x = rawX - loc[0] - size * 0.5f
+        ghost.y = rawY - loc[1] - size * 0.5f
+    }
+
+    private fun finishMinimalReorderDrag(rawX: Float, rawY: Float, cfg: RenderConfig) {
+        val fromTop = activeReorderDragFromTop
+        val fromIndex = activeReorderDragIndex
+        val key = activeReorderDragKey
+        val item = activeReorderDragItem
+        cancelMinimalReorderDrag()
+
+        val pinnedRow = reorderPinnedRowRef
+        val drawerScroll = reorderDrawerScrollRef
+        val inTopZone = pinnedRow != null && isRawPointInView(pinnedRow, rawX, rawY, extraYPx = dp(12))
+        val inDrawerZone = drawerScroll != null && isRawPointInView(drawerScroll, rawX, rawY, extraYPx = dp(8))
+
+        var mutated = false
+        if (fromTop && inTopZone) {
+            val targetSlot = resolveTopSlotIndex(rawX)
+            if (targetSlot >= 0) {
+                mutated = reorderDraftTopSlot(fromIndex, targetSlot)
+            }
+        } else if (fromTop && inDrawerZone) {
+            mutated = unpinDraftTopSlot(fromIndex)
+        } else if (!fromTop && inTopZone && key != null && item != null) {
+            val targetSlot = resolveTopSlotIndex(rawX)
+            mutated = pinDraftDrawerTool(item.id, targetSlot)
+        } else if (!fromTop && inDrawerZone && fromIndex in reorderDraftDrawer.indices) {
+            val targetDrawerIdx = resolveMinimalDrawerTargetIndex(rawX, rawY)
+            if (targetDrawerIdx in reorderDraftDrawer.indices && targetDrawerIdx != fromIndex) {
+                val moved = reorderDraftDrawer.removeAt(fromIndex)
+                reorderDraftDrawer.add(targetDrawerIdx, moved)
+                mutated = true
+            }
+        }
+        if (mutated) {
+            AudioAndHapticFeedbackManager.getInstance()
+                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
+            renderMinimalReorderView(cfg)
+        }
+    }
+
+    private fun cancelMinimalReorderDrag() {
+        activeReorderSourceView?.alpha = 1f
+        activeReorderSourceView = null
+        activeReorderGhost?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        activeReorderGhost = null
+        isReorderDragging = false
+        activeReorderDragFromTop = false
+        activeReorderDragIndex = -1
+        activeReorderDragKey = null
+        activeReorderDragItem = null
+    }
+
+    private fun isRawPointInView(view: View, rawX: Float, rawY: Float, extraYPx: Int = 0): Boolean {
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + view.width &&
+            rawY >= loc[1] - extraYPx && rawY <= loc[1] + view.height + extraYPx
+    }
+
+    private fun resolveTopSlotIndex(rawX: Float): Int {
+        val loc = IntArray(2)
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        reorderTopTileViews.forEachIndexed { idx, tile ->
+            tile.getLocationOnScreen(loc)
+            val cx = loc[0] + tile.width * 0.5f
+            val dist = abs(rawX - cx)
+            if (dist < bestDist) {
+                bestDist = dist
+                best = idx
+            }
+        }
+        return best
+    }
+
+    private fun resolveMinimalDrawerTargetIndex(rawX: Float, rawY: Float): Int {
+        val loc = IntArray(2)
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for ((idx, cell) in reorderDrawerTileViews) {
+            cell.getLocationOnScreen(loc)
+            val cx = loc[0] + cell.width * 0.5f
+            val cy = loc[1] + cell.height * 0.5f
+            val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
+            if (dist < bestDist) {
+                bestDist = dist
+                best = idx
+            }
+        }
+        return best
+    }
+
+    private fun reorderDraftTopSlot(fromSlot: Int, toSlot: Int): Boolean {
+        if (fromSlot !in reorderDraftPinned.indices) return false
+        val clampedTo = toSlot.coerceIn(0, reorderDraftPinned.lastIndex)
+        if (clampedTo == fromSlot) return false
+        val moved = reorderDraftPinned.removeAt(fromSlot)
+        reorderDraftPinned.add(clampedTo, moved)
+        return true
+    }
+
+    private fun pinDraftDrawerTool(toolId: String, targetSlot: Int): Boolean {
+        val drawerIdx = reorderDraftDrawer.indexOfFirst { it.id == toolId }
+        if (drawerIdx < 0) return false
+        val toolbarKey = ToolbarDragSwapHelper.toolbarKeyForToolId(toolId) ?: return false
+        val swap = ToolbarDragSwapHelper.swapOrReplaceWithDisplaced(
+            currentKeys = reorderDraftPinned,
+            draggedKey = toolbarKey,
+            targetSlotIndex = targetSlot,
+            maxIcons = MAX_MINIMAL_TOOLBAR_ICONS,
+        )
+        reorderDraftPinned = swap.updatedKeys.toMutableList()
+        reorderDraftDrawer.removeAt(drawerIdx)
+        val displacedId = swap.displacedKey?.let { ToolbarDragSwapHelper.toolIdForToolbarKey(it) }
+        if (displacedId != null && reorderDraftDrawer.none { it.id == displacedId }) {
+            val displacedItem = KeyboardOverflowToolsRegistry.getAllKnownTools().firstOrNull { it.id == displacedId }
+            if (displacedItem != null) {
+                reorderDraftDrawer.add(drawerIdx.coerceIn(0, reorderDraftDrawer.size), displacedItem)
+            }
+        }
+        return true
+    }
+
+    private fun unpinDraftTopSlot(slotIndex: Int): Boolean {
+        if (slotIndex !in reorderDraftPinned.indices) return false
+        val removedKey = reorderDraftPinned.removeAt(slotIndex)
+        val toolId = ToolbarDragSwapHelper.toolIdForToolbarKey(removedKey)
+        if (toolId != null && reorderDraftDrawer.none { it.id == toolId }) {
+            val item = KeyboardOverflowToolsRegistry.getAllKnownTools().firstOrNull { it.id == toolId }
+            if (item != null) {
+                reorderDraftDrawer.add(0, item)
+            }
+        }
+        return true
+    }
+
+    internal fun performReorderTopSlotForTest(fromSlot: Int, toSlot: Int): Boolean {
+        if (!isMinimalReorderMode) return false
+        val ok = reorderDraftTopSlot(fromSlot, toSlot)
+        if (ok) renderConfig?.let { renderMinimalReorderView(it) }
+        return ok
+    }
+
+    internal fun performPinDrawerToolForTest(toolId: String, targetSlot: Int): Boolean {
+        if (!isMinimalReorderMode) return false
+        val ok = pinDraftDrawerTool(toolId, targetSlot)
+        if (ok) renderConfig?.let { renderMinimalReorderView(it) }
+        return ok
+    }
+
+    internal fun performUnpinTopSlotForTest(slotIndex: Int): Boolean {
+        if (!isMinimalReorderMode) return false
+        val ok = unpinDraftTopSlot(slotIndex)
+        if (ok) renderConfig?.let { renderMinimalReorderView(it) }
+        return ok
+    }
+
+    internal fun getReorderDraftPinnedForTest(): List<ToolbarKey> = reorderDraftPinned.toList()
+
+    internal fun getReorderDraftDrawerIdsForTest(): List<String> = reorderDraftDrawer.map { it.id }
 
     private fun renderEditModeView(
         resolved: OverflowToolsLayoutStore.ResolvedDrawerTools,

@@ -37,7 +37,9 @@ data class KeyboardId(
     val isSplitLayout: Boolean,
     val oneHandedModeEnabled: Boolean,
     val internalAction: KeyboardLayoutSet.InternalAction?,
-    val emojiSearchAvailable: Boolean
+    val emojiSearchAvailable: Boolean,
+    val commaMicLongPressEnabled: Boolean = false,
+    val emojiOnEnterKey: Boolean = false
 ) {
     lateinit var editorInfo: EditorInfo // we don't want it in the data class constructor
 
@@ -62,6 +64,8 @@ data class KeyboardId(
         params.settingsValues?.mOneHandedModeEnabled ?: false,
         params.internalAction,
         params.emojiSearchAvailable,
+        params.settingsValues?.mCommaMicLongPressEnabled ?: false,
+        params.settingsValues?.mEmojiOnEnterKey ?: false,
     ) {
         editorInfo = params.editorInfo
     }

@@ -48,6 +48,14 @@ class KeyboardWrapperView @JvmOverloads constructor(
             requestLayout()
         }
 
+    var resizeOverlayActive = false
+        set(active) {
+            if (field == active) return
+            field = active
+            updateViewsVisibility()
+            requestLayout()
+        }
+
     var oneHandedGravity = Gravity.NO_GRAVITY
         set(value) {
             field = value
@@ -99,8 +107,9 @@ class KeyboardWrapperView @JvmOverloads constructor(
     }
 
     private fun updateViewsVisibility() {
-        oneHandedRail?.visibility = if (oneHandedModeEnabled) VISIBLE else GONE
-        if (oneHandedModeEnabled) {
+        val showRail = oneHandedModeEnabled && !resizeOverlayActive
+        oneHandedRail?.visibility = if (showRail) VISIBLE else GONE
+        if (showRail) {
             applyOneHandedRailTheme()
             updateSwitchButtonSide()
         }
@@ -200,7 +209,8 @@ class KeyboardWrapperView @JvmOverloads constructor(
                     )
                 }
                 R.id.kb_overflow_tools_view,
-                R.id.kb_ai_polish_panel_view -> {
+                R.id.kb_ai_polish_panel_view,
+                R.id.kb_layouts_panel_view -> {
                     val targetWidth = if (oneHandedModeEnabled) kbColumnWidth else innerWidth
                     child.measure(
                         MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
@@ -288,6 +298,16 @@ class KeyboardWrapperView @JvmOverloads constructor(
                 MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
             )
             aiPolishPanel.layout(targetLeft, 0, targetLeft + targetWidth, height)
+        }
+        val layoutsPanel = findViewById<View?>(R.id.kb_layouts_panel_view)
+        if (layoutsPanel != null && layoutsPanel.visibility == VISIBLE) {
+            val targetWidth = if (oneHandedModeEnabled) kbWidth else fullWidth
+            val targetLeft = if (oneHandedModeEnabled) keyboardLeft else 0
+            layoutsPanel.measure(
+                MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            layoutsPanel.layout(targetLeft, 0, targetLeft + targetWidth, height)
         }
         val resizeOverlay = findViewById<View?>(R.id.kb_resize_overlay_view)
         if (resizeOverlay != null && resizeOverlay.visibility == VISIBLE) {

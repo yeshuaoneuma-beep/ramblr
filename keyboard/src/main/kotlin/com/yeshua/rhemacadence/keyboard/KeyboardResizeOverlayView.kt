@@ -44,10 +44,21 @@ import helium314.keyboard.latin.settings.readDockedBottomOffsetDp
 import helium314.keyboard.latin.settings.readFloatingAlphaPercent
 import helium314.keyboard.latin.settings.readFloatingHeight
 import helium314.keyboard.latin.settings.readFloatingWidth
+import helium314.keyboard.latin.settings.readOneHandBottomOffsetDp
+import helium314.keyboard.latin.settings.readOneHandHeightScale
+import helium314.keyboard.latin.settings.readOneHandWidthScale
+import helium314.keyboard.latin.settings.readThumbBottomOffsetDp
+import helium314.keyboard.latin.settings.readThumbHeightScale
 import helium314.keyboard.latin.settings.readTransparencyStyle
 import helium314.keyboard.latin.settings.resetFloatingGeometry
 import helium314.keyboard.latin.settings.setFloatingSize
 import helium314.keyboard.latin.settings.writeDockedBottomOffsetDp
+import helium314.keyboard.latin.settings.writeOneHandBottomOffsetDp
+import helium314.keyboard.latin.settings.writeOneHandHeightScale
+import helium314.keyboard.latin.settings.writeOneHandWidthScale
+import helium314.keyboard.latin.settings.writeSplitSpacerScale
+import helium314.keyboard.latin.settings.writeThumbBottomOffsetDp
+import helium314.keyboard.latin.settings.writeThumbHeightScale
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.FoldableUtils
 import kotlin.math.abs
@@ -73,14 +84,24 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
     var onDoneRequested: (() -> Unit)? = null
     var onFloatingAlphaChanged: ((Int) -> Unit)? = null
 
+    enum class ResizeMode {
+        FULL,
+        ONE_HAND,
+        FLOAT,
+        THUMB,
+    }
+
     private enum class ActiveEdge {
         NONE,
         TOP,
+        BOTTOM,
         LEFT,
         RIGHT,
+        SPLIT_CENTER,
     }
 
     private var activeEdge = ActiveEdge.NONE
+    private var activeResizeMode = ResizeMode.FULL
     private var isDraggingPuck = false
     private var atLimit = false
     private var lastLimitHapticTriggered = false
@@ -89,8 +110,12 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
     private var startHeightScale = DEFAULT_HEIGHT_SCALE
     private var startSidePaddingScale = DEFAULT_SIDE_PADDING_SCALE
+    private var startOneHandWidthScale = Defaults.PREF_ONE_HAND_WIDTH_SCALE
+    private var startSplitSpacerScale = DEFAULT_SPLIT_SPACER_SCALE
     private var lastAppliedHeightScale = DEFAULT_HEIGHT_SCALE
     private var lastAppliedSidePaddingScale = DEFAULT_SIDE_PADDING_SCALE
+    private var lastAppliedOneHandWidthScale = Defaults.PREF_ONE_HAND_WIDTH_SCALE
+    private var lastAppliedSplitSpacerScale = DEFAULT_SPLIT_SPACER_SCALE
 
     private var startDockedOffsetDp = 0
     private var lastAppliedDockedOffsetDp = 0
@@ -429,6 +454,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         doneButton = createPillButton(
             id = R.id.kb_resize_done_btn,
             label = context.getString(R.string.kb_resize_done),
+            highContrastWhite = true,
         ).apply {
             setOnClickListener {
                 triggerPressHaptic(it)
@@ -588,8 +614,9 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     isDraggingPuck = true
+                    activeResizeMode = resolveActiveResizeMode()
                     dragStartRawY = event.rawY
-                    startDockedOffsetDp = readDockedBottomOffsetDp(context, isLandscape())
+                    startDockedOffsetDp = readModeBottomOffsetDp(activeResizeMode, isLandscape())
                     lastAppliedDockedOffsetDp = startDockedOffsetDp
                     atLimit = false
                     lastLimitHapticTriggered = false
@@ -607,7 +634,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                     updateLimitState(hitLimit)
                     if (clampedOffset != lastAppliedDockedOffsetDp) {
                         lastAppliedDockedOffsetDp = clampedOffset
-                        writeDockedBottomOffsetDp(context, clampedOffset, isLandscape())
+                        writeModeBottomOffsetDp(activeResizeMode, clampedOffset, isLandscape())
                         notifyGeometryChanged()
                     }
                     invalidate()
@@ -626,10 +653,14 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun createPillButton(id: Int, label: String): TextView = TextView(context).apply {
+    private fun createPillButton(
+        id: Int,
+        label: String,
+        highContrastWhite: Boolean = false,
+    ): TextView = TextView(context).apply {
         this.id = id
         text = label
-        setTextColor(Color.WHITE)
+        setTextColor(if (highContrastWhite) 0xFF111318.toInt() else Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTypeface(null, Typeface.BOLD)
         gravity = Gravity.CENTER
@@ -638,7 +669,11 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         setPadding(dpPx(22f), dpPx(8f), dpPx(22f), dpPx(8f))
         isClickable = true
         isFocusable = true
-        background = buildPillDrawable(COLOR_PILL_MATTE, COLOR_PILL_MATTE_PRESSED)
+        background = if (highContrastWhite) {
+            buildPillDrawable(Color.WHITE, 0xFFE5E7EB.toInt())
+        } else {
+            buildPillDrawable(COLOR_PILL_MATTE, COLOR_PILL_MATTE_PRESSED)
+        }
     }
 
     private fun buildPillDrawable(@ColorInt normal: Int, @ColorInt pressed: Int): StateListDrawable {
@@ -676,6 +711,86 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         }
     }
 
+    fun resolveActiveResizeMode(): ResizeMode {
+        val sv = Settings.getValues()
+        if (sv != null) {
+            return when {
+                sv.mIsFloatingKeyboard -> ResizeMode.FLOAT
+                sv.mOneHandedModeEnabled -> ResizeMode.ONE_HAND
+                sv.mIsSplitKeyboardEnabled || sv.mIsThumbModeEnabled -> ResizeMode.THUMB
+                else -> ResizeMode.FULL
+            }
+        }
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        val landscape = isLandscape()
+        val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+        val split = Settings.readSplitKeyboardEnabled(prefs, landscape, folded)
+        return when {
+            helium314.keyboard.latin.settings.isFloatingKeyboardEnabled(context) -> ResizeMode.FLOAT
+            Settings.readOneHandedModeEnabled(prefs, landscape, split, folded) -> ResizeMode.ONE_HAND
+            prefs.getBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, Defaults.PREF_THUMB_SPLIT_ENABLED) -> ResizeMode.THUMB
+            else -> ResizeMode.FULL
+        }
+    }
+
+    internal fun isThumbSplitHandleVisibleForTest(): Boolean =
+        resolveActiveResizeMode() == ResizeMode.THUMB
+
+    internal fun applyModeHeightScaleForTest(scale: Float) {
+        activeResizeMode = resolveActiveResizeMode()
+        writeModeHeightScale(activeResizeMode, scale, isLandscape())
+        notifyGeometryChanged()
+    }
+
+    internal fun applySplitSpacerScaleForTest(scale: Float) {
+        val clamped = scale.coerceIn(MIN_SPLIT_SPACER_SCALE, MAX_SPLIT_SPACER_SCALE)
+        lastAppliedSplitSpacerScale = clamped
+        val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+        writeSplitSpacerScale(context, clamped, isLandscape(), folded)
+        notifyGeometryChanged()
+    }
+
+    private fun readModeHeightScale(mode: ResizeMode, landscape: Boolean): Float = when (mode) {
+        ResizeMode.ONE_HAND -> readOneHandHeightScale(context, landscape)
+        ResizeMode.THUMB -> readThumbHeightScale(context, landscape)
+        ResizeMode.FULL, ResizeMode.FLOAT -> KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
+    }
+
+    private fun writeModeHeightScale(mode: ResizeMode, scale: Float, landscape: Boolean) {
+        val clamped = scale.coerceIn(MIN_HEIGHT_SCALE, MAX_HEIGHT_SCALE)
+        lastAppliedHeightScale = clamped
+        when (mode) {
+            ResizeMode.ONE_HAND -> writeOneHandHeightScale(context, clamped, landscape)
+            ResizeMode.THUMB -> writeThumbHeightScale(context, clamped, landscape)
+            ResizeMode.FULL, ResizeMode.FLOAT -> {
+                val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+                val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+                val heightKey = createPrefKeyForBooleanSettings(
+                    Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX,
+                    findIndexOfDefaultSetting(landscape, folded),
+                    2,
+                )
+                prefs.edit { putFloat(heightKey, clamped) }
+            }
+        }
+    }
+
+    private fun readModeBottomOffsetDp(mode: ResizeMode, landscape: Boolean): Int = when (mode) {
+        ResizeMode.ONE_HAND -> readOneHandBottomOffsetDp(context, landscape)
+        ResizeMode.THUMB -> readThumbBottomOffsetDp(context, landscape)
+        ResizeMode.FULL, ResizeMode.FLOAT -> readDockedBottomOffsetDp(context, landscape)
+    }
+
+    private fun writeModeBottomOffsetDp(mode: ResizeMode, offsetDp: Int, landscape: Boolean) {
+        val clamped = offsetDp.coerceIn(MIN_DOCKED_OFFSET_DP, MAX_DOCKED_OFFSET_DP)
+        lastAppliedDockedOffsetDp = clamped
+        when (mode) {
+            ResizeMode.ONE_HAND -> writeOneHandBottomOffsetDp(context, clamped, landscape)
+            ResizeMode.THUMB -> writeThumbBottomOffsetDp(context, clamped, landscape)
+            ResizeMode.FULL, ResizeMode.FLOAT -> writeDockedBottomOffsetDp(context, clamped, landscape)
+        }
+    }
+
     fun refreshVisualState() {
         activeEdge = ActiveEdge.NONE
         isDraggingPuck = false
@@ -684,13 +799,16 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         setLiveScrubReveal(active = isScrubbingTransparency)
         val landscape = isLandscape()
         val sv = Settings.getValues()
-        floatingModeActive = sv?.mIsFloatingKeyboard == true
+        activeResizeMode = resolveActiveResizeMode()
+        floatingModeActive = activeResizeMode == ResizeMode.FLOAT
         val compactFloating = sv?.isCompactWidthMode() == true
         val isHighContrast = (sv?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
 
-        lastAppliedHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
+        lastAppliedHeightScale = readModeHeightScale(activeResizeMode, landscape)
         lastAppliedSidePaddingScale = KeyboardSettingsController.getSidePaddingScale(context, landscape)
-        lastAppliedDockedOffsetDp = readDockedBottomOffsetDp(context, landscape)
+        lastAppliedOneHandWidthScale = readOneHandWidthScale(context, landscape)
+        lastAppliedSplitSpacerScale = KeyboardSettingsController.getSplitSpacerScale(context, landscape)
+        lastAppliedDockedOffsetDp = readModeBottomOffsetDp(activeResizeMode, landscape)
         lastAppliedFloatingWidth = readFloatingWidth(context)
         lastAppliedFloatingHeight = readFloatingHeight(context)
 
@@ -742,32 +860,64 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
     fun resetGeometryInPlace() {
         val landscape = isLandscape()
-        val isFloating = floatingModeActive || Settings.getValues()?.mIsFloatingKeyboard == true
+        val mode = resolveActiveResizeMode()
+        activeResizeMode = mode
         val isHighContrast = (Settings.getValues()?.mColors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
         isScrubbingTransparency = false
         pendingCommittedAlphaPercent = null
-        resetFloatingGeometry(context)
-        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
-        prefs.edit {
-            putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.FROSTED.key)
-            if (!isHighContrast) {
-                putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
-            }
-        }
-        syncTransparencyControls(style = KeyboardTransparencyStyle.FROSTED, isHighContrast = isHighContrast)
-        onFloatingAlphaChanged?.invoke(MAX_ALPHA_PERCENT)
 
-        if (isFloating) {
-            lastAppliedFloatingWidth = readFloatingWidth(context)
-            lastAppliedFloatingHeight = readFloatingHeight(context)
-            notifyGeometryChanged()
-        } else {
-            writeGeometryInPlace(
-                heightScale = DEFAULT_HEIGHT_SCALE,
-                sidePaddingScale = DEFAULT_SIDE_PADDING_SCALE,
-                dockedBottomOffsetDp = 0,
-                landscape = landscape,
-            )
+        when (mode) {
+            ResizeMode.FLOAT -> {
+                resetFloatingGeometry(context)
+                val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+                prefs.edit {
+                    putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.FROSTED.key)
+                    if (!isHighContrast) {
+                        putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
+                    }
+                }
+                syncTransparencyControls(style = KeyboardTransparencyStyle.FROSTED, isHighContrast = isHighContrast)
+                onFloatingAlphaChanged?.invoke(MAX_ALPHA_PERCENT)
+                lastAppliedFloatingWidth = readFloatingWidth(context)
+                lastAppliedFloatingHeight = readFloatingHeight(context)
+                notifyGeometryChanged()
+            }
+            ResizeMode.ONE_HAND -> {
+                writeOneHandHeightScale(context, Defaults.PREF_ONE_HAND_HEIGHT_SCALE, landscape)
+                writeOneHandWidthScale(context, Defaults.PREF_ONE_HAND_WIDTH_SCALE, landscape)
+                writeOneHandBottomOffsetDp(context, Defaults.PREF_ONE_HAND_BOTTOM_OFFSET_DP, landscape)
+                lastAppliedHeightScale = Defaults.PREF_ONE_HAND_HEIGHT_SCALE
+                lastAppliedOneHandWidthScale = Defaults.PREF_ONE_HAND_WIDTH_SCALE
+                lastAppliedDockedOffsetDp = Defaults.PREF_ONE_HAND_BOTTOM_OFFSET_DP
+                notifyGeometryChanged()
+            }
+            ResizeMode.THUMB -> {
+                val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+                writeThumbHeightScale(context, Defaults.PREF_THUMB_HEIGHT_SCALE, landscape)
+                writeThumbBottomOffsetDp(context, Defaults.PREF_THUMB_BOTTOM_OFFSET_DP, landscape)
+                writeSplitSpacerScale(context, DEFAULT_SPLIT_SPACER_SCALE, landscape, folded)
+                lastAppliedHeightScale = Defaults.PREF_THUMB_HEIGHT_SCALE
+                lastAppliedDockedOffsetDp = Defaults.PREF_THUMB_BOTTOM_OFFSET_DP
+                lastAppliedSplitSpacerScale = DEFAULT_SPLIT_SPACER_SCALE
+                notifyGeometryChanged()
+            }
+            ResizeMode.FULL -> {
+                val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+                prefs.edit {
+                    putString(Settings.PREF_TRANSPARENCY_STYLE, KeyboardTransparencyStyle.FROSTED.key)
+                    if (!isHighContrast) {
+                        putInt(Settings.PREF_FLOATING_ALPHA_PERCENT, MAX_ALPHA_PERCENT)
+                    }
+                }
+                syncTransparencyControls(style = KeyboardTransparencyStyle.FROSTED, isHighContrast = isHighContrast)
+                onFloatingAlphaChanged?.invoke(MAX_ALPHA_PERCENT)
+                writeGeometryInPlace(
+                    heightScale = DEFAULT_HEIGHT_SCALE,
+                    sidePaddingScale = DEFAULT_SIDE_PADDING_SCALE,
+                    dockedBottomOffsetDp = 0,
+                    landscape = landscape,
+                )
+            }
         }
         atLimit = false
         lastLimitHapticTriggered = false
@@ -807,6 +957,20 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         handlePaint.color = if (activeEdge == ActiveEdge.RIGHT && atLimit) COLOR_LIMIT_ALERT else COLOR_COBALT
         handleRect.set(w - inset - dp(1f) - sideW, (h - sideH) * 0.5f, w - inset - dp(1f), (h + sideH) * 0.5f)
         canvas.drawRoundRect(handleRect, sideW * 0.5f, sideW * 0.5f, handlePaint)
+
+        // Bottom pill handle (vertical bottom offset / height)
+        handlePaint.color = if (activeEdge == ActiveEdge.BOTTOM && atLimit) COLOR_LIMIT_ALERT else COLOR_COBALT
+        handleRect.set((w - topW) * 0.5f, h - inset - topH * 0.75f - dp(2f), (w + topW) * 0.5f, h - inset + topH * 0.25f - dp(2f))
+        canvas.drawRoundRect(handleRect, topH * 0.5f, topH * 0.5f, handlePaint)
+
+        // Thumb (Split) center vertical split-gap handle
+        if (resolveActiveResizeMode() == ResizeMode.THUMB) {
+            val splitW = dp(6f)
+            val splitH = dp(48f)
+            handlePaint.color = if (activeEdge == ActiveEdge.SPLIT_CENTER && atLimit) COLOR_LIMIT_ALERT else COLOR_COBALT
+            handleRect.set((w - splitW) * 0.5f, (h - splitH) * 0.5f, (w + splitW) * 0.5f, (h + splitH) * 0.5f)
+            canvas.drawRoundRect(handleRect, splitW * 0.5f, splitW * 0.5f, handlePaint)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -819,7 +983,8 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 }
                 dragStartRawX = event.rawX
                 dragStartRawY = event.rawY
-                floatingModeActive = Settings.getValues()?.mIsFloatingKeyboard == true
+                activeResizeMode = resolveActiveResizeMode()
+                floatingModeActive = activeResizeMode == ResizeMode.FLOAT
                 if (floatingModeActive) {
                     startFloatingWidth = readFloatingWidth(context)
                     startFloatingHeight = readFloatingHeight(context)
@@ -827,10 +992,16 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                     lastAppliedFloatingHeight = startFloatingHeight
                 } else {
                     val landscape = isLandscape()
-                    startHeightScale = KeyboardSettingsController.getKeyboardHeightScale(context, landscape)
+                    startHeightScale = readModeHeightScale(activeResizeMode, landscape)
                     startSidePaddingScale = KeyboardSettingsController.getSidePaddingScale(context, landscape)
+                    startOneHandWidthScale = readOneHandWidthScale(context, landscape)
+                    startSplitSpacerScale = KeyboardSettingsController.getSplitSpacerScale(context, landscape)
+                    startDockedOffsetDp = readModeBottomOffsetDp(activeResizeMode, landscape)
                     lastAppliedHeightScale = startHeightScale
                     lastAppliedSidePaddingScale = startSidePaddingScale
+                    lastAppliedOneHandWidthScale = startOneHandWidthScale
+                    lastAppliedSplitSpacerScale = startSplitSpacerScale
+                    lastAppliedDockedOffsetDp = startDockedOffsetDp
                 }
                 atLimit = false
                 lastLimitHapticTriggered = false
@@ -894,6 +1065,18 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                     notifyGeometryChanged()
                 }
             }
+            ActiveEdge.BOTTOM -> {
+                val dy = (event.rawY - dragStartRawY).roundToInt()
+                val rawH = startFloatingHeight + dy
+                val clampedH = rawH.coerceIn(minH, maxH)
+                val hitLimit = rawH <= minH || rawH >= maxH
+                updateLimitState(hitLimit)
+                if (abs(clampedH - lastAppliedFloatingHeight) >= 2) {
+                    lastAppliedFloatingHeight = clampedH
+                    setFloatingSize(context, lastAppliedFloatingWidth, clampedH)
+                    notifyGeometryChanged()
+                }
+            }
             ActiveEdge.LEFT, ActiveEdge.RIGHT -> {
                 val dx = (event.rawX - dragStartRawX).roundToInt()
                 val outwardDx = if (activeEdge == ActiveEdge.LEFT) -dx else dx
@@ -907,7 +1090,7 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                     notifyGeometryChanged()
                 }
             }
-            ActiveEdge.NONE -> Unit
+            ActiveEdge.SPLIT_CENTER, ActiveEdge.NONE -> Unit
         }
     }
 
@@ -923,33 +1106,71 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
                 val hitLimit = rawScale <= MIN_HEIGHT_SCALE || rawScale >= MAX_HEIGHT_SCALE
                 updateLimitState(hitLimit)
                 if (abs(clamped - lastAppliedHeightScale) >= 0.01f) {
-                    lastAppliedHeightScale = clamped
-                    writeGeometryInPlace(
-                        heightScale = clamped,
-                        sidePaddingScale = lastAppliedSidePaddingScale,
-                        dockedBottomOffsetDp = lastAppliedDockedOffsetDp,
-                        landscape = landscape,
-                    )
+                    writeModeHeightScale(activeResizeMode, clamped, landscape)
+                    notifyGeometryChanged()
+                }
+            }
+
+            ActiveEdge.BOTTOM -> {
+                // Dragging bottom edge upward increases docked bottom lift (0..80dp).
+                val deltaDp = ((dragStartRawY - event.rawY) / resources.displayMetrics.density).roundToInt()
+                val rawOffset = startDockedOffsetDp + deltaDp
+                val clamped = rawOffset.coerceIn(MIN_DOCKED_OFFSET_DP, MAX_DOCKED_OFFSET_DP)
+                val hitLimit = rawOffset <= MIN_DOCKED_OFFSET_DP || rawOffset >= MAX_DOCKED_OFFSET_DP
+                updateLimitState(hitLimit)
+                if (clamped != lastAppliedDockedOffsetDp) {
+                    writeModeBottomOffsetDp(activeResizeMode, clamped, landscape)
+                    notifyGeometryChanged()
+                }
+            }
+
+            ActiveEdge.SPLIT_CENTER -> {
+                val dx = event.rawX - dragStartRawX
+                val maxTravelPx = (width * 0.25f).coerceAtLeast(dp(56f))
+                val rawScale = startSplitSpacerScale + (dx / maxTravelPx) * (MAX_SPLIT_SPACER_SCALE - MIN_SPLIT_SPACER_SCALE)
+                val clamped = rawScale.coerceIn(MIN_SPLIT_SPACER_SCALE, MAX_SPLIT_SPACER_SCALE)
+                val hitLimit = rawScale <= MIN_SPLIT_SPACER_SCALE || rawScale >= MAX_SPLIT_SPACER_SCALE
+                updateLimitState(hitLimit)
+                if (abs(clamped - lastAppliedSplitSpacerScale) >= 0.02f) {
+                    lastAppliedSplitSpacerScale = clamped
+                    val folded = runCatching { FoldableUtils.isFolded }.getOrDefault(false)
+                    writeSplitSpacerScale(context, clamped, landscape, folded)
+                    notifyGeometryChanged()
                 }
             }
 
             ActiveEdge.LEFT, ActiveEdge.RIGHT -> {
-                val dx = event.rawX - dragStartRawX
-                // Dragging inward increases side padding; outward decreases side padding.
-                val inwardDx = if (activeEdge == ActiveEdge.LEFT) dx else -dx
-                val maxTravelPx = (width * 0.22f).coerceAtLeast(dp(48f))
-                val rawScale = startSidePaddingScale + (inwardDx / maxTravelPx) * MAX_SIDE_PADDING_SCALE
-                val clamped = rawScale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
-                val hitLimit = rawScale <= MIN_SIDE_PADDING_SCALE || rawScale >= MAX_SIDE_PADDING_SCALE
-                updateLimitState(hitLimit)
-                if (abs(clamped - lastAppliedSidePaddingScale) >= 0.02f) {
-                    lastAppliedSidePaddingScale = clamped
-                    writeGeometryInPlace(
-                        heightScale = lastAppliedHeightScale,
-                        sidePaddingScale = clamped,
-                        dockedBottomOffsetDp = lastAppliedDockedOffsetDp,
-                        landscape = landscape,
-                    )
+                if (activeResizeMode == ResizeMode.ONE_HAND) {
+                    val dx = event.rawX - dragStartRawX
+                    val outwardDx = if (activeEdge == ActiveEdge.LEFT) -dx else dx
+                    val maxTravelPx = (width * 0.35f).coerceAtLeast(dp(64f))
+                    val rawScale = startOneHandWidthScale + (outwardDx / maxTravelPx) * (MAX_ONE_HAND_WIDTH_SCALE - MIN_ONE_HAND_WIDTH_SCALE)
+                    val clamped = rawScale.coerceIn(MIN_ONE_HAND_WIDTH_SCALE, MAX_ONE_HAND_WIDTH_SCALE)
+                    val hitLimit = rawScale <= MIN_ONE_HAND_WIDTH_SCALE || rawScale >= MAX_ONE_HAND_WIDTH_SCALE
+                    updateLimitState(hitLimit)
+                    if (abs(clamped - lastAppliedOneHandWidthScale) >= 0.01f) {
+                        lastAppliedOneHandWidthScale = clamped
+                        writeOneHandWidthScale(context, clamped, landscape)
+                        notifyGeometryChanged()
+                    }
+                } else {
+                    val dx = event.rawX - dragStartRawX
+                    // Dragging inward increases side padding; outward decreases side padding.
+                    val inwardDx = if (activeEdge == ActiveEdge.LEFT) dx else -dx
+                    val maxTravelPx = (width * 0.22f).coerceAtLeast(dp(48f))
+                    val rawScale = startSidePaddingScale + (inwardDx / maxTravelPx) * MAX_SIDE_PADDING_SCALE
+                    val clamped = rawScale.coerceIn(MIN_SIDE_PADDING_SCALE, MAX_SIDE_PADDING_SCALE)
+                    val hitLimit = rawScale <= MIN_SIDE_PADDING_SCALE || rawScale >= MAX_SIDE_PADDING_SCALE
+                    updateLimitState(hitLimit)
+                    if (abs(clamped - lastAppliedSidePaddingScale) >= 0.02f) {
+                        lastAppliedSidePaddingScale = clamped
+                        writeGeometryInPlace(
+                            heightScale = lastAppliedHeightScale,
+                            sidePaddingScale = clamped,
+                            dockedBottomOffsetDp = lastAppliedDockedOffsetDp,
+                            landscape = landscape,
+                        )
+                    }
                 }
             }
 
@@ -992,8 +1213,18 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
 
     private fun hitTestEdge(x: Float, y: Float): ActiveEdge {
         val edgeSlop = dp(42f)
+        if (resolveActiveResizeMode() == ResizeMode.THUMB) {
+            val centerX = width * 0.5f
+            val centerY = height * 0.5f
+            val splitHalfW = dp(24f)
+            val splitHalfH = dp(40f)
+            if (abs(x - centerX) <= splitHalfW && abs(y - centerY) <= splitHalfH) {
+                return ActiveEdge.SPLIT_CENTER
+            }
+        }
         return when {
             y <= edgeSlop -> ActiveEdge.TOP
+            y >= height - edgeSlop -> ActiveEdge.BOTTOM
             x <= edgeSlop -> ActiveEdge.LEFT
             x >= width - edgeSlop -> ActiveEdge.RIGHT
             else -> ActiveEdge.NONE
@@ -1060,9 +1291,14 @@ class KeyboardResizeOverlayView @JvmOverloads constructor(
         const val MAX_DOCKED_OFFSET_DP = 80
         const val MIN_ALPHA_PERCENT = 0
         const val MAX_ALPHA_PERCENT = 100
+        const val MIN_ONE_HAND_WIDTH_SCALE = 0.65f
+        const val MAX_ONE_HAND_WIDTH_SCALE = 0.90f
+        const val MIN_SPLIT_SPACER_SCALE = 0.40f
+        const val MAX_SPLIT_SPACER_SCALE = 2.00f
+        const val DEFAULT_SPLIT_SPACER_SCALE = 1.00f
 
         private const val COLOR_SCRIM_OPAQUE_RESTING = 0x3810131A.toInt()
-        private const val COLOR_COBALT = 0xFF2563EB.toInt()
+        private const val COLOR_COBALT = 0xFF3B6EF6.toInt()
         private const val COLOR_LIMIT_ALERT = 0xFFEF4444.toInt()
         private const val COLOR_CARD_DARK = 0xFF1C1E24.toInt()
         private const val COLOR_SEGMENT_TRACK = 0xFF12141A.toInt()

@@ -63,15 +63,12 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     private lateinit var clipboardRecyclerView: ClipboardHistoryRecyclerView
     private lateinit var placeholderView: TextView
-    private var undoBar: LinearLayout? = null
-    private var undoLabel: TextView? = null
-    private var undoBtn: TextView? = null
     internal lateinit var clipboardAdapter: ClipboardAdapter
 
     private val undoHandler = Handler(Looper.getMainLooper())
     private var pendingUndoEntry: ClipboardHistoryEntry? = null
     private val undoTimeoutRunnable = Runnable {
-        dismissUndoBar(finalizePending = true)
+        dismissUndoSlot(finalizePending = true)
     }
 
     private var pinModeButton: ImageButton? = null
@@ -114,16 +111,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
             onSelectionChanged = {
                 populateClipboardHeader()
             }
+            onUndoClicked = {
+                restorePendingDeletedEntry()
+            }
         }
         placeholderView = findViewById(R.id.clipboard_empty_view)
-        undoBar = findViewById(R.id.kb_clipboard_undo_bar)
-        undoLabel = findViewById(R.id.kb_clipboard_undo_label)
-        undoBtn = findViewById(R.id.kb_clipboard_undo_btn)
-        undoBtn?.setOnClickListener { btn ->
-            AudioAndHapticFeedbackManager.getInstance()
-                .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
-            restorePendingDeletedEntry()
-        }
         clipboardRecyclerView = findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list).apply {
             val colCount = resources.getInteger(R.integer.config_clipboard_keyboard_col_count)
             layoutManager = StaggeredGridLayoutManager(colCount, StaggeredGridLayoutManager.VERTICAL)
@@ -135,7 +127,6 @@ class ClipboardHistoryView @JvmOverloads constructor(
                 handleEntrySwipedForDelete(pos)
             }
         }
-        styleUndoBar()
         populateClipboardHeader()
     }
 
@@ -249,6 +240,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             setOnClickListener {
                 AudioAndHapticFeedbackManager.getInstance()
                     .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                dismissUndoSlot(finalizePending = true, notify = false)
                 clipboardAdapter.isPinEditMode = !clipboardAdapter.isPinEditMode
                 isShowingDeleteConfirmation = false
                 populateClipboardHeader()
@@ -270,6 +262,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             setOnClickListener {
                 AudioAndHapticFeedbackManager.getInstance()
                     .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+                dismissUndoSlot(finalizePending = true, notify = false)
                 clipboardAdapter.isDeleteMode = true
                 isShowingDeleteConfirmation = false
                 populateClipboardHeader()
@@ -555,7 +548,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         isShowingDeleteConfirmation = false
         clipboardAdapter.isPinEditMode = false
         clipboardAdapter.isDeleteMode = false
-        dismissUndoBarImmediate(finalizePending = true)
+        dismissUndoSlot(finalizePending = true, notify = false)
         historyManager.prepareClipboardHistory()
         historyManager.setHistoryChangeListener(this)
         clipboardAdapter.clipboardHistoryManager = historyManager
@@ -616,7 +609,6 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val sv = Settings.getValues() ?: return
         val colors = sv.mColors ?: return
         populateClipboardHeader()
-        styleUndoBar()
         val textColor = colors.get(ColorType.KEY_TEXT)
         clipboardAdapter.itemTextColor = textColor
         placeholderView.setTextColor(ColorUtils.setAlphaComponent(textColor, 170))
@@ -632,7 +624,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     fun stopClipboardHistory() {
         if (!this::clipboardAdapter.isInitialized) return
-        dismissUndoBarImmediate(finalizePending = true)
+        dismissUndoSlot(finalizePending = true, notify = false)
         isShowingDeleteConfirmation = false
         clipboardAdapter.isPinEditMode = false
         clipboardAdapter.isDeleteMode = false
@@ -643,115 +635,58 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        dismissUndoBarImmediate(finalizePending = true)
+        dismissUndoSlot(finalizePending = true, notify = false)
     }
 
-    private fun handleEntrySwipedForDelete(position: Int) {
+    private fun handleEntrySwipedForDelete(adapterPosition: Int) {
         if (!::clipboardHistoryManager.isInitialized) return
+        val managerPos = clipboardAdapter.toManagerPosition(adapterPosition)
+        if (managerPos < 0) return
+
+        // Finalize any prior pending undo slot cleanly before deleting the new clip.
         pendingUndoEntry?.let { prior ->
             clipboardHistoryManager.finalizeDeletedEntry(prior)
         }
         pendingUndoEntry = null
+        clipboardAdapter.clearPendingUndoSlot()
         undoHandler.removeCallbacks(undoTimeoutRunnable)
 
-        val removed = clipboardHistoryManager.removeEntryForUndo(position)
-        clipboardAdapter.notifyDataSetChanged()
-        if (removed == null) return
+        val removed = clipboardHistoryManager.removeEntryForUndo(managerPos)
+        if (removed == null) {
+            clipboardAdapter.notifyDataSetChanged()
+            return
+        }
 
+        val slotPosition = managerPos.coerceIn(0, clipboardHistoryManager.getHistorySize())
         pendingUndoEntry = removed
-        showUndoBar()
+        clipboardAdapter.setPendingUndoSlot(slotPosition, removed)
+        clipboardAdapter.notifyDataSetChanged()
         undoHandler.postDelayed(undoTimeoutRunnable, UNDO_TIMEOUT_MS)
     }
 
-    private fun restorePendingDeletedEntry() {
+    internal fun restorePendingDeletedEntry() {
         val pending = pendingUndoEntry ?: return
         pendingUndoEntry = null
+        clipboardAdapter.clearPendingUndoSlot()
         undoHandler.removeCallbacks(undoTimeoutRunnable)
         if (::clipboardHistoryManager.isInitialized) {
             clipboardHistoryManager.restoreDeletedEntry(pending)
         }
         clipboardAdapter.notifyDataSetChanged()
-        hideUndoBar()
     }
 
-    private fun styleUndoBar() {
-        val bar = undoBar ?: return
-        val colors = Settings.getValues()?.mColors ?: return
-        val density = context.resources.displayMetrics.density
-        val surface = colors.get(ColorType.KEY_BACKGROUND)
-        val opaqueSurface = if (Color.alpha(surface) == 0) 0xFF1E2026.toInt() else ColorUtils.setAlphaComponent(surface, 245)
-        val textColor = colors.get(ColorType.KEY_TEXT)
-        val accent = colors.get(ColorType.CLIPBOARD_PIN)
-        bar.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 12f * density
-            setColor(opaqueSurface)
-            setStroke((1f * density).roundToInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(textColor, 48))
-        }
-        undoLabel?.setTextColor(textColor)
-        undoLabel?.let { KeyboardTypeface.applyToTextView(it) }
-        undoBtn?.setTextColor(accent)
-        undoBtn?.let { KeyboardTypeface.applyToTextView(it) }
-    }
-
-    private fun showUndoBar() {
-        val bar = undoBar ?: return
-        styleUndoBar()
-        bar.animate().cancel()
-        bar.visibility = View.VISIBLE
-        if (KeyboardMotionUtil.areAnimationsEnabled(context)) {
-            bar.alpha = 0f
-            bar.animate()
-                .alpha(1f)
-                .setDuration(KeyboardMotionUtil.DURATION_UNDO_FADE_MS)
-                .setInterpolator(KeyboardMotionUtil.EXIT_INTERPOLATOR)
-                .start()
-        } else {
-            bar.alpha = 1f
-        }
-    }
-
-    private fun hideUndoBar() {
-        val bar = undoBar ?: return
-        bar.animate().cancel()
-        if (bar.visibility != View.VISIBLE) return
-        if (KeyboardMotionUtil.areAnimationsEnabled(context)) {
-            bar.animate()
-                .alpha(0f)
-                .setDuration(KeyboardMotionUtil.DURATION_UNDO_FADE_MS)
-                .setInterpolator(KeyboardMotionUtil.EXIT_INTERPOLATOR)
-                .withEndAction {
-                    bar.visibility = View.GONE
-                    bar.alpha = 1f
-                }
-                .start()
-        } else {
-            bar.visibility = View.GONE
-            bar.alpha = 1f
-        }
-    }
-
-    private fun dismissUndoBar(finalizePending: Boolean) {
+    private fun dismissUndoSlot(finalizePending: Boolean, notify: Boolean = true) {
         undoHandler.removeCallbacks(undoTimeoutRunnable)
         val pending = pendingUndoEntry
         pendingUndoEntry = null
+        if (this::clipboardAdapter.isInitialized) {
+            clipboardAdapter.clearPendingUndoSlot()
+        }
         if (finalizePending && pending != null && ::clipboardHistoryManager.isInitialized) {
             clipboardHistoryManager.finalizeDeletedEntry(pending)
         }
-        hideUndoBar()
-    }
-
-    private fun dismissUndoBarImmediate(finalizePending: Boolean) {
-        undoHandler.removeCallbacks(undoTimeoutRunnable)
-        val pending = pendingUndoEntry
-        pendingUndoEntry = null
-        if (finalizePending && pending != null && ::clipboardHistoryManager.isInitialized) {
-            clipboardHistoryManager.finalizeDeletedEntry(pending)
-        }
-        undoBar?.let { bar ->
-            bar.animate().cancel()
-            bar.visibility = View.GONE
-            bar.alpha = 1f
+        if (notify && this::clipboardAdapter.isInitialized) {
+            clipboardAdapter.notifyDataSetChanged()
         }
     }
 

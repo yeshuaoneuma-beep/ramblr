@@ -15,23 +15,39 @@ import helium314.keyboard.latin.database.ClipboardDao
 import helium314.keyboard.latin.personalization.PersonalizationHelper
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.settings.SettingsSubtype.Companion.toSettingsSubtype
 import helium314.keyboard.latin.settings.createPrefKeyForBooleanSettings
 import helium314.keyboard.latin.settings.findIndexOfDefaultSetting
 import helium314.keyboard.latin.settings.isFloatingKeyboardEnabled
 import helium314.keyboard.latin.settings.readDockedBottomOffsetDp
+import helium314.keyboard.latin.settings.readOneHandBottomOffsetDp
+import helium314.keyboard.latin.settings.readOneHandHeightScale
+import helium314.keyboard.latin.settings.readOneHandWidthScale
+import helium314.keyboard.latin.settings.readThumbBottomOffsetDp
+import helium314.keyboard.latin.settings.readThumbHeightScale
 import helium314.keyboard.latin.settings.resetFloatingGeometry as resetFloatingGeometryPrefs
 import helium314.keyboard.latin.settings.setFloatingKeyboardEnabled
 import helium314.keyboard.latin.settings.writeDockedBottomOffsetDp
+import helium314.keyboard.latin.settings.writeOneHandBottomOffsetDp
+import helium314.keyboard.latin.settings.writeOneHandHeightScale
+import helium314.keyboard.latin.settings.writeOneHandWidthScale
+import helium314.keyboard.latin.settings.writeSplitSpacerScale
+import helium314.keyboard.latin.settings.writeThumbBottomOffsetDp
+import helium314.keyboard.latin.settings.writeThumbHeightScale
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.FoldableUtils
+import helium314.keyboard.latin.utils.LayoutType
 import helium314.keyboard.latin.utils.SubtypeLocaleUtils
 import helium314.keyboard.latin.utils.SubtypeSettings
 import helium314.keyboard.latin.utils.SubtypeUtilsAdditional
 import helium314.keyboard.latin.utils.ToolbarKey
 import helium314.keyboard.latin.utils.ToolbarMode
 import helium314.keyboard.latin.utils.clearCustomToolbarKeyCodes
+import helium314.keyboard.latin.utils.defaultToolbarPref
 import helium314.keyboard.latin.utils.getEnabledToolbarKeys
 import helium314.keyboard.latin.utils.locale
+import helium314.keyboard.latin.utils.mainLayoutNameOrQwerty
+import helium314.keyboard.latin.utils.MAX_MINIMAL_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
 import java.util.Locale
 
@@ -88,6 +104,12 @@ data class ClipboardClipItem(
     val mimeTypes: List<String>?,
 )
 
+data class BundledLayoutOption(
+    val name: String,
+    val displayName: String,
+    val previewRows: List<String>,
+)
+
 /**
  * Clean Kotlin settings facade over HeliBoard's DeviceProtected SharedPreferences for `:app`.
  * Every mutator triggers [RhemaLatinIME.requestLiveReload].
@@ -107,6 +129,19 @@ object KeyboardSettingsController {
     const val CLIPBOARD_RETENTION_24_HOURS = 1440
     const val CLIPBOARD_RETENTION_7_DAYS = 10080
     const val CUSTOM_THEME_SLOT_COUNT = CustomThemeSlotsCodec.MAX_SLOTS
+    const val MIN_ONE_HAND_WIDTH_SCALE = 0.65f
+    const val MAX_ONE_HAND_WIDTH_SCALE = 0.90f
+    const val MIN_SPLIT_SPACER_SCALE = 0.40f
+    const val MAX_SPLIT_SPACER_SCALE = 2.00f
+
+    val MINIMAL_DEFAULT_TOOLBAR_KEYS: List<ToolbarKey> = listOf(
+        ToolbarKey.AI_POLISH,
+        ToolbarKey.CLIPBOARD,
+        ToolbarKey.TRANSLATE,
+        ToolbarKey.VOICE,
+        ToolbarKey.MODES,
+        ToolbarKey.BUBBLE,
+    )
 
     private fun prefs(context: Context): SharedPreferences =
         DeviceProtectedUtils.getSharedPreferences(context)
@@ -811,6 +846,203 @@ object KeyboardSettingsController {
     fun setKeyHintsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean(Settings.PREF_SHOW_HINTS, enabled) }
         RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Modular Minimalist Chrome & Key Access ----
+
+    fun isDualRowTopBarEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_DUAL_ROW_TOP_BAR, Defaults.PREF_DUAL_ROW_TOP_BAR)
+
+    fun setDualRowTopBarEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_DUAL_ROW_TOP_BAR, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isMinimalHairlineDrawerEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_MINIMAL_HAIRLINE_DRAWER, Defaults.PREF_MINIMAL_HAIRLINE_DRAWER)
+
+    fun setMinimalHairlineDrawerEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_MINIMAL_HAIRLINE_DRAWER, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isSpacebarBrandLabelEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_SPACEBAR_BRAND_LABEL, Defaults.PREF_SPACEBAR_BRAND_LABEL)
+
+    fun setSpacebarBrandLabelEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SPACEBAR_BRAND_LABEL, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isCommaMicLongPressEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_COMMA_MIC_LONG_PRESS, Defaults.PREF_COMMA_MIC_LONG_PRESS)
+
+    fun setCommaMicLongPressEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_COMMA_MIC_LONG_PRESS, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isDedicatedEmojiKeyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_DEDICATED_EMOJI_KEY, Defaults.PREF_SHOW_EMOJI_KEY)
+
+    fun setDedicatedEmojiKeyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_DEDICATED_EMOJI_KEY, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isEmojiOnEnterKeyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_EMOJI_ON_ENTER_KEY, Defaults.PREF_EMOJI_ON_ENTER_KEY)
+
+    fun setEmojiOnEnterKeyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_EMOJI_ON_ENTER_KEY, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isThumbSplitEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, Defaults.PREF_THUMB_SPLIT_ENABLED)
+
+    fun setThumbSplitEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun isMinimalChromePresetActive(context: Context): Boolean =
+        isDualRowTopBarEnabled(context) &&
+            isMinimalHairlineDrawerEnabled(context) &&
+            isSpacebarBrandLabelEnabled(context)
+
+    fun applyChromeStylePreset(context: Context, minimal: Boolean) {
+        val sharedPrefs = prefs(context)
+        val savedToolbarRaw = sharedPrefs.getString(Settings.PREF_TOOLBAR_KEYS, null)
+        val isUntouchedToolbar = savedToolbarRaw == null || savedToolbarRaw == defaultToolbarPref
+        sharedPrefs.edit {
+            putBoolean(Settings.PREF_DUAL_ROW_TOP_BAR, minimal)
+            putBoolean(Settings.PREF_MINIMAL_HAIRLINE_DRAWER, minimal)
+            putBoolean(Settings.PREF_SPACEBAR_BRAND_LABEL, minimal)
+        }
+        if (minimal && isUntouchedToolbar) {
+            setToolbarKeys(context, MINIMAL_DEFAULT_TOOLBAR_KEYS.take(MAX_MINIMAL_TOOLBAR_ICONS))
+        } else {
+            RhemaLatinIME.requestLiveReload()
+        }
+    }
+
+    // ---- Per-Mode Independent Resize Geometry ----
+
+    fun getOneHandHeightScale(context: Context, landscape: Boolean = isLandscape(context)): Float =
+        readOneHandHeightScale(context, landscape)
+
+    fun setOneHandHeightScale(context: Context, scale: Float, landscape: Boolean = isLandscape(context)) {
+        writeOneHandHeightScale(context, scale, landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getOneHandWidthScale(context: Context, landscape: Boolean = isLandscape(context)): Float =
+        readOneHandWidthScale(context, landscape)
+
+    fun setOneHandWidthScale(context: Context, scale: Float, landscape: Boolean = isLandscape(context)) {
+        writeOneHandWidthScale(context, scale, landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getOneHandBottomOffsetDp(context: Context, landscape: Boolean = isLandscape(context)): Int =
+        readOneHandBottomOffsetDp(context, landscape)
+
+    fun setOneHandBottomOffsetDp(context: Context, offsetDp: Int, landscape: Boolean = isLandscape(context)) {
+        writeOneHandBottomOffsetDp(context, offsetDp, landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getThumbHeightScale(context: Context, landscape: Boolean = isLandscape(context)): Float =
+        readThumbHeightScale(context, landscape)
+
+    fun setThumbHeightScale(context: Context, scale: Float, landscape: Boolean = isLandscape(context)) {
+        writeThumbHeightScale(context, scale, landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getThumbBottomOffsetDp(context: Context, landscape: Boolean = isLandscape(context)): Int =
+        readThumbBottomOffsetDp(context, landscape)
+
+    fun setThumbBottomOffsetDp(context: Context, offsetDp: Int, landscape: Boolean = isLandscape(context)) {
+        writeThumbBottomOffsetDp(context, offsetDp, landscape)
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getSplitSpacerScale(context: Context, landscape: Boolean = isLandscape(context)): Float =
+        Settings.readSplitSpacerScale(prefs(context), landscape, isFoldedSafe())
+            .coerceIn(MIN_SPLIT_SPACER_SCALE, MAX_SPLIT_SPACER_SCALE)
+
+    fun setSplitSpacerScale(context: Context, scale: Float, landscape: Boolean = isLandscape(context)) {
+        writeSplitSpacerScale(context, scale, landscape, isFoldedSafe())
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    // ---- Bundled Main Layouts ----
+
+    fun getBundledMainLayouts(context: Context): List<BundledLayoutOption> {
+        val bundledNames = runCatching {
+            context.assets.list("layouts/main").orEmpty()
+                .map { it.substringBeforeLast('.') }
+                .toSet()
+        }.getOrElse { emptySet() }
+
+        val candidates = listOf(
+            BundledLayoutOption("qwerty", "QWERTY", listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")),
+            BundledLayoutOption("qwertz", "QWERTZ", listOf("QWERTZUIOP", "ASDFGHJKL", "YXCVBNM")),
+            BundledLayoutOption("azerty", "AZERTY", listOf("AZERTYUIOP", "QSDFGHJKLM", "WXCVBN")),
+            BundledLayoutOption("dvorak", "Dvorak", listOf("',.PYFGCRL", "AOEUIDHTNS", ";QJKXBMWVZ")),
+            BundledLayoutOption("colemak", "Colemak", listOf("QWFPGJLUY;", "ARSTDHNEIO", "ZXCVBKM")),
+            BundledLayoutOption("colemak_dh", "Colemak-DH", listOf("QWFPBJLUY;", "ARSTGMNEIO", "ZXCDVKH")),
+            BundledLayoutOption("workman", "Workman", listOf("QDRWBJFUP;", "ASHTGYNEOI", "ZXMCVKL")),
+            BundledLayoutOption("pcqwerty", "PC QWERTY", listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL")),
+        )
+        return if (bundledNames.isEmpty()) {
+            candidates.take(1)
+        } else {
+            candidates.filter { it.name in bundledNames }
+        }
+    }
+
+    fun getActiveMainLayoutName(context: Context): String {
+        ensureSubtypesInitialized(context)
+        return SubtypeSettings.getSelectedSubtype(prefs(context)).mainLayoutNameOrQwerty()
+    }
+
+    fun setActiveMainLayoutName(context: Context, layoutName: String): Boolean {
+        val validLayouts = getBundledMainLayouts(context)
+        if (validLayouts.none { it.name == layoutName }) return false
+        ensureSubtypesInitialized(context)
+        val sharedPrefs = prefs(context)
+        val currentSubtype = SubtypeSettings.getSelectedSubtype(sharedPrefs)
+        val fromSettings = currentSubtype.toSettingsSubtype()
+        val toSettings = fromSettings.withLayout(LayoutType.MAIN, layoutName)
+        if (fromSettings == toSettings) return true
+
+        val targetSubtype = if (toSettings.isSameAsDefault()) {
+            SubtypeSettings.getResourceSubtypesForLocale(toSettings.locale)
+                .firstOrNull { it.mainLayoutNameOrQwerty() == layoutName }
+                ?: toSettings.toAdditionalSubtype()
+        } else {
+            toSettings.toAdditionalSubtype()
+        }
+
+        SubtypeUtilsAdditional.changeAdditionalSubtype(fromSettings, toSettings, context)
+        if (!SubtypeSettings.isEnabled(targetSubtype)) {
+            SubtypeSettings.addEnabledSubtype(sharedPrefs, targetSubtype)
+        }
+        SubtypeSettings.setSelectedSubtype(sharedPrefs, targetSubtype)
+        if (RichInputMethodManager.isInitialized()) {
+            RichInputMethodManager.getInstance().refreshSubtypeCaches()
+            RichInputMethodManager.getInstance().onSubtypeChanged(targetSubtype)
+        }
+        val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
+        if (switcher?.mainKeyboardView != null) {
+            switcher.reloadMainKeyboard()
+        } else {
+            RhemaLatinIME.requestLiveReload()
+        }
+        return true
     }
 
     // ---- Size, Fonts & Feedback ----

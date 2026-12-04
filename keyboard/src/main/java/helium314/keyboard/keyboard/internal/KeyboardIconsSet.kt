@@ -166,8 +166,14 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.SPLIT -> R.drawable.ic_ime_switcher
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_more_horiz
-                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_writing_assistant
                     ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
+                    ToolbarKey.TRANSLATE -> R.drawable.kb_ic_translate
+                    ToolbarKey.MODES -> R.drawable.kb_ic_modes
+                    ToolbarKey.LAYOUTS -> R.drawable.kb_ic_layouts
+                    ToolbarKey.THEMES -> R.drawable.kb_ic_themes
+                    ToolbarKey.LANGUAGES -> R.drawable.kb_ic_languages
+                    ToolbarKey.RESIZE -> R.drawable.kb_ic_keyboard_size
                 })
             }
         } }
@@ -237,8 +243,14 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.SPLIT -> R.drawable.ic_ime_switcher
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_more_horiz
-                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_writing_assistant
                     ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
+                    ToolbarKey.TRANSLATE -> R.drawable.kb_ic_translate
+                    ToolbarKey.MODES -> R.drawable.kb_ic_modes
+                    ToolbarKey.LAYOUTS -> R.drawable.kb_ic_layouts
+                    ToolbarKey.THEMES -> R.drawable.kb_ic_themes
+                    ToolbarKey.LANGUAGES -> R.drawable.kb_ic_languages
+                    ToolbarKey.RESIZE -> R.drawable.kb_ic_keyboard_size
                 })
             }
         } }
@@ -308,8 +320,14 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.SPLIT -> R.drawable.kb_ic_split
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_tools_grid
-                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.AI_POLISH -> R.drawable.kb_ic_writing_assistant
                     ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
+                    ToolbarKey.TRANSLATE -> R.drawable.kb_ic_translate
+                    ToolbarKey.MODES -> R.drawable.kb_ic_modes
+                    ToolbarKey.LAYOUTS -> R.drawable.kb_ic_layouts
+                    ToolbarKey.THEMES -> R.drawable.kb_ic_themes
+                    ToolbarKey.LANGUAGES -> R.drawable.kb_ic_languages
+                    ToolbarKey.RESIZE -> R.drawable.kb_ic_keyboard_size
                 })
             }
         } }

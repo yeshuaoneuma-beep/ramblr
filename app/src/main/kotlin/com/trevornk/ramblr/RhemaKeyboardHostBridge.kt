@@ -11,12 +11,17 @@ import android.util.Log
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import com.yeshua.rhemacadence.keyboard.KeyboardEngineStatus
+import com.yeshua.rhemacadence.keyboard.KeyboardTranslationLanguage
+import com.yeshua.rhemacadence.keyboard.KeyboardTranslationResult
 import com.yeshua.rhemacadence.keyboard.KeyboardVoiceHost
 import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridge
 import com.yeshua.rhemacadence.keyboard.VoiceDictationPhase
 import com.yeshua.rhemacadence.keyboard.VoiceDictationUiState
 import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Narrow internal control interface over [DictationRuntime] so host-bridge unit tests can inject
@@ -146,6 +151,13 @@ class RhemaKeyboardHostBridge internal constructor(
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var bubbleParkedListener: ((Boolean) -> Unit)? = null
     private var migrationsRun: Boolean = false
+    private val activeTranslateCall = AtomicReference<InFlightCall?>(null)
+    private val translateCursor = CleanupWaterfallCursor()
+    private val translateExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "rhema-kb-inline-translate").apply { isDaemon = true }
+        }
+    }
 
     override fun isVoiceDictationAvailable(): Boolean = true
 
@@ -195,6 +207,7 @@ class RhemaKeyboardHostBridge internal constructor(
         currentPackageName = packageName
         currentInputType = inputType
         currentImeOptions = imeOptions
+        cancelInlineTranslation()
         if (isBlockedEditor()) {
             cancelActiveDictationInternal(pushIdle = false)
         }
@@ -328,6 +341,7 @@ class RhemaKeyboardHostBridge internal constructor(
 
     override fun onKeyboardHidden() {
         setKeyboardVisibleCallback(false)
+        cancelInlineTranslation()
         cancelActiveDictationInternal(pushIdle = true)
     }
 
@@ -361,6 +375,7 @@ class RhemaKeyboardHostBridge internal constructor(
 
     override fun onHostDestroyed() {
         setKeyboardVisibleCallback(false)
+        cancelInlineTranslation()
         val controlToTeardown: DictationRuntimeControl?
         val initToTeardown: ImeNativeRuntimeTaskQueue.Initialization?
         synchronized(lifecycleLock) {
@@ -868,10 +883,192 @@ class RhemaKeyboardHostBridge internal constructor(
         }
     }
 
+    // ---- Inline Translate Bridge (reusing KeyboardTranslation + KeyboardTranslationRouting) ----
+
+    override fun getTranslationLanguages(): List<KeyboardTranslationLanguage> =
+        KeyboardTranslation.ALL.map { lang ->
+            KeyboardTranslationLanguage(
+                code = lang.code,
+                englishName = lang.englishName,
+                nativeName = lang.nativeName,
+            )
+        }
+
+    override fun getInlineTranslateSourceCode(): String {
+        val raw = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_INLINE_TRANSLATE_SOURCE, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        return raw?.takeIf { KeyboardTranslation.byCode(it) != null } ?: "auto"
+    }
+
+    override fun setInlineTranslateSourceCode(code: String) {
+        val trimmed = code.trim()
+        val normalized = if (trimmed.isEmpty() || trimmed.equals("auto", ignoreCase = true)) {
+            null
+        } else {
+            trimmed.takeIf { KeyboardTranslation.byCode(it) != null }
+        }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+            if (normalized == null) remove(KEY_INLINE_TRANSLATE_SOURCE) else putString(KEY_INLINE_TRANSLATE_SOURCE, normalized)
+        }.apply()
+    }
+
+    override fun getInlineTranslateTargetCode(): String {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val explicit = prefs.getString(KEY_INLINE_TRANSLATE_TARGET, null)
+            ?.trim()
+            ?.takeIf { KeyboardTranslation.byCode(it) != null }
+        if (explicit != null) return explicit
+        val dictationTarget = KeyboardTranslation.target(appContext)?.code
+        if (dictationTarget != null) return dictationTarget
+        val chosenFirst = KeyboardTranslation.chosen(appContext).firstOrNull()?.code
+        if (chosenFirst != null) return chosenFirst
+        return DEFAULT_INLINE_TRANSLATE_TARGET
+    }
+
+    override fun setInlineTranslateTargetCode(code: String) {
+        val normalized = code.trim().takeIf { KeyboardTranslation.byCode(it) != null } ?: return
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_INLINE_TRANSLATE_TARGET, normalized)
+            .apply()
+    }
+
+    override fun isInlineTranslateAvailable(): Boolean =
+        KeyboardTranslationReadiness.cloudReady(appContext) && !KeyboardTranslationReadiness.consentMissing(appContext)
+
+    override fun translateInlineText(
+        text: String,
+        sourceCode: String,
+        targetCode: String,
+        onResult: (KeyboardTranslationResult) -> Unit,
+    ) {
+        if (isBlockedEditor()) {
+            onResult(KeyboardTranslationResult.Failure("Translate disabled in sensitive fields"))
+            return
+        }
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            onResult(KeyboardTranslationResult.Failure("Type text to translate"))
+            return
+        }
+        val targetLang = KeyboardTranslation.byCode(targetCode)
+        if (targetLang == null) {
+            onResult(KeyboardTranslationResult.Failure("Unsupported target language"))
+            return
+        }
+        val route = KeyboardTranslationReadiness.route(appContext, targetLang.englishName)
+        if (route !is KeyboardTranslationRouting.Route.Cloud) {
+            val message = if (route is KeyboardTranslationRouting.Route.Unavailable) {
+                runCatching { appContext.getString(KeyboardTranslationRouting.messageRes(route.reason)) }
+                    .getOrDefault("Set up a cloud AI provider in Settings")
+            } else {
+                "Set up a cloud AI provider in Settings"
+            }
+            onResult(KeyboardTranslationResult.Failure(message))
+            return
+        }
+
+        val call = InFlightCall()
+        activeTranslateCall.getAndSet(call)?.cancel()
+
+        val sourceLang = if (sourceCode.isBlank() || sourceCode.equals("auto", ignoreCase = true)) {
+            null
+        } else {
+            KeyboardTranslation.byCode(sourceCode)
+        }
+        val vocab = runCatching {
+            val raw = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("custom_vocabulary_terms", VocabularyTerms.DEFAULT_SERIALIZED)
+            VocabularyTerms.parse(raw)
+        }.getOrDefault(emptyList())
+        val basePrompt = KeyboardTranslationRouting.prompt(
+            cleanupEnabled = false,
+            stylePrompt = "",
+            vocabulary = vocab,
+            languageName = targetLang.englishName,
+        )
+        val prompt = if (sourceLang != null) {
+            "The input text is in ${sourceLang.englishName}.\n$basePrompt"
+        } else {
+            basePrompt
+        }
+
+        translateExecutor.execute {
+            if (call.isCancelled || isBlockedEditor()) {
+                activeTranslateCall.compareAndSet(call, null)
+                onResult(KeyboardTranslationResult.Cancelled)
+                return@execute
+            }
+            try {
+                CleanupWaterfallExecutor.execute(
+                    text = trimmed,
+                    prompt = prompt,
+                    waterfall = route.waterfall,
+                    cursor = translateCursor,
+                    cancelHolder = call,
+                    credentialLookup = { slot ->
+                        ProviderCredentialStore.getLegacyByKind(
+                            appContext,
+                            ProviderChainRuntime.providerKindForCleanupSlot(slot),
+                        )
+                    },
+                    entryCredentialLookup = { entryId -> ProviderCredentialStore.get(appContext, entryId) },
+                    vaultCredentialLookup = { vaultKeyId -> ApiKeyVaultStore.resolveSecret(appContext, vaultKeyId) },
+                    transport = RealCleanupHttpTransport,
+                    localInference = RealLocalInferenceEngine,
+                    localModelPath = { null },
+                    localVocabulary = emptyList(),
+                    vocabularyTerms = vocab,
+                    nowMs = System::currentTimeMillis,
+                    benchmarkContext = null,
+                    temperatureCacheContext = appContext,
+                    benchmarkCorrelationId = null,
+                    fidelityGuard = false,
+                    bypassOutputGuard = true,
+                    onStageStatus = {},
+                ) { result ->
+                    activeTranslateCall.compareAndSet(call, null)
+                    val translated = result.text?.trim()
+                    when {
+                        call.isCancelled || result.error.equals("Cleanup cancelled", ignoreCase = true) -> {
+                            onResult(KeyboardTranslationResult.Cancelled)
+                        }
+                        !translated.isNullOrEmpty() -> {
+                            onResult(KeyboardTranslationResult.Success(translated))
+                        }
+                        else -> {
+                            onResult(
+                                KeyboardTranslationResult.Failure(
+                                    KeyboardAiPolishPrompts.sanitizeFailureMessage(result.error),
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                activeTranslateCall.compareAndSet(call, null)
+                if (call.isCancelled) {
+                    onResult(KeyboardTranslationResult.Cancelled)
+                } else {
+                    onResult(KeyboardTranslationResult.Failure("Translation failed"))
+                }
+            }
+        }
+    }
+
+    override fun cancelInlineTranslation() {
+        activeTranslateCall.getAndSet(null)?.cancel()
+    }
+
     companion object {
         private const val TAG = "RhemaKeyboardBridge"
         private const val PREFS_NAME = "ramblr"
         private const val KEY_DICTATION_HISTORY_ENABLED = "dictation_history_enabled"
+        internal const val KEY_INLINE_TRANSLATE_SOURCE = "kb_inline_translate_source"
+        internal const val KEY_INLINE_TRANSLATE_TARGET = "kb_inline_translate_target"
+        private const val DEFAULT_INLINE_TRANSLATE_TARGET = "es"
         internal const val BUBBLE_UNAVAILABLE_NOTICE = "Floating bubble off • Enable in Rhema Cadence"
     }
 }

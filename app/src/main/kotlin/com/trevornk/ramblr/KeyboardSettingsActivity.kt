@@ -54,6 +54,7 @@ import com.yeshua.rhemacadence.keyboard.ScreenshotPermissionHelper
 import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.MAX_MINIMAL_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.ToolbarKey
 import kotlin.math.roundToInt
@@ -173,6 +174,16 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             savedInstanceState?.getBoolean(STATE_HAS_REQUESTED_SCREENSHOT_PERMISSION, false) ?: false
         pendingEnableScreenshotAfterSettings =
             savedInstanceState?.getBoolean(STATE_PENDING_ENABLE_SCREENSHOT_AFTER_SETTINGS, false) ?: false
+        val restoredTryText = savedInstanceState?.getString(STATE_TRY_BAR_TEXT)
+        if (!restoredTryText.isNullOrEmpty()) {
+            tryInput.setText(restoredTryText)
+            tryInput.setSelection(restoredTryText.length)
+        }
+        val restoredTryOpen = savedInstanceState?.getBoolean(STATE_TRY_BAR_OPEN, false) ?: false
+        if (restoredTryOpen) {
+            isTryBarOpen = true
+            tryBar.visibility = View.VISIBLE
+        }
 
         renderPage(currentPage, restoreRootScroll = (currentPage == Page.ROOT && rootScrollY > 0))
         skipNextOnResumeRefresh = true
@@ -192,7 +203,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         val key = intent?.getStringExtra(EXTRA_INITIAL_PAGE)?.trim()?.lowercase() ?: return null
         return when (key) {
             RhemaKeyboardBridge.SETTINGS_PAGE_CLIPBOARD -> Page.CLIPBOARD
-            "theme", "themes" -> Page.THEME
+            RhemaKeyboardBridge.SETTINGS_PAGE_LANGUAGES -> Page.LANGUAGES
+            RhemaKeyboardBridge.SETTINGS_PAGE_THEME, "themes" -> Page.THEME
             "theme_studio" -> Page.THEME_STUDIO
             else -> null
         }
@@ -352,7 +364,10 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         tryFab.animate().cancel()
 
         tryBar.visibility = View.VISIBLE
+        tryBar.bringToFront()
+        tryFab.bringToFront()
         updateTryOverlayGeometry()
+        tryFabIcon.animate().cancel()
         if (OneUiComponents.areAnimationsEnabled(this)) {
             tryBar.translationY = dp(72).toFloat()
             tryBar.alpha = 0f
@@ -371,11 +386,19 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 .setDuration(OneUiComponents.DURATION_FAB_MORPH_MS)
                 .setInterpolator(OneUiComponents.ENTER_INTERPOLATOR)
                 .start()
+
+            tryFabIcon.rotation = -90f
+            tryFabIcon.animate()
+                .rotation(0f)
+                .setDuration(DURATION_FAB_ICON_MORPH_MS)
+                .setInterpolator(OneUiComponents.ENTER_INTERPOLATOR)
+                .start()
         } else {
             tryBar.translationY = 0f
             tryBar.alpha = 1f
             tryFab.scaleX = 1f
             tryFab.scaleY = 1f
+            tryFabIcon.rotation = 0f
         }
 
         tryInput.requestFocus()
@@ -398,6 +421,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         }
         tryInput.clearFocus()
         updateTryOverlayGeometry()
+        tryFabIcon.animate().cancel()
 
         if (!immediate && OneUiComponents.areAnimationsEnabled(this)) {
             tryBar.animate()
@@ -420,12 +444,20 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 .setDuration(OneUiComponents.DURATION_FAB_MORPH_MS)
                 .setInterpolator(OneUiComponents.ENTER_INTERPOLATOR)
                 .start()
+
+            tryFabIcon.rotation = 90f
+            tryFabIcon.animate()
+                .rotation(0f)
+                .setDuration(DURATION_FAB_ICON_MORPH_MS)
+                .setInterpolator(OneUiComponents.ENTER_INTERPOLATOR)
+                .start()
         } else {
             tryBar.visibility = View.GONE
             tryBar.translationY = 0f
             tryBar.alpha = 1f
             tryFab.scaleX = 1f
             tryFab.scaleY = 1f
+            tryFabIcon.rotation = 0f
         }
     }
 
@@ -489,6 +521,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         outState.putInt(STATE_ROOT_SCROLL_Y, rootScrollY)
         outState.putBoolean(STATE_HAS_REQUESTED_SCREENSHOT_PERMISSION, hasRequestedScreenshotPermission)
         outState.putBoolean(STATE_PENDING_ENABLE_SCREENSHOT_AFTER_SETTINGS, pendingEnableScreenshotAfterSettings)
+        outState.putBoolean(STATE_TRY_BAR_OPEN, isTryBarOpen)
+        outState.putString(STATE_TRY_BAR_TEXT, tryInput.text?.toString().orEmpty())
     }
 
     override fun onDestroy() {
@@ -539,11 +573,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         -> Page.ROOT
     }
 
-    internal fun navigateBack() {
-        if (isTryBarOpen) {
-            closeTryBar()
-            return
-        }
+    internal fun navigateUp() {
         val parent = parentPageOf(currentPage)
         if (parent != null) {
             if (currentPage == Page.SIZE_AND_TRANSPARENCY) {
@@ -557,6 +587,14 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         } else {
             finish()
         }
+    }
+
+    internal fun navigateBack() {
+        if (isTryBarOpen) {
+            closeTryBar()
+            return
+        }
+        navigateUp()
     }
 
     private fun showManagedDialog(dialog: AlertDialog) {
@@ -592,9 +630,13 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             sizeTestStripView = null
             sizeResizeInput = null
             sizeStyleSelectorHandle = null
+            val imeState = if (isTryBarOpen) {
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+            } else {
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+            }
             window.setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or imeState,
             )
         }
 
@@ -651,13 +693,21 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             icon = if (page == Page.ROOT) R.drawable.ic_settings_keyboard else null,
             trailingAction = trailingAction,
             content = content,
-            onBack = { navigateBack() },
+            onBack = { navigateUp() },
             bottomBar = bottomBar,
             scrollBottomPaddingDp = 96,
         )
         pageSlot.removeAllViews()
         pageSlot.addView(screenView)
         ViewCompat.requestApplyInsets(screenView)
+        if (isTryBarOpen) {
+            tryBar.visibility = View.VISIBLE
+            tryBar.bringToFront()
+            tryFab.bringToFront()
+            if (!tryInput.hasFocus()) {
+                tryInput.requestFocus()
+            }
+        }
         updateTryOverlayGeometry()
 
         if (page == Page.ROOT && restoreRootScroll && rootScrollY > 0) {
@@ -2020,7 +2070,27 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         ) { enabled ->
             KeyboardSettingsController.setSuggestEmojisEnabled(this, enabled)
         }
-        root.addView(suggestEmojiRow)
+        val (dedicatedEmojiRow, dedicatedEmojiToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Dedicated emoji key",
+            subtitle = "Show an emoji key on the bottom row",
+            checked = KeyboardSettingsController.isDedicatedEmojiKeyEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setDedicatedEmojiKeyEnabled(this, enabled)
+        }
+        dedicatedEmojiToggle.tag = TAG_TOGGLE_DEDICATED_EMOJI_KEY
+
+        val (emojiOnEnterRow, emojiOnEnterToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Emoji access on enter key",
+            subtitle = "Don't replace the enter key with the emoji key in chat apps",
+            checked = KeyboardSettingsController.isEmojiOnEnterKeyEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setEmojiOnEnterKeyEnabled(this, enabled)
+        }
+        emojiOnEnterToggle.tag = TAG_TOGGLE_EMOJI_ON_ENTER_KEY
+
+        addFlatRows(root, listOf(suggestEmojiRow, dedicatedEmojiRow, emojiOnEnterRow))
 
         root.addView(sectionHeader("Emoji size"))
         val emojiSampleText = TextView(this).apply {
@@ -2067,7 +2137,12 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         fun toolbarSubtitle(): String {
             val enabled = KeyboardSettingsController.isToolbarEnabled(this)
             val count = KeyboardSettingsController.getToolbarKeys(this).size
-            return if (enabled) "On \u00b7 $count / $MAX_TOOLBAR_ICONS icons" else "Off"
+            val maxCount = if (KeyboardSettingsController.isDualRowTopBarEnabled(this)) {
+                MAX_MINIMAL_TOOLBAR_ICONS
+            } else {
+                MAX_TOOLBAR_ICONS
+            }
+            return if (enabled) "On \u00b7 $count / $maxCount icons" else "Off"
         }
 
         lateinit var toolbarRow: LinearLayout
@@ -2122,6 +2197,139 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
         addFlatRows(root, listOf(toolbarRow, modeRow, sizeRow, fontSizeRow))
 
+        // Modular chrome style 1-tap preset (One UI | Minimal) + individual flat toggles
+        root.addView(sectionHeader("Keyboard chrome style"))
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(4), dp(24), dp(12))
+        }
+        lateinit var oneUiPill: TextView
+        lateinit var minimalPill: TextView
+        lateinit var dualRowToggle: OneUiComponents.CobaltRingToggleView
+        lateinit var hairlineDrawerToggle: OneUiComponents.CobaltRingToggleView
+        lateinit var spacebarBrandToggle: OneUiComponents.CobaltRingToggleView
+
+        val accentColor = ContextCompat.getColor(this, R.color.oneui_accent_cobalt)
+        val primaryTextColor = attrColor(android.R.attr.textColorPrimary)
+        val outlineColor = ContextCompat.getColor(this, R.color.oneui_card_border)
+
+        fun styleChromePresetPills(minimalActive: Boolean) {
+            fun applyPill(pill: TextView, selected: Boolean) {
+                pill.isSelected = selected
+                pill.setTextColor(if (selected) Color.WHITE else primaryTextColor)
+                pill.background = OneUiComponents.roundedBg(
+                    fillColor = if (selected) accentColor else Color.TRANSPARENT,
+                    radiusPx = dp(20).toFloat(),
+                    strokeWidthPx = if (selected) 0 else dp(1).coerceAtLeast(1),
+                    strokeColor = outlineColor,
+                )
+            }
+            applyPill(oneUiPill, !minimalActive)
+            applyPill(minimalPill, minimalActive)
+        }
+
+        fun syncPresetFromIndividualToggles() {
+            styleChromePresetPills(KeyboardSettingsController.isMinimalChromePresetActive(this))
+            toolbarRow.findViewWithTag<TextView>("subtitle")?.text = toolbarSubtitle()
+        }
+
+        fun applyPreset(minimal: Boolean) {
+            KeyboardSettingsController.applyChromeStylePreset(this, minimal)
+            dualRowToggle.isChecked = minimal
+            hairlineDrawerToggle.isChecked = minimal
+            spacebarBrandToggle.isChecked = minimal
+            styleChromePresetPills(minimal)
+            toolbarRow.findViewWithTag<TextView>("subtitle")?.text = toolbarSubtitle()
+        }
+
+        oneUiPill = TextView(this).apply {
+            tag = TAG_CHROME_PRESET_ONE_UI
+            text = "One UI"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                applyPreset(minimal = false)
+            }
+        }
+        minimalPill = TextView(this).apply {
+            tag = TAG_CHROME_PRESET_MINIMAL
+            text = "Minimal"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener {
+                UiTapHaptics.tick(this)
+                applyPreset(minimal = true)
+            }
+        }
+        presetRow.addView(oneUiPill)
+        presetRow.addView(minimalPill)
+        root.addView(presetRow)
+
+        val (dualRowRow, builtDualRowToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Dual-row top bar",
+            subtitle = "Collapsible monochrome tool strip above predictions",
+            checked = KeyboardSettingsController.isDualRowTopBarEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setDualRowTopBarEnabled(this, enabled)
+            syncPresetFromIndividualToggles()
+        }
+        dualRowToggle = builtDualRowToggle
+        dualRowToggle.tag = TAG_TOGGLE_DUAL_ROW_TOP_BAR
+
+        val (hairlineDrawerRow, builtHairlineToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "4-column hairline drawer",
+            subtitle = "Flat scrolling tools grid with full-panel toolbar editor",
+            checked = KeyboardSettingsController.isMinimalHairlineDrawerEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setMinimalHairlineDrawerEnabled(this, enabled)
+            syncPresetFromIndividualToggles()
+        }
+        hairlineDrawerToggle = builtHairlineToggle
+        hairlineDrawerToggle.tag = TAG_TOGGLE_MINIMAL_DRAWER
+
+        val (spacebarBrandRow, builtSpacebarBrandToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "\"Rhema Cadence\" spacebar label",
+            subtitle = "Show a muted brand label on the spacebar",
+            checked = KeyboardSettingsController.isSpacebarBrandLabelEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setSpacebarBrandLabelEnabled(this, enabled)
+            syncPresetFromIndividualToggles()
+        }
+        spacebarBrandToggle = builtSpacebarBrandToggle
+        spacebarBrandToggle.tag = TAG_TOGGLE_SPACEBAR_BRAND
+
+        val (commaMicRow, commaMicToggle) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Comma-key mic shortcut",
+            subtitle = "Long-press comma to start voice dictation",
+            checked = KeyboardSettingsController.isCommaMicLongPressEnabled(this),
+        ) { enabled ->
+            KeyboardSettingsController.setCommaMicLongPressEnabled(this, enabled)
+        }
+        commaMicToggle.tag = TAG_TOGGLE_COMMA_MIC
+
+        styleChromePresetPills(KeyboardSettingsController.isMinimalChromePresetActive(this))
+        addFlatRows(root, listOf(dualRowRow, hairlineDrawerRow, spacebarBrandRow, commaMicRow))
+
         root.addView(sectionHeader("Keys"))
         val (numberRow, _) = KeyboardSettingsPickers.switchRow(
             context = this,
@@ -2167,7 +2375,12 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         root.addView(masterRow)
 
         val selectedKeys = KeyboardSettingsController.getToolbarKeys(this).toMutableList()
-        val counterHeader = sectionHeader("Toolbar icons (${selectedKeys.size} / $MAX_TOOLBAR_ICONS selected)")
+        val maxIcons = if (KeyboardSettingsController.isDualRowTopBarEnabled(this)) {
+            MAX_MINIMAL_TOOLBAR_ICONS
+        } else {
+            MAX_TOOLBAR_ICONS
+        }
+        val counterHeader = sectionHeader("Toolbar icons (${selectedKeys.size} / $maxIcons selected)")
         root.addView(counterHeader)
 
         val available = KeyboardSettingsController.getAvailableToolbarKeys()
@@ -2178,21 +2391,22 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
                 title = KeyboardSettingsPolicy.toolbarKeyLabel(key),
                 subtitle = null,
                 selected = key in selectedKeys,
+                icon = KeyboardSettingsPolicy.toolbarKeyIconRes(key),
             ) {
                 val nowSelected: Boolean
                 if (key in selectedKeys) {
                     selectedKeys.remove(key)
                     nowSelected = false
                 } else {
-                    if (selectedKeys.size >= MAX_TOOLBAR_ICONS) {
-                        toast("You can select up to $MAX_TOOLBAR_ICONS toolbar icons.")
+                    if (selectedKeys.size >= maxIcons) {
+                        toast("You can select up to $maxIcons toolbar icons.")
                         return@selectableRowWithHandle
                     }
                     selectedKeys.add(key)
                     nowSelected = true
                 }
                 KeyboardSettingsController.setToolbarKeys(this, selectedKeys)
-                counterHeader.text = "Toolbar icons (${selectedKeys.size} / $MAX_TOOLBAR_ICONS selected)"
+                counterHeader.text = "Toolbar icons (${selectedKeys.size} / $maxIcons selected)"
                 handle.setSelectedState(nowSelected)
             }
             handle.row
@@ -2952,6 +3166,17 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_KEY_PRESS_ACCENT_GLOW_TOGGLE = "keyboard_key_press_accent_glow_toggle"
         const val TAG_PREVIEW_TOOLBAR_SPACER = "keyboard_preview_toolbar_spacer"
         const val TAG_VOICE_AI_ENGINES_ROW = "keyboard_voice_ai_engines_row"
+        const val TAG_CHROME_PRESET_ONE_UI = "keyboard_chrome_preset_one_ui"
+        const val TAG_CHROME_PRESET_MINIMAL = "keyboard_chrome_preset_minimal"
+        const val TAG_TOGGLE_DUAL_ROW_TOP_BAR = "keyboard_toggle_dual_row_top_bar"
+        const val TAG_TOGGLE_MINIMAL_DRAWER = "keyboard_toggle_minimal_drawer"
+        const val TAG_TOGGLE_SPACEBAR_BRAND = "keyboard_toggle_spacebar_brand"
+        const val TAG_TOGGLE_COMMA_MIC = "keyboard_toggle_comma_mic"
+        const val TAG_TOGGLE_DEDICATED_EMOJI_KEY = "keyboard_toggle_dedicated_emoji_key"
+        const val TAG_TOGGLE_EMOJI_ON_ENTER_KEY = "keyboard_toggle_emoji_on_enter_key"
+        private const val STATE_TRY_BAR_OPEN = "kb_settings_try_bar_open"
+        private const val STATE_TRY_BAR_TEXT = "kb_settings_try_bar_text"
+        private const val DURATION_FAB_ICON_MORPH_MS = 150L
 
         fun mainRowSubtitle(context: Context): String = runCatching {
             val lang = KeyboardSettingsPolicy.languageLabel(

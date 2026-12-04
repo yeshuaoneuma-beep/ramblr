@@ -8,94 +8,158 @@
 <merge
     xmlns:android="http://schemas.android.com/apk/res/android">
     <LinearLayout
-        android:id="@+id/suggestions_strip_wrapper"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
+        android:id="@+id/kb_strip_vertical_host"
+        android:orientation="vertical"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:hapticFeedbackEnabled="false"
-        android:soundEffectsEnabled="false">
+        android:layout_height="wrap_content">
 
-        <!-- Left Zone: Compact dedicated Tools pill (permanent trigger for KeyboardOverflowPanelView) -->
-        <ImageButton
-            android:id="@+id/kb_tools_pill_btn"
-            android:layout_width="38dp"
-            android:layout_height="30dp"
-            android:layout_gravity="center_vertical"
-            android:layout_marginEnd="6dp"
-            android:padding="5dp"
-            android:scaleType="centerInside"
-            android:background="@android:color/transparent"
-            android:contentDescription="@string/kb_tools_pill_desc"
-            android:hapticFeedbackEnabled="false"
-            android:soundEffectsEnabled="false" />
-
-        <!-- Legacy expand button kept strictly GONE so no duplicate toggle appears -->
-        <ImageButton
-            android:id="@+id/suggestions_strip_toolbar_key"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone"
-            android:background="@drawable/toolbar_expand_key_background"
-            style="?attr/suggestionWordStyle"
-            android:contentDescription="@string/more_keys_strip_description" />
-
-        <!-- Center Zone: Calm open slot (K3 recorder pill), 3-slot predictions, or centered Paste pill -->
+        <!-- Dual-Row Top Bar Row 1: shaded toolbar (up to 6 icons + far-right ... <-> x), Live Voice, or Inline Bar -->
         <FrameLayout
-            android:id="@+id/kb_command_center_slot"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:id="@+id/kb_dual_row1_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone">
+
             <LinearLayout
-                android:id="@+id/suggestions_strip"
+                android:id="@+id/kb_dual_row1_toolbar_row"
                 android:orientation="horizontal"
+                android:gravity="center_vertical"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
+                android:layout_height="@dimen/config_suggestions_strip_height"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
                 android:hapticFeedbackEnabled="false"
                 android:soundEffectsEnabled="false" />
+
+            <FrameLayout
+                android:id="@+id/kb_dual_row1_voice_slot"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/config_suggestions_strip_height"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:visibility="gone" />
+
+            <FrameLayout
+                android:id="@+id/kb_dual_row1_inline_bar_slot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
         </FrameLayout>
 
-        <!-- Right Zone: Clean uniform-stroke Emoji, Clipboard, Voice Mic (or customized non-MORE_TOOLS keys) -->
-        <HorizontalScrollView
-            android:id="@+id/toolbar_container"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:scrollbars="none"
-            android:visibility="visible">
-            <LinearLayout
-                android:id="@+id/toolbar"
+        <!-- Subtle 1px hairline divider separating Dual-Row Row 1 and Row 2 -->
+        <View
+            android:id="@+id/kb_dual_row_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:visibility="gone" />
+
+        <!-- Single-Row strip OR Dual-Row Row 2 (pure-dark predictions + smart chips + collapse toggle) -->
+        <LinearLayout
+            android:id="@+id/suggestions_strip_wrapper"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/config_suggestions_strip_height"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:hapticFeedbackEnabled="false"
+            android:soundEffectsEnabled="false">
+
+            <!-- Far-left Dual-Row collapse/expand chevron (strictly inside Row 2, GONE in Single-Row mode) -->
+            <ImageButton
+                android:id="@+id/kb_toolbar_collapse_btn"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginEnd="4dp"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:background="@android:color/transparent"
+                android:src="@drawable/kb_ic_toolbar_collapse"
+                android:contentDescription="@string/kb_toolbar_collapse_desc"
+                android:visibility="gone"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false" />
+
+            <!-- Left Zone (Single-Row) / Reparented Far-Right (Dual-Row): Dedicated Tools pill -->
+            <ImageButton
+                android:id="@+id/kb_tools_pill_btn"
+                android:layout_width="38dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginEnd="6dp"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/kb_tools_pill_desc"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false" />
+
+            <!-- Legacy expand button kept strictly GONE so no duplicate toggle appears -->
+            <ImageButton
+                android:id="@+id/suggestions_strip_toolbar_key"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone"
+                android:background="@drawable/toolbar_expand_key_background"
+                style="?attr/suggestionWordStyle"
+                android:contentDescription="@string/more_keys_strip_description" />
+
+            <!-- Center Zone: Calm open slot, 3-slot predictions, clipboard shortcut, or centered Paste pill -->
+            <FrameLayout
+                android:id="@+id/kb_command_center_slot"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+                <LinearLayout
+                    android:id="@+id/suggestions_strip"
+                    android:orientation="horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:hapticFeedbackEnabled="false"
+                    android:soundEffectsEnabled="false" />
+            </FrameLayout>
+
+            <!-- Right Zone (Single-Row) / Reparented Row 1 (Dual-Row): Uniform-stroke monochrome toolbar actions -->
+            <HorizontalScrollView
+                android:id="@+id/toolbar_container"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:gravity="center_vertical|end"
+                android:scrollbars="none"
+                android:visibility="visible">
+                <LinearLayout
+                    android:id="@+id/toolbar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical|end"
+                    android:orientation="horizontal"
+                    style="?attr/suggestionWordStyle" />
+            </HorizontalScrollView>
+
+            <!-- Right-side Samsung "<" collapse chevron visible during live predictions in Single-Row mode -->
+            <ImageButton
+                android:id="@+id/kb_collapse_suggestions_btn"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_gravity="center_vertical"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:background="@android:color/transparent"
+                android:src="@drawable/kb_ic_collapse_chevron_left"
+                android:contentDescription="@string/kb_collapse_suggestions_desc"
+                android:visibility="gone"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false" />
+
+            <LinearLayout
+                android:id="@+id/pinned_keys"
                 android:orientation="horizontal"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:visibility="gone"
                 style="?attr/suggestionWordStyle" />
-        </HorizontalScrollView>
-
-        <!-- Right-side Samsung "<" collapse chevron visible during live predictions -->
-        <ImageButton
-            android:id="@+id/kb_collapse_suggestions_btn"
-            android:layout_width="36dp"
-            android:layout_height="34dp"
-            android:layout_gravity="center_vertical"
-            android:padding="5dp"
-            android:scaleType="centerInside"
-            android:background="@android:color/transparent"
-            android:src="@drawable/kb_ic_collapse_chevron_left"
-            android:contentDescription="@string/kb_collapse_suggestions_desc"
-            android:visibility="gone"
-            android:hapticFeedbackEnabled="false"
-            android:soundEffectsEnabled="false" />
-
-        <LinearLayout
-            android:id="@+id/pinned_keys"
-            android:orientation="horizontal"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:visibility="gone"
-            style="?attr/suggestionWordStyle" />
+        </LinearLayout>
     </LinearLayout>
 </merge>

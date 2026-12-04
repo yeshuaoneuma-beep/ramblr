@@ -20,6 +20,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
+import com.yeshua.rhemacadence.keyboard.KeyboardMotionUtil
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
 import helium314.keyboard.event.HapticEvent
@@ -48,6 +49,37 @@ class ClipboardAdapter(
 
     val selectedIds: MutableSet<Long> = linkedSetOf()
     var onSelectionChanged: (() -> Unit)? = null
+    var onUndoClicked: (() -> Unit)? = null
+
+    var pendingUndoPosition: Int = -1
+    var pendingUndoEntry: ClipboardHistoryEntry? = null
+    private var animateNextUndoBind: Boolean = false
+
+    fun hasPendingUndoSlot(): Boolean = pendingUndoEntry != null && pendingUndoPosition >= 0
+
+    fun isUndoSlotPosition(adapterPosition: Int): Boolean =
+        hasPendingUndoSlot() && adapterPosition == pendingUndoPosition
+
+    fun toManagerPosition(adapterPosition: Int): Int {
+        if (!hasPendingUndoSlot()) return adapterPosition
+        return when {
+            adapterPosition < pendingUndoPosition -> adapterPosition
+            adapterPosition > pendingUndoPosition -> adapterPosition - 1
+            else -> -1
+        }
+    }
+
+    fun setPendingUndoSlot(position: Int, entry: ClipboardHistoryEntry?) {
+        pendingUndoPosition = if (entry != null) position.coerceAtLeast(0) else -1
+        pendingUndoEntry = entry
+        animateNextUndoBind = entry != null
+    }
+
+    fun clearPendingUndoSlot() {
+        pendingUndoPosition = -1
+        pendingUndoEntry = null
+        animateNextUndoBind = false
+    }
 
     var isPinEditMode = false
         set(value) {
@@ -123,17 +155,33 @@ class ClipboardAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.setContent(getItem(position), position)
+        if (isUndoSlotPosition(position)) {
+            val shouldAnimate = animateNextUndoBind
+            animateNextUndoBind = false
+            holder.bindUndoSlot(animate = shouldAnimate)
+        } else {
+            holder.setContent(getItem(position), position)
+        }
     }
 
-    private fun getItem(position: Int) = clipboardHistoryManager?.getHistoryEntry(position)
+    private fun getItem(position: Int): ClipboardHistoryEntry? {
+        val managerPos = toManagerPosition(position)
+        if (managerPos < 0) return null
+        return clipboardHistoryManager?.getHistoryEntry(managerPos)
+    }
 
-    override fun getItemCount() = clipboardHistoryManager?.getHistorySize() ?: 0
+    override fun getItemCount(): Int {
+        val baseCount = clipboardHistoryManager?.getHistorySize() ?: 0
+        return baseCount + if (hasPendingUndoSlot()) 1 else 0
+    }
 
     inner class ViewHolder(
         view: View,
     ) : RecyclerView.ViewHolder(view), View.OnClickListener, View.OnTouchListener, View.OnLongClickListener {
 
+        private val normalContentView: View
+        private val undoCardView: View
+        private val undoBtnView: TextView
         private val selectCheckboxView: ImageView
         private val pinnedIconView: ImageView
         private val contentTextView: TextView
@@ -146,6 +194,16 @@ class ClipboardAdapter(
                 setOnTouchListener(this@ViewHolder)
                 setOnLongClickListener(this@ViewHolder)
                 isHapticFeedbackEnabled = false
+            }
+            normalContentView = view.findViewById(R.id.kb_clipboard_normal_content)
+            undoCardView = view.findViewById(R.id.kb_clipboard_undo_card)
+            undoBtnView = view.findViewById<TextView>(R.id.kb_clipboard_undo_btn).apply {
+                typeface = itemTypeFace
+                setOnClickListener { btn ->
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
+                    onUndoClicked?.invoke()
+                }
             }
             selectCheckboxView = view.findViewById<ImageView>(R.id.kb_clipboard_select_checkbox).apply {
                 visibility = View.GONE
@@ -187,8 +245,36 @@ class ClipboardAdapter(
             )
         }
 
+        fun bindUndoSlot(animate: Boolean) {
+            itemView.animate().cancel()
+            itemView.tag = UNDO_SLOT_TAG
+            normalContentView.visibility = View.GONE
+            undoCardView.visibility = View.VISIBLE
+            undoBtnView.setTextColor(UNDO_CARD_TEXT_COLOR)
+            val density = itemView.resources.displayMetrics.density
+            itemView.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(Color.WHITE)
+            }
+            itemView.isSelected = false
+            if (animate && KeyboardMotionUtil.areAnimationsEnabled(itemView.context)) {
+                itemView.alpha = 0f
+                itemView.animate()
+                    .alpha(1f)
+                    .setDuration(KeyboardMotionUtil.DURATION_UNDO_FADE_MS)
+                    .setInterpolator(KeyboardMotionUtil.EXIT_INTERPOLATOR)
+                    .start()
+            } else {
+                itemView.alpha = 1.0f
+            }
+        }
+
         fun setContent(historyEntry: ClipboardHistoryEntry?, position: Int) {
             if (historyEntry == null) return
+            itemView.animate().cancel()
+            normalContentView.visibility = View.VISIBLE
+            undoCardView.visibility = View.GONE
             itemView.tag = historyEntry.id
             if (historyEntry.filename != null) {
                 historyEntry.setImageAndDescription(contentImageView, contentTextView)
@@ -248,18 +334,25 @@ class ClipboardAdapter(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (view.tag === UNDO_SLOT_TAG) return false
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 if (isPinEditMode || isDeleteMode) {
                     AudioAndHapticFeedbackManager.getInstance()
                         .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
                 } else {
-                    keyEventListener.onKeyDown(view.tag as Long)
+                    (view.tag as? Long)?.let { keyEventListener.onKeyDown(it) }
                 }
             }
             return false
         }
 
         override fun onClick(view: View) {
+            if (view.tag === UNDO_SLOT_TAG) {
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+                onUndoClicked?.invoke()
+                return
+            }
             val id = view.tag as? Long ?: return
             if (isPinEditMode) {
                 clipboardHistoryManager?.toggleClipPinned(id)
@@ -274,6 +367,7 @@ class ClipboardAdapter(
         }
 
         override fun onLongClick(view: View): Boolean {
+            if (view.tag === UNDO_SLOT_TAG) return false
             val id = view.tag as? Long ?: return false
             if (isDeleteMode) {
                 // Pin & Delete modes are strictly mutually exclusive: long-press in Delete mode NEVER pins.
@@ -291,6 +385,8 @@ class ClipboardAdapter(
     companion object {
         private const val FALLBACK_DARK_CARD_FILL = 0xFF282B31.toInt()
         private const val DELETE_MODE_STROKE = 0xFFEF4444.toInt()
+        private const val UNDO_CARD_TEXT_COLOR = 0xFF111318.toInt()
+        private val UNDO_SLOT_TAG = Any()
         const val SELECT_COBALT_COLOR = 0xFF2563EB.toInt()
 
         internal fun bindSelectCircle(view: ImageView, selected: Boolean, itemTextColor: Int) {

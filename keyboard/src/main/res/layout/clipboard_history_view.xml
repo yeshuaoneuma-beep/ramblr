@@ -30,43 +30,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
 
-        <LinearLayout
-            android:id="@+id/kb_clipboard_undo_bar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginBottom="10dp"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/kb_clipboard_undo_label"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:text="@string/kb_clipboard_deleted_notice"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/kb_clipboard_undo_btn"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="@string/kb_clipboard_undo_delete"
-                android:textStyle="bold"
-                android:textSize="13sp"
-                android:clickable="true"
-                android:focusable="true" />
-        </LinearLayout>
-
     </FrameLayout>
 
     <helium314.keyboard.keyboard.MainKeyboardView

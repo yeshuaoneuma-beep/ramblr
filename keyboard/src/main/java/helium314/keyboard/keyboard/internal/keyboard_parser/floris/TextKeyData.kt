@@ -96,6 +96,9 @@ sealed interface KeyData : AbstractKeyData {
         // todo: emoji and language switch popups should actually disappear depending on current layout (including functional keys)
         //  keys could be replaced with toolbar keys, but parsing needs to be adjusted (should happen anyway...)
         private fun getCommaPopupKeys(params: KeyboardParams): List<String> {
+            if (params.mId.commaMicLongPressEnabled && params.mId.element.isAlphabet && !params.mId.deviceLocked) {
+                return listOf("!noPanelAutoPopupKey!", "!icon/voice|!code/key_voice_input")
+            }
             val keys = mutableListOf<String>()
             if (!params.mId.deviceLocked)
                 keys.add("!icon/clipboard_normal_key|!code/key_clipboard")
@@ -133,6 +136,12 @@ sealed interface KeyData : AbstractKeyData {
                 val columns = popupKeys[0].substringAfter(Key.POPUP_KEYS_AUTO_COLUMN_ORDER).toIntOrNull()
                 if (columns != null)
                     popupKeys[0] = "${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}${columns - 1}"
+            } else if (params.mId.element.isAlphabet) {
+                for (required in listOf("!", "?", ".", ",")) {
+                    if (!popupKeys.contains(required)) {
+                        popupKeys.add(required)
+                    }
+                }
             }
             return popupKeys
         }
@@ -170,7 +179,7 @@ sealed interface KeyData : AbstractKeyData {
                     else -> null
                 }
                 // could change definition of numbers to query a range, or have a pre-defined list, but not that crucial
-                keyboardId.element.isNumberLayout || when (keyboardId.mode) {
+                keyboardId.element.isNumberLayout || !keyboardId.emojiOnEnterKey || when (keyboardId.mode) {
                     KeyboardMode.EMAIL, KeyboardMode.DATE, KeyboardMode.TIME, KeyboardMode.DATETIME -> true
                     else -> false
                 } -> when {
@@ -213,7 +222,7 @@ sealed interface KeyData : AbstractKeyData {
             }
             // remove emoji shortcut on enter in tablet mode (like original, because bottom row always has an emoji key)
             // (probably not necessary, but whatever) and in emoji mode
-            if ((Settings.getInstance().isTablet || params.mId.element == KeyboardElement.EMOJI_BOTTOM_ROW)
+            if (((!params.mId.emojiOnEnterKey && Settings.getInstance().isTablet) || params.mId.element == KeyboardElement.EMOJI_BOTTOM_ROW)
                 && popupKeys.remove("!icon/emoji_action_key|!code/key_emoji")) {
                 val i = popupKeys.indexOfFirst { it.startsWith(Key.POPUP_KEYS_FIXED_COLUMN_ORDER) }
                 if (i > -1) {

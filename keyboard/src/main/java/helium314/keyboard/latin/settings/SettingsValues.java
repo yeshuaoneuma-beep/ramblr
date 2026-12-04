@@ -84,6 +84,12 @@ public class SettingsValues {
     public final boolean mShowTldPopupKeys;
     public final boolean mSpaceForLangChange;
     public final boolean mShowsEmojiKey;
+    public final boolean mEmojiOnEnterKey;
+    public final boolean mDualRowTopBar;
+    public final boolean mMinimalHairlineDrawer;
+    public final boolean mSpacebarBrandLabel;
+    public final boolean mCommaMicLongPressEnabled;
+    public final boolean mIsThumbModeEnabled;
     public final boolean mShowsDpadKey;
     public final boolean mVarToolbarDirection;
     public final boolean mUsePersonalizedDicts;
@@ -229,6 +235,11 @@ public class SettingsValues {
         mShowTldPopupKeys = prefs.getBoolean(Settings.PREF_SHOW_TLD_POPUP_KEYS, Defaults.PREF_SHOW_TLD_POPUP_KEYS);
         mSpaceForLangChange = prefs.getBoolean(Settings.PREF_SPACE_TO_CHANGE_LANG, Defaults.PREF_SPACE_TO_CHANGE_LANG);
         mShowsEmojiKey = prefs.getBoolean(Settings.PREF_SHOW_EMOJI_KEY, Defaults.PREF_SHOW_EMOJI_KEY);
+        mEmojiOnEnterKey = prefs.getBoolean(Settings.PREF_EMOJI_ON_ENTER_KEY, Defaults.PREF_EMOJI_ON_ENTER_KEY);
+        mDualRowTopBar = prefs.getBoolean(Settings.PREF_DUAL_ROW_TOP_BAR, Defaults.PREF_DUAL_ROW_TOP_BAR);
+        mMinimalHairlineDrawer = prefs.getBoolean(Settings.PREF_MINIMAL_HAIRLINE_DRAWER, Defaults.PREF_MINIMAL_HAIRLINE_DRAWER);
+        mSpacebarBrandLabel = prefs.getBoolean(Settings.PREF_SPACEBAR_BRAND_LABEL, Defaults.PREF_SPACEBAR_BRAND_LABEL);
+        mCommaMicLongPressEnabled = prefs.getBoolean(Settings.PREF_COMMA_MIC_LONG_PRESS, Defaults.PREF_COMMA_MIC_LONG_PRESS);
         mShowsDpadKey = prefs.getBoolean(Settings.PREF_SHOW_DPAD_KEY, Defaults.PREF_SHOW_DPAD_KEY);
         mVarToolbarDirection = mToolbarMode != ToolbarMode.HIDDEN && prefs.getBoolean(Settings.PREF_VARIABLE_TOOLBAR_DIRECTION, Defaults.PREF_VARIABLE_TOOLBAR_DIRECTION);
         mUsePersonalizedDicts = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, Defaults.PREF_KEY_USE_PERSONALIZED_DICTS);
@@ -267,13 +278,17 @@ public class SettingsValues {
         mFloatingAlphaPercent = SettingsKt.readFloatingAlphaPercent(context);
         mTransparencyStyle = SettingsKt.readTransparencyStyle(context);
         mKeyPressAccentGlow = prefs.getBoolean(Settings.PREF_KEY_PRESS_ACCENT_GLOW, Defaults.PREF_KEY_PRESS_ACCENT_GLOW);
-        mDockedBottomOffsetDp = mIsFloatingKeyboard ? 0 : SettingsKt.readDockedBottomOffsetDp(context, isLandscape);
+        mIsThumbModeEnabled = !mIsFloatingKeyboard
+                && prefs.getBoolean(Settings.PREF_THUMB_SPLIT_ENABLED, Defaults.PREF_THUMB_SPLIT_ENABLED);
         mIsSplitKeyboardEnabled = !mIsFloatingKeyboard
-                && ResourceUtils.isSplitLayoutSupported(res)
-                && Settings.readSplitKeyboardEnabled(prefs, isLandscape, isFolded);
-        // determine spacerWidth from display width and scale setting
+                && (mIsThumbModeEnabled
+                    || (ResourceUtils.isSplitLayoutSupported(res)
+                        && Settings.readSplitKeyboardEnabled(prefs, isLandscape, isFolded)));
+        // determine spacerWidth from display width and scale setting, clamped cleanly to 0.06f..0.38f
+        final float baseSpacerWidth = Math.min(Math.max((displayWidthDp - 600f) / 600f + 0.15f, 0.15f), 0.35f);
+        final float scaledSpacerWidth = baseSpacerWidth * Math.min(Math.max(Settings.readSplitSpacerScale(prefs, isLandscape, isFolded), 0.40f), 2.00f);
         mSplitKeyboardSpacerRelativeWidth = mIsSplitKeyboardEnabled
-                ? Math.min(Math.max((displayWidthDp - 600) / 600f + 0.15f, 0.15f), 0.35f) * Settings.readSplitSpacerScale(prefs, isLandscape, isFolded)
+                ? Math.min(Math.max(scaledSpacerWidth, 0.06f), 0.38f)
                 : 0f;
         mQuickPinToolbarKeys = mToolbarMode == ToolbarMode.EXPANDABLE && prefs.getBoolean(Settings.PREF_QUICK_PIN_TOOLBAR_KEYS, Defaults.PREF_QUICK_PIN_TOOLBAR_KEYS);
 
@@ -318,14 +333,25 @@ public class SettingsValues {
         mClipboardHistoryRetentionTime = prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME);
         mClipboardHistoryPinnedFirst = prefs.getBoolean(Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST, Defaults.PREF_CLIPBOARD_HISTORY_PINNED_FIRST);
 
-        mKeyboardHeightScale = mIsFloatingKeyboard ? 1f : Settings.readHeightScale(prefs, isLandscape, isFolded);
-        mOneHandedModeEnabled = !mIsFloatingKeyboard && Settings.readOneHandedModeEnabled(prefs, isLandscape, mIsSplitKeyboardEnabled, isFolded);
+        mOneHandedModeEnabled = !mIsFloatingKeyboard
+                && !mIsThumbModeEnabled
+                && Settings.readOneHandedModeEnabled(prefs, isLandscape, mIsSplitKeyboardEnabled, isFolded);
         mOneHandedModeGravity = Settings.readOneHandedModeGravity(prefs, isLandscape, mIsSplitKeyboardEnabled, isFolded);
-        if (mOneHandedModeEnabled) {
-            final float baseScale = res.getFraction(R.fraction.config_one_handed_mode_width, 1, 1);
-            // K2.4D: Lock One-Handed mode to exact Samsung 75/25 split (ignore stale extraScale prefs).
-            mOneHandedModeScale = (Math.abs(baseScale - 0.75f) < 0.001f) ? baseScale : 0.75f;
+        if (mIsFloatingKeyboard) {
+            mKeyboardHeightScale = 1f;
+            mDockedBottomOffsetDp = 0;
+            mOneHandedModeScale = 1f;
+        } else if (mOneHandedModeEnabled) {
+            mKeyboardHeightScale = SettingsKt.readOneHandHeightScale(context, isLandscape);
+            mDockedBottomOffsetDp = SettingsKt.readOneHandBottomOffsetDp(context, isLandscape);
+            mOneHandedModeScale = SettingsKt.readOneHandWidthScale(context, isLandscape);
+        } else if (mIsThumbModeEnabled || mIsSplitKeyboardEnabled) {
+            mKeyboardHeightScale = SettingsKt.readThumbHeightScale(context, isLandscape);
+            mDockedBottomOffsetDp = SettingsKt.readThumbBottomOffsetDp(context, isLandscape);
+            mOneHandedModeScale = 1f;
         } else {
+            mKeyboardHeightScale = Settings.readHeightScale(prefs, isLandscape, isFolded);
+            mDockedBottomOffsetDp = SettingsKt.readDockedBottomOffsetDp(context, isLandscape);
             mOneHandedModeScale = 1f;
         }
         mSecondaryLocales = SubtypeUtilsKt.getSecondaryLocales(selectedSubtype.getExtraValue());

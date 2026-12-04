@@ -963,6 +963,15 @@ public class LatinIME extends InputMethodService implements
         return mInputLogic.mConnection.getTextBeforeCursor(maxChars, 0);
     }
 
+    @Nullable
+    protected CharSequence getTextAfterCursorForBridge(final int maxChars) {
+        return mInputLogic.mConnection.getTextAfterCursor(maxChars, 0);
+    }
+
+    protected void onKeyboardTranslateTapped() {}
+
+    protected void onTranslateUserTypingActivity() {}
+
     protected boolean replaceSurroundingForBridge(final int beforeLength, final int afterLength,
             @NonNull final CharSequence replacement) {
         mInputLogic.mConnection.beginBatchEdit();
@@ -1714,6 +1723,50 @@ public class LatinIME extends InputMethodService implements
             mAiPolishController.onAiPolishInvoked();
             return;
         }
+        if (KeyCode.KEYBOARD_TRANSLATE == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.dismissInlineRemovalBar();
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            onKeyboardTranslateTapped();
+            return;
+        }
+        if (KeyCode.KEYBOARD_MODES == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.dismissInlineRemovalBar();
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            mKeyboardSwitcher.showModesBar();
+            return;
+        }
+        if (KeyCode.KEYBOARD_LAYOUTS == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.dismissInlineRemovalBar();
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            mKeyboardSwitcher.showLayoutsPanel();
+            return;
+        }
+        if (KeyCode.KEYBOARD_THEMES == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry.INSTANCE.get()
+                    .onOpenKeyboardSettingsPage(com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridge.SETTINGS_PAGE_THEME);
+            return;
+        }
+        if (KeyCode.KEYBOARD_LANGUAGES == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry.INSTANCE.get()
+                    .onOpenKeyboardSettingsPage(com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridge.SETTINGS_PAGE_LANGUAGES);
+            return;
+        }
+        if (KeyCode.KEYBOARD_RESIZE == event.getKeyCode()) {
+            mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
+            mKeyboardSwitcher.showResizeOverlay();
+            return;
+        }
         if (KeyCode.MORE_TOOLS == event.getKeyCode()) {
             if (hasSuggestionStripView()) {
                 mSuggestionStripView.dismissInlineRemovalBar();
@@ -1742,6 +1795,7 @@ public class LatinIME extends InputMethodService implements
         updateStateAfterInputTransaction(completeInputTransaction);
         if (completeInputTransaction.didAffectContents()) {
             mAiPolishController.onUserTypingActivity();
+            onTranslateUserTypingActivity();
         }
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState(), getCurrentRecapitalizeState());
     }
@@ -2010,6 +2064,12 @@ public class LatinIME extends InputMethodService implements
                 || code == KeyCode.DPAD
                 || code == KeyCode.SETTINGS
                 || code == KeyCode.AI_POLISH
+                || code == KeyCode.KEYBOARD_TRANSLATE
+                || code == KeyCode.KEYBOARD_MODES
+                || code == KeyCode.KEYBOARD_LAYOUTS
+                || code == KeyCode.KEYBOARD_THEMES
+                || code == KeyCode.KEYBOARD_LANGUAGES
+                || code == KeyCode.KEYBOARD_RESIZE
                 || code == KeyCode.TOGGLE_BUBBLE_PARK
                 || code == KeyCode.VOICE_INPUT
                 || code == KeyCode.EMOJI

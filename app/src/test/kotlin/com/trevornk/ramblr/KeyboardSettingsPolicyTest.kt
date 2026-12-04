@@ -890,7 +890,7 @@ class KeyboardSettingsPolicyTest {
 
     @Test
     fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 72 are wired`() {
-        assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
+        assertEquals("Writing assistant", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()

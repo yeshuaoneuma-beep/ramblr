@@ -49,7 +49,11 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
                 return 0 // disable swipe-to-delete during multi-select Delete or Pin mode
             }
             val pos = viewHolder.bindingAdapterPosition
-            if (pos == RecyclerView.NO_POSITION || historyManager?.canRemove(pos) == false)
+            if (pos == RecyclerView.NO_POSITION || clipAdapter?.isUndoSlotPosition(pos) == true) {
+                return 0 // never swipe the in-place Undo delete card
+            }
+            val managerPos = clipAdapter?.toManagerPosition(pos) ?: pos
+            if (managerPos < 0 || historyManager?.canRemove(managerPos) == false)
                 return 0 // block swipe for pinned items
             return super.getSwipeDirs(recyclerView, viewHolder)
         }
@@ -78,9 +82,11 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
             viewHolder.itemView.translationX = 0f
             val clipAdapter = adapter as? ClipboardAdapter
             val pos = viewHolder.bindingAdapterPosition
+            val managerPos = clipAdapter?.toManagerPosition(pos) ?: pos
             val isPinnedInDelete = clipAdapter?.isDeleteMode == true &&
                 pos != RecyclerView.NO_POSITION &&
-                historyManager?.canRemove(pos) == false
+                managerPos >= 0 &&
+                historyManager?.canRemove(managerPos) == false
             viewHolder.itemView.alpha = if (isPinnedInDelete) 0.55f else 1.0f
         }
 
@@ -110,7 +116,9 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
     internal fun swipeForTest(position: Int) {
         val clipAdapter = adapter as? ClipboardAdapter
         if (clipAdapter?.isDeleteMode == true || clipAdapter?.isPinEditMode == true) return
-        if (historyManager?.canRemove(position) == false) return
+        if (clipAdapter?.isUndoSlotPosition(position) == true) return
+        val managerPos = clipAdapter?.toManagerPosition(position) ?: position
+        if (managerPos < 0 || historyManager?.canRemove(managerPos) == false) return
         dispatchSwipeDelete(position)
     }
 

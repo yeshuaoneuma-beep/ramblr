@@ -157,3 +157,71 @@ fun writeDockedBottomOffsetDp(context: Context, offsetDp: Int, isLandscape: Bool
         putInt(key, offsetDp.coerceIn(0, 80))
     }
 }
+
+fun readOneHandHeightScale(context: Context, isLandscape: Boolean): Float {
+    val key = "${Settings.PREF_ONE_HAND_HEIGHT_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getFloat(key, Defaults.PREF_ONE_HAND_HEIGHT_SCALE).coerceIn(0.80f, 1.30f)
+}
+
+fun writeOneHandHeightScale(context: Context, scale: Float, isLandscape: Boolean) {
+    val key = "${Settings.PREF_ONE_HAND_HEIGHT_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putFloat(key, scale.coerceIn(0.80f, 1.30f))
+    }
+}
+
+fun readOneHandWidthScale(context: Context, isLandscape: Boolean): Float {
+    val key = "${Settings.PREF_ONE_HAND_WIDTH_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getFloat(key, Defaults.PREF_ONE_HAND_WIDTH_SCALE).coerceIn(0.65f, 0.90f)
+}
+
+fun writeOneHandWidthScale(context: Context, scale: Float, isLandscape: Boolean) {
+    val key = "${Settings.PREF_ONE_HAND_WIDTH_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putFloat(key, scale.coerceIn(0.65f, 0.90f))
+    }
+}
+
+fun readOneHandBottomOffsetDp(context: Context, isLandscape: Boolean): Int {
+    val key = "${Settings.PREF_ONE_HAND_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getInt(key, Defaults.PREF_ONE_HAND_BOTTOM_OFFSET_DP).coerceIn(0, 80)
+}
+
+fun writeOneHandBottomOffsetDp(context: Context, offsetDp: Int, isLandscape: Boolean) {
+    val key = "${Settings.PREF_ONE_HAND_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putInt(key, offsetDp.coerceIn(0, 80))
+    }
+}
+
+fun readThumbHeightScale(context: Context, isLandscape: Boolean): Float {
+    val key = "${Settings.PREF_THUMB_HEIGHT_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getFloat(key, Defaults.PREF_THUMB_HEIGHT_SCALE).coerceIn(0.80f, 1.30f)
+}
+
+fun writeThumbHeightScale(context: Context, scale: Float, isLandscape: Boolean) {
+    val key = "${Settings.PREF_THUMB_HEIGHT_SCALE_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putFloat(key, scale.coerceIn(0.80f, 1.30f))
+    }
+}
+
+fun readThumbBottomOffsetDp(context: Context, isLandscape: Boolean): Int {
+    val key = "${Settings.PREF_THUMB_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    return context.prefs().getInt(key, Defaults.PREF_THUMB_BOTTOM_OFFSET_DP).coerceIn(0, 80)
+}
+
+fun writeThumbBottomOffsetDp(context: Context, offsetDp: Int, isLandscape: Boolean) {
+    val key = "${Settings.PREF_THUMB_BOTTOM_OFFSET_DP_PREFIX}_${if (isLandscape) "land" else "port"}"
+    context.prefs().edit {
+        putInt(key, offsetDp.coerceIn(0, 80))
+    }
+}
+
+fun writeSplitSpacerScale(context: Context, scale: Float, isLandscape: Boolean, isFolded: Boolean) {
+    val index = findIndexOfDefaultSetting(isLandscape, isFolded)
+    val key = createPrefKeyForBooleanSettings(Settings.PREF_SPLIT_SPACER_SCALE_PREFIX, index, 2)
+    context.prefs().edit {
+        putFloat(key, scale.coerceIn(0.40f, 2.00f))
+    }
+}

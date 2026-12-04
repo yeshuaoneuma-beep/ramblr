@@ -735,6 +735,45 @@ public class KeyboardView extends View {
             }
             drawIcon(canvas, icon, iconX, iconY, iconWidth, iconHeight);
         }
+
+        // Subtle non-overlapping top-right hints for comma-mic shortcut and period (!?) popup on alphabet layout.
+        if (keyboard != null && keyboard.mId.getElement().isAlphabet()) {
+            final int keyCode = key.getCode();
+            final helium314.keyboard.latin.settings.SettingsValues sv = Settings.getValues();
+            if (keyCode == Constants.CODE_COMMA && sv != null && sv.mCommaMicLongPressEnabled) {
+                final Drawable micHint = androidx.core.content.ContextCompat.getDrawable(getContext(), R.drawable.kb_ic_mic);
+                if (micHint != null) {
+                    final Drawable tinted = micHint.mutate();
+                    final int hintColor = mColors.get(ColorType.KEY_HINT_TEXT);
+                    tinted.setColorFilter(new android.graphics.PorterDuffColorFilter(hintColor, PorterDuff.Mode.SRC_IN));
+                    final float density = getResources().getDisplayMetrics().density;
+                    final int iconSize = Math.max(Math.round(9f * density), Math.min(Math.round(11f * density), Math.round(Math.min(keyWidth, keyHeight) * 0.24f)));
+                    final int padX = Math.max(Math.round(3f * density), Math.round(mKeyHintLetterPadding));
+                    final int padY = Math.max(Math.round(3f * density), Math.round(keyHeight * 0.10f));
+                    final int x = Math.max(0, keyWidth - padX - iconSize);
+                    drawIcon(canvas, tinted, x, padY, iconSize, iconSize);
+                }
+            } else if (keyCode == Constants.CODE_PERIOD) {
+                final float density = getResources().getDisplayMetrics().density;
+                final int hintColor = mColors.get(ColorType.KEY_HINT_TEXT);
+                paint.setTextSize(Math.max(8f * density, params.mHintLetterSize * 0.88f));
+                paint.setColor(hintColor);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextAlign(Align.RIGHT);
+                blendAlpha(paint, params.mAnimAlpha);
+                if (mColors.needsAdaptiveContrastShadow()) {
+                    final boolean isLightHint = ColorUtils.calculateLuminance(hintColor) >= 0.45;
+                    final int shadowColor = isLightHint ? 0xCC000000 : 0xCCFFFFFF;
+                    paint.setShadowLayer(2.2f * density, 0.0f, 0.6f * density, shadowColor);
+                } else {
+                    paint.clearShadowLayer();
+                }
+                final float hintX = keyWidth - Math.max(3f * density, mKeyHintLetterPadding);
+                final float hintBaseline = Math.max(3f * density, keyHeight * 0.08f) - paint.ascent();
+                canvas.drawText("!?", hintX, hintBaseline, paint);
+                paint.clearShadowLayer();
+            }
+        }
     }
 
     // Draw popup hint "..." at the center or bottom right corner of the key, depending on style.
