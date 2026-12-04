@@ -43,8 +43,14 @@
     <item name="kb_inline_removal_confirm_btn" type="id" />
     <item name="kb_inline_removal_cancel_btn" type="id" />
     <item name="kb_ai_polish_strip" type="id" />
+    <item name="kb_ai_writing_badge" type="id" />
+    <item name="kb_ai_writing_badge_icon" type="id" />
+    <item name="kb_ai_writing_badge_count" type="id" />
     <item name="kb_ai_polish_panel_view" type="id" />
     <item name="kb_ai_polish_header_title" type="id" />
+    <item name="kb_ai_polish_tab_bar" type="id" />
+    <item name="kb_ai_polish_tab_review" type="id" />
+    <item name="kb_ai_polish_tab_rewrite" type="id" />
     <item name="kb_ai_polish_engine_pill" type="id" />
     <item name="kb_ai_polish_provider_label" type="id" />
     <item name="kb_ai_polish_body_scroll" type="id" />
@@ -53,6 +59,18 @@
     <item name="kb_ai_polish_mode_shorter_btn" type="id" />
     <item name="kb_ai_polish_mode_formal_btn" type="id" />
     <item name="kb_ai_polish_mode_casual_btn" type="id" />
+    <item name="kb_ai_polish_mode_confident_btn" type="id" />
+    <item name="kb_ai_polish_mode_warm_btn" type="id" />
+    <item name="kb_ai_review_category_pill" type="id" />
+    <item name="kb_ai_review_prev_btn" type="id" />
+    <item name="kb_ai_review_counter" type="id" />
+    <item name="kb_ai_review_next_btn" type="id" />
+    <item name="kb_ai_review_original_text" type="id" />
+    <item name="kb_ai_review_reason_text" type="id" />
+    <item name="kb_ai_review_accept_btn" type="id" />
+    <item name="kb_ai_review_ignore_btn" type="id" />
+    <item name="kb_ai_review_undo_btn" type="id" />
+    <item name="kb_ai_review_jump_rewrite_btn" type="id" />
     <item name="kb_ai_polish_progress" type="id" />
     <item name="kb_ai_polish_status_text" type="id" />
     <item name="kb_ai_polish_cancel_btn" type="id" />

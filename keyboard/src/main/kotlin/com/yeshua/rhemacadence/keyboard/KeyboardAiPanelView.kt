@@ -3,6 +3,7 @@ package com.yeshua.rhemacadence.keyboard
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -64,6 +65,12 @@ class KeyboardAiPanelView @JvmOverloads constructor(
         val canUndoToOriginal: Boolean = false,
         val isSecurityBlocked: Boolean = false,
         val showOpenSettings: Boolean = false,
+        val activeTab: KeyboardAiPolishController.PanelTab = KeyboardAiPolishController.PanelTab.REWRITE,
+        val reviewSuggestions: List<WritingSuggestion> = emptyList(),
+        val reviewIndex: Int = 0,
+        val reviewBadgeCount: Int = 0,
+        val isSurgicalHighlightVerified: Boolean = true,
+        val showJumpToRewrite: Boolean = false,
     )
 
     var onModeSelected: ((PolishMode) -> Unit)? = null
@@ -72,6 +79,12 @@ class KeyboardAiPanelView @JvmOverloads constructor(
     var onCancelClicked: (() -> Unit)? = null
     var onCloseClicked: (() -> Unit)? = null
     var onOpenSettingsClicked: (() -> Unit)? = null
+    var onTabSelected: ((KeyboardAiPolishController.PanelTab) -> Unit)? = null
+    var onReviewAcceptClicked: (() -> Unit)? = null
+    var onReviewIgnoreClicked: (() -> Unit)? = null
+    var onReviewPrevClicked: (() -> Unit)? = null
+    var onReviewNextClicked: (() -> Unit)? = null
+    var onJumpToRewriteClicked: (() -> Unit)? = null
 
     private var lastModel: UiModel = UiModel()
     private val contentRoot: LinearLayout
@@ -241,18 +254,24 @@ class KeyboardAiPanelView @JvmOverloads constructor(
         val padV = dp(if (palette.compact) 6 else 8)
         contentRoot.setPadding(padH, padV, padH, padV)
 
-        // 1. Header bar: Title + Live Engine/Provider Readiness Pill + Undo / Original + Close
+        // 1. Header bar: Segmented Review/Rewrite Tabs + Live Engine/Provider Readiness Pill + Undo + Close
         contentRoot.addView(buildHeaderBar(model, palette))
 
-        // 2. 1-Tap Preset Chips row (Fix Grammar, Shorter, Professional, Casual)
-        contentRoot.addView(buildPresetChipsRow(model, palette))
+        // 2. 1-Tap Preset Chips row (visible on Rewrite tab only; GONE on Review tab for generous card space)
+        val presetsRow = buildPresetChipsRow(model, palette)
+        presetsRow.visibility = if (model.activeTab == KeyboardAiPolishController.PanelTab.REWRITE) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        contentRoot.addView(presetsRow)
 
         // 3. Scrollable Body Card (layout_weight = 1)
         contentRoot.addView(buildBodyCard(model, palette))
     }
 
     private fun buildHeaderBar(model: UiModel, palette: Palette): LinearLayout {
-        val gap = dp(if (palette.compact) 5 else 8)
+        val gap = dp(if (palette.compact) 5 else 7)
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -264,45 +283,33 @@ class KeyboardAiPanelView @JvmOverloads constructor(
             }
         }
 
-        val title = TextView(context).apply {
-            id = R.id.kb_ai_polish_header_title
-            text = str(R.string.kb_ai_polish_panel_title, "AI Polish")
-            setTextColor(palette.textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 13f else 14.5f)
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 1
-            applyAdaptiveShadow(this, palette)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                marginEnd = gap
-            }
+        // Compact segmented 2-tab pill toggle (Review | Rewrite)
+        val tabBar = buildTabBar(model, palette).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap
         }
-        header.addView(title)
+        header.addView(tabBar)
 
-        // Live Engine / Provider Readiness Pill
+        // Live Engine / Provider Readiness Pill (weighted so it ellipsizes cleanly without clipping actions)
         val enginePill = buildEngineReadinessPill(model, palette).apply {
             layoutParams = LinearLayout.LayoutParams(
+                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f,
             ).apply {
                 marginEnd = gap
             }
         }
         header.addView(enginePill)
 
-        // Flexible spacer
-        header.addView(
-            View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-            },
-        )
-
         // Undo / Original button in header whenever canUndoToOriginal == true
+        val undoLabel = if (palette.compact) {
+            str(R.string.kb_ai_polish_undo, "Undo")
+        } else {
+            str(R.string.kb_ai_polish_undo_original, "Undo / Original")
+        }
         val undoBtn = buildActionButton(
             id = R.id.kb_ai_polish_undo_btn,
-            label = str(R.string.kb_ai_polish_undo_original, "Undo / Original"),
+            label = undoLabel,
             primary = false,
             palette = palette,
             compactHeight = true,
@@ -343,6 +350,152 @@ class KeyboardAiPanelView @JvmOverloads constructor(
         header.addView(closeBtn)
 
         return header
+    }
+
+    private fun buildTabBar(model: UiModel, palette: Palette): LinearLayout {
+        val container = LinearLayout(context).apply {
+            id = R.id.kb_ai_polish_tab_bar
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = dp(2)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpFloat(15f)
+                setColor(palette.pillFill)
+                val strokeW = when {
+                    palette.isHighContrast -> dp(1)
+                    palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> dp(1)
+                    else -> dp(1)
+                }
+                if (strokeW > 0 && palette.chipStroke != Color.TRANSPARENT) {
+                    setStroke(strokeW, palette.chipStroke)
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val reviewSelected = model.activeTab == KeyboardAiPolishController.PanelTab.REVIEW
+        val rewriteSelected = model.activeTab == KeyboardAiPolishController.PanelTab.REWRITE
+
+        container.addView(
+            buildTabSegment(
+                id = R.id.kb_ai_polish_tab_review,
+                label = str(R.string.kb_ai_polish_tab_review, "Review"),
+                badgeCount = model.reviewBadgeCount,
+                selected = reviewSelected,
+                palette = palette,
+            ) {
+                onTabSelected?.invoke(KeyboardAiPolishController.PanelTab.REVIEW)
+            },
+        )
+        container.addView(
+            buildTabSegment(
+                id = R.id.kb_ai_polish_tab_rewrite,
+                label = str(R.string.kb_ai_polish_tab_rewrite, "Rewrite"),
+                badgeCount = 0,
+                selected = rewriteSelected,
+                palette = palette,
+            ) {
+                onTabSelected?.invoke(KeyboardAiPolishController.PanelTab.REWRITE)
+            },
+        )
+
+        return container
+    }
+
+    private fun buildTabSegment(
+        id: Int,
+        label: String,
+        badgeCount: Int,
+        selected: Boolean,
+        palette: Palette,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val fill = if (selected) palette.primaryFill else Color.TRANSPARENT
+        val fg = if (selected) palette.primaryText else palette.pillText
+        val strokeColor = when {
+            selected && palette.isHighContrast -> fg
+            selected && palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> palette.accentColor
+            else -> Color.TRANSPARENT
+        }
+        val strokeDp = if (strokeColor != Color.TRANSPARENT) 1.1f else 0f
+
+        return LinearLayout(context).apply {
+            this.id = id
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isSelected = selected
+            isClickable = true
+            isFocusable = true
+            val padH = dp(if (palette.compact) 7 else 10)
+            val padV = dp(if (palette.compact) 4 else 5)
+            setPadding(padH, padV, padH, padV)
+            background = makePillDrawable(
+                fill = fill,
+                strokeColor = strokeColor,
+                strokeDp = strokeDp,
+                cornerDp = 13f,
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            val tv = TextView(context).apply {
+                text = label
+                setTextColor(fg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 11f else 12f)
+                if (selected) setTypeface(typeface, Typeface.BOLD)
+                maxLines = 1
+                includeFontPadding = false
+                if (!selected || palette.transparencyStyle != KeyboardTransparencyStyle.FROSTED) {
+                    applyAdaptiveShadow(this, palette)
+                }
+            }
+            addView(tv)
+
+            if (badgeCount > 0) {
+                val emerald = EMERALD_ACCENT
+                val badgeFill = if (palette.isHighContrast) palette.chipFill else emerald
+                val badgeFg = if (palette.isHighContrast) {
+                    KeyboardOverflowPanelView.resolveContrastSafeTextColor(emerald, palette.chipFill)
+                } else {
+                    KeyboardOverflowPanelView.bestBlackOrWhiteOn(emerald)
+                }
+                val badge = TextView(context).apply {
+                    text = badgeCount.toString()
+                    setTextColor(badgeFg)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 9.5f else 10f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    minWidth = dp(15)
+                    setPadding(dp(4), dp(1), dp(4), dp(1))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpFloat(8f)
+                        setColor(badgeFill)
+                        if (palette.isHighContrast) setStroke(dp(1), badgeFg)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginStart = dp(4)
+                    }
+                }
+                addView(badge)
+            }
+
+            setOnClickListener { view ->
+                performClickHaptic(view)
+                onClick()
+            }
+        }
     }
 
     private fun buildEngineReadinessPill(model: UiModel, palette: Palette): LinearLayout {
@@ -418,6 +571,8 @@ class KeyboardAiPanelView @JvmOverloads constructor(
             Triple(R.id.kb_ai_polish_mode_shorter_btn, str(R.string.kb_ai_polish_mode_shorter, "Shorter"), PolishMode.SHORTER),
             Triple(R.id.kb_ai_polish_mode_formal_btn, str(R.string.kb_ai_polish_mode_professional, "Professional"), PolishMode.FORMAL),
             Triple(R.id.kb_ai_polish_mode_casual_btn, str(R.string.kb_ai_polish_mode_casual, "Casual"), PolishMode.CASUAL),
+            Triple(R.id.kb_ai_polish_mode_confident_btn, str(R.string.kb_ai_polish_mode_confident, "Confident"), PolishMode.CONFIDENT),
+            Triple(R.id.kb_ai_polish_mode_warm_btn, str(R.string.kb_ai_polish_mode_warm, "Warm"), PolishMode.WARM),
         )
 
         val gap = dp(if (palette.compact) 5 else 7)
@@ -745,8 +900,13 @@ class KeyboardAiPanelView @JvmOverloads constructor(
                 cardBody.addView(footer)
             }
 
+            KeyboardAiPolishController.State.REVIEW_READY -> {
+                buildReviewReadyBody(cardBody, model, palette, bodyTextColor, textSp)
+            }
+
             KeyboardAiPolishController.State.STATUS -> {
                 cardBody.gravity = Gravity.CENTER
+                val showActions = (model.showJumpToRewrite || model.showOpenSettings) && !model.isSecurityBlocked
                 val statusMsg = TextView(context).apply {
                     id = R.id.kb_ai_polish_status_text
                     text = model.statusMessage
@@ -758,31 +918,421 @@ class KeyboardAiPanelView @JvmOverloads constructor(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                     ).apply {
-                        if (model.showOpenSettings && !model.isSecurityBlocked) {
+                        if (showActions) {
                             bottomMargin = dp(10)
                         }
                     }
                 }
                 cardBody.addView(statusMsg)
 
-                if (model.showOpenSettings && !model.isSecurityBlocked) {
-                    val settingsBtn = buildActionButton(
-                        id = R.id.kb_ai_polish_settings_btn,
-                        label = str(R.string.kb_ai_polish_open_settings, "Open Settings"),
-                        primary = true,
-                        palette = palette,
-                    ) {
-                        onOpenSettingsClicked?.invoke()
-                    }.apply {
-                        (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+                if (showActions) {
+                    val actionsRow = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                        }
                     }
-                    cardBody.addView(settingsBtn)
+                    if (model.showJumpToRewrite) {
+                        val jumpBtn = buildActionButton(
+                            id = R.id.kb_ai_review_jump_rewrite_btn,
+                            label = str(R.string.kb_ai_review_open_rewrite, "Open Rewrite"),
+                            primary = true,
+                            palette = palette,
+                        ) {
+                            onJumpToRewriteClicked?.invoke()
+                        }.apply {
+                            if (model.showOpenSettings) {
+                                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+                            }
+                        }
+                        actionsRow.addView(jumpBtn)
+                    }
+                    if (model.showOpenSettings) {
+                        val settingsBtn = buildActionButton(
+                            id = R.id.kb_ai_polish_settings_btn,
+                            label = str(R.string.kb_ai_polish_open_settings, "Open Settings"),
+                            primary = !model.showJumpToRewrite,
+                            palette = palette,
+                        ) {
+                            onOpenSettingsClicked?.invoke()
+                        }
+                        actionsRow.addView(settingsBtn)
+                    }
+                    cardBody.addView(actionsRow)
                 }
             }
         }
 
         scroll.addView(cardBody)
         return scroll
+    }
+
+    private fun buildReviewReadyBody(
+        cardBody: LinearLayout,
+        model: UiModel,
+        palette: Palette,
+        @ColorInt bodyTextColor: Int,
+        textSp: Float,
+    ) {
+        val suggestions = model.reviewSuggestions
+        if (suggestions.isEmpty()) {
+            cardBody.gravity = Gravity.CENTER
+            val clearText = TextView(context).apply {
+                id = R.id.kb_ai_polish_status_text
+                text = str(R.string.kb_ai_review_all_clear, "Looks great • No writing issues found")
+                setTextColor(bodyTextColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                applyAdaptiveShadow(this, palette)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(10)
+                }
+            }
+            cardBody.addView(clearText)
+
+            val actionsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            }
+            val openRewriteBtn = buildActionButton(
+                id = R.id.kb_ai_review_jump_rewrite_btn,
+                label = str(R.string.kb_ai_review_open_rewrite, "Open Rewrite"),
+                primary = true,
+                palette = palette,
+            ) {
+                onJumpToRewriteClicked?.invoke()
+            }.apply {
+                if (model.canUndoToOriginal) {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+                }
+            }
+            actionsRow.addView(openRewriteBtn)
+
+            if (model.canUndoToOriginal) {
+                val undoBtn = buildActionButton(
+                    id = R.id.kb_ai_review_undo_btn,
+                    label = str(R.string.kb_ai_polish_undo, "Undo"),
+                    primary = false,
+                    palette = palette,
+                ) {
+                    onUndoClicked?.invoke()
+                }
+                actionsRow.addView(undoBtn)
+            }
+            cardBody.addView(actionsRow)
+            return
+        }
+
+        val idx = model.reviewIndex.coerceIn(0, suggestions.lastIndex)
+        val item = suggestions[idx]
+        cardBody.gravity = Gravity.TOP
+
+        // Top row: category pill + spacer + < counter >
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(if (palette.compact) 6 else 8)
+            }
+        }
+        val (catColor, catLabel) = resolveCategoryVisual(item.category)
+        val catBg = when {
+            palette.isHighContrast -> palette.chipFill
+            palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> Color.TRANSPARENT
+            else -> ColorUtils.setAlphaComponent(catColor, 42)
+        }
+        val catRefSurface = if (Color.alpha(catBg) >= 180) {
+            ColorUtils.setAlphaComponent(catBg, 0xFF)
+        } else {
+            ColorUtils.setAlphaComponent(
+                palette.cardFill.takeIf { Color.alpha(it) >= 160 } ?: 0xFF161920.toInt(),
+                0xFF,
+            )
+        }
+        val catFg = KeyboardOverflowPanelView.resolveContrastSafeTextColor(catColor, catRefSurface)
+        val categoryPill = TextView(context).apply {
+            id = R.id.kb_ai_review_category_pill
+            text = catLabel
+            setTextColor(catFg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 10.5f else 11.5f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpFloat(10f)
+                setColor(catBg)
+                val strokeW = if (palette.isHighContrast || palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED) dp(1) else 0
+                if (strokeW > 0) setStroke(strokeW, catFg)
+            }
+            applyAdaptiveShadow(this, palette)
+        }
+        topRow.addView(categoryPill)
+        topRow.addView(
+            View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            },
+        )
+
+        val navBtnSize = dp(if (palette.compact) 26 else 28)
+        val prevBtn = TextView(context).apply {
+            id = R.id.kb_ai_review_prev_btn
+            text = "‹"
+            contentDescription = str(R.string.kb_ai_review_prev_desc, "Previous suggestion")
+            setTextColor(palette.chipText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isEnabled = idx > 0
+            alpha = if (idx > 0) 1f else 0.35f
+            background = makePillDrawable(
+                fill = palette.chipFill,
+                strokeColor = palette.chipStroke,
+                strokeDp = if (palette.isHighContrast || palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED) 1f else 0.6f,
+                cornerDp = 13f,
+            )
+            layoutParams = LinearLayout.LayoutParams(navBtnSize, navBtnSize).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { view ->
+                if (!isEnabled) return@setOnClickListener
+                performClickHaptic(view)
+                onReviewPrevClicked?.invoke()
+            }
+        }
+        val counter = TextView(context).apply {
+            id = R.id.kb_ai_review_counter
+            text = "${idx + 1} / ${suggestions.size}"
+            setTextColor(palette.secondaryTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 11f else 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            applyAdaptiveShadow(this, palette)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dp(6)
+            }
+        }
+        val nextBtn = TextView(context).apply {
+            id = R.id.kb_ai_review_next_btn
+            text = "›"
+            contentDescription = str(R.string.kb_ai_review_next_desc, "Next suggestion")
+            setTextColor(palette.chipText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isEnabled = idx < suggestions.lastIndex
+            alpha = if (idx < suggestions.lastIndex) 1f else 0.35f
+            background = makePillDrawable(
+                fill = palette.chipFill,
+                strokeColor = palette.chipStroke,
+                strokeDp = if (palette.isHighContrast || palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED) 1f else 0.6f,
+                cornerDp = 13f,
+            )
+            layoutParams = LinearLayout.LayoutParams(navBtnSize, navBtnSize)
+            setOnClickListener { view ->
+                if (!isEnabled) return@setOnClickListener
+                performClickHaptic(view)
+                onReviewNextClicked?.invoke()
+            }
+        }
+        topRow.addView(prevBtn)
+        topRow.addView(counter)
+        topRow.addView(nextBtn)
+        cardBody.addView(topRow)
+
+        // Original text snippet (muted strike-through)
+        val originalView = TextView(context).apply {
+            id = R.id.kb_ai_review_original_text
+            text = item.originalText
+            paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+            setTextColor(palette.secondaryTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 11.5f else 12.5f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            applyAdaptiveShadow(this, palette)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(2)
+            }
+        }
+        cardBody.addView(originalView)
+
+        // Concise 1-line reason
+        val reasonView = TextView(context).apply {
+            id = R.id.kb_ai_review_reason_text
+            text = item.reason
+            setTextColor(palette.secondaryTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 11f else 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            applyAdaptiveShadow(this, palette)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(if (!model.isSurgicalHighlightVerified) 2 else 8)
+            }
+        }
+        cardBody.addView(reasonView)
+
+        if (!model.isSurgicalHighlightVerified) {
+            val fallbackNote = TextView(context).apply {
+                text = str(R.string.kb_ai_review_fallback_note, "Applies to full text block")
+                setTextColor(palette.secondaryTextColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 10f else 10.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                applyAdaptiveShadow(this, palette)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            cardBody.addView(fallbackNote)
+        }
+
+        // Tappable emerald-green replacement pill
+        val emeraldFill = when {
+            palette.isHighContrast -> palette.chipFill
+            palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> Color.TRANSPARENT
+            palette.transparencyStyle == KeyboardTransparencyStyle.MINIMAL -> ColorUtils.setAlphaComponent(EMERALD_ACCENT, 0xD8)
+            else -> EMERALD_ACCENT
+        }
+        val emeraldFg = when {
+            palette.isHighContrast -> KeyboardOverflowPanelView.resolveContrastSafeTextColor(EMERALD_ACCENT, palette.chipFill)
+            palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED ->
+                KeyboardOverflowPanelView.resolveContrastSafeTextColor(
+                    EMERALD_ACCENT,
+                    ColorUtils.setAlphaComponent(
+                        palette.cardFill.takeIf { Color.alpha(it) >= 160 } ?: 0xFF161920.toInt(),
+                        0xFF,
+                    ),
+                )
+            else -> KeyboardOverflowPanelView.bestBlackOrWhiteOn(EMERALD_ACCENT)
+        }
+        val emeraldStrokeColor = when {
+            palette.isHighContrast -> emeraldFg
+            palette.transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> emeraldFg
+            else -> Color.TRANSPARENT
+        }
+        val emeraldStrokeDp = if (emeraldStrokeColor != Color.TRANSPARENT) 1.25f else 0f
+
+        val acceptBtn = TextView(context).apply {
+            id = R.id.kb_ai_review_accept_btn
+            text = item.replacementText
+            setTextColor(emeraldFg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            minHeight = dp(if (palette.compact) 34 else 38)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = makePillDrawable(
+                fill = emeraldFill,
+                strokeColor = emeraldStrokeColor,
+                strokeDp = emeraldStrokeDp,
+                cornerDp = 12f,
+            )
+            if (palette.transparencyStyle != KeyboardTransparencyStyle.FROSTED) {
+                applyAdaptiveShadow(this, palette)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            setOnClickListener { view ->
+                performClickHaptic(view)
+                onReviewAcceptClicked?.invoke()
+            }
+        }
+        cardBody.addView(acceptBtn)
+
+        // Footer row: Ignore + Undo (if applied) + provider label
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val ignoreBtn = buildActionButton(
+            id = R.id.kb_ai_review_ignore_btn,
+            label = str(R.string.kb_ai_review_ignore, "Ignore"),
+            primary = false,
+            palette = palette,
+            compactHeight = true,
+        ) {
+            onReviewIgnoreClicked?.invoke()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
+        }
+        footer.addView(ignoreBtn)
+
+        val undoBtn = buildActionButton(
+            id = R.id.kb_ai_review_undo_btn,
+            label = str(R.string.kb_ai_polish_undo, "Undo"),
+            primary = false,
+            palette = palette,
+            compactHeight = true,
+        ) {
+            onUndoClicked?.invoke()
+        }.apply {
+            visibility = if (model.canUndoToOriginal) View.VISIBLE else View.GONE
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+        }
+        footer.addView(undoBtn)
+
+        val providerLabel = TextView(context).apply {
+            id = R.id.kb_ai_polish_provider_label
+            text = model.providerLabel?.takeIf { it.isNotBlank() } ?: model.engineInfo.providerLabel
+            setTextColor(palette.secondaryTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (palette.compact) 10.5f else 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
+            applyAdaptiveShadow(this, palette)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        footer.addView(providerLabel)
+        cardBody.addView(footer)
+    }
+
+    private fun resolveCategoryVisual(category: WritingSuggestionCategory): Pair<Int, String> = when (category) {
+        WritingSuggestionCategory.CORRECTNESS ->
+            0xFFEF4444.toInt() to str(R.string.kb_ai_review_category_correctness, "Correctness")
+        WritingSuggestionCategory.CLARITY ->
+            0xFF3B82F6.toInt() to str(R.string.kb_ai_review_category_clarity, "Clarity")
+        WritingSuggestionCategory.PUNCTUATION ->
+            0xFFF59E0B.toInt() to str(R.string.kb_ai_review_category_punctuation, "Punctuation")
+        WritingSuggestionCategory.TONE ->
+            0xFF8B5CF6.toInt() to str(R.string.kb_ai_review_category_tone, "Tone")
     }
 
     private fun buildActionButton(
@@ -931,4 +1481,8 @@ class KeyboardAiPanelView @JvmOverloads constructor(
 
     private fun dpFloat(value: Float): Float =
         value * resources.displayMetrics.density
+
+    private companion object {
+        const val EMERALD_ACCENT: Int = 0xFF10B981.toInt()
+    }
 }

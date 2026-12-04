@@ -986,4 +986,31 @@ class KeyboardSettingsPolicyTest {
         assertTrue(glowToggle.isChecked)
         assertTrue(KeyboardSettingsController.isKeyPressAccentGlowEnabled(app))
     }
+
+    @Test
+    fun `v71-C AI idle writing check preference defaults OFF and toggles in place with CobaltRingToggleView`() {
+        assertFalse(Defaults.PREF_AI_IDLE_WRITING_CHECK)
+        assertFalse(KeyboardSettingsController.isAiIdleWritingCheckEnabled(app))
+
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        val root = activity.window.decorView
+
+        val toggle = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_AI_IDLE_WRITING_CHECK_TOGGLE,
+        )
+        assertNotNull("AI idle writing check CobaltRingToggleView must render in Smart typing", toggle)
+        assertFalse(toggle.isChecked)
+
+        val row = root.findClickableRow("AI writing check while typing")
+        val initialRenderCount = activity.renderCount
+
+        row.performClick()
+        assertTrue(toggle.isChecked)
+        assertTrue(KeyboardSettingsController.isAiIdleWritingCheckEnabled(app))
+        assertEquals("Toggling AI writing check must update in place without full re-render", initialRenderCount, activity.renderCount)
+
+        row.performClick()
+        assertFalse(toggle.isChecked)
+        assertFalse(KeyboardSettingsController.isAiIdleWritingCheckEnabled(app))
+    }
 }

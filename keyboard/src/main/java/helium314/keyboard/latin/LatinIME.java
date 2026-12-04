@@ -94,6 +94,7 @@ import helium314.keyboard.latin.utils.SubtypeSettings;
 import helium314.keyboard.latin.utils.SubtypeState;
 import helium314.keyboard.latin.utils.ToolbarMode;
 import kotlin.Unit;
+import kotlin.ranges.IntRange;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -199,9 +200,58 @@ public class LatinIME extends InputMethodService implements
                     }
                 }
 
+                @Nullable
+                @Override
+                public IntRange getSelectionRange() {
+                    final int[] range = mInputLogic.mConnection.getLiveSelectionRange();
+                    if (range == null || range.length < 2) {
+                        return null;
+                    }
+                    return new IntRange(range[0], range[1]);
+                }
+
+                @Override
+                public boolean setSelection(final int start, final int end) {
+                    mInputLogic.mConnection.beginBatchEdit();
+                    try {
+                        mInputLogic.finishComposingTextForExternalEdit();
+                        return mInputLogic.mConnection.setSelection(start, end);
+                    } finally {
+                        mInputLogic.mConnection.endBatchEdit();
+                    }
+                }
+
                 @Override
                 public void postToUiThread(@NonNull final Runnable action) {
                     mHandler.post(action);
+                }
+
+                @Override
+                public void postDelayedToUiThread(@NonNull final Runnable action, final long delayMs) {
+                    mHandler.postDelayed(action, delayMs);
+                }
+
+                @Override
+                public void removeUiThreadCallbacks(@NonNull final Runnable action) {
+                    mHandler.removeCallbacks(action);
+                }
+
+                @Override
+                public boolean isIdleWritingCheckEnabled() {
+                    final SettingsValues sv = mSettings.getCurrent();
+                    return sv != null && sv.mAiIdleWritingCheckEnabled;
+                }
+
+                @Override
+                public boolean isVoiceOverlayActive() {
+                    return isVoiceOverlayPriorityActive();
+                }
+
+                @Nullable
+                @Override
+                public String currentLocaleTag() {
+                    final SettingsValues sv = mSettings.getCurrent();
+                    return (sv != null && sv.mLocale != null) ? sv.mLocale.toLanguageTag() : null;
                 }
 
                 @Override
@@ -1250,7 +1300,10 @@ public class LatinIME extends InputMethodService implements
                                   final int composingSpanStart, final int composingSpanEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                 composingSpanStart, composingSpanEnd);
-        mAiPolishController.onSelectionUpdated(oldSelStart, oldSelEnd, newSelStart, newSelEnd);
+        final boolean isExpectedFromTyping = mInputLogic.mConnection.isBelatedExpectedUpdate(
+                oldSelStart, newSelStart, oldSelEnd, newSelEnd, composingSpanStart, composingSpanEnd);
+        mAiPolishController.onSelectionUpdated(
+                oldSelStart, oldSelEnd, newSelStart, newSelEnd, isExpectedFromTyping);
         if (DebugFlags.DEBUG_ENABLED) {
             Log.i(TAG, "onUpdateSelection: oss=" + oldSelStart + ", ose=" + oldSelEnd
                     + ", nss=" + newSelStart + ", nse=" + newSelEnd
@@ -1667,6 +1720,7 @@ public class LatinIME extends InputMethodService implements
         mAiPolishController.onUserKeyEvent(event.getKeyCode());
         onVoiceUserKeyEvent(event.getKeyCode());
         if (KeyCode.VOICE_INPUT == event.getKeyCode()) {
+            mAiPolishController.cancelIdleWritingCheck(true);
             onVoiceInputKeyTapped();
         }
         final InputTransaction completeInputTransaction =
@@ -1674,6 +1728,9 @@ public class LatinIME extends InputMethodService implements
                         mKeyboardSwitcher.getKeyboardCapsMode(),
                         mKeyboardSwitcher.getCurrentKeyboardScript(), mHandler);
         updateStateAfterInputTransaction(completeInputTransaction);
+        if (completeInputTransaction.didAffectContents()) {
+            mAiPolishController.onUserTypingActivity();
+        }
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState(), getCurrentRecapitalizeState());
     }
 
@@ -1689,6 +1746,9 @@ public class LatinIME extends InputMethodService implements
         InputTransaction completeInputTransaction = mInputLogic.onTextInput(mSettings.getCurrent(),
             event, mKeyboardSwitcher.getKeyboardCapsMode(), mHandler);
         updateStateAfterInputTransaction(completeInputTransaction);
+        if (completeInputTransaction.didAffectContents()) {
+            mAiPolishController.onUserTypingActivity();
+        }
         mInputLogic.restartSuggestionsOnWordTouchedByCursor(mSettings.getCurrent(), mKeyboardSwitcher.getCurrentKeyboardScript());
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState(), getCurrentRecapitalizeState());
     }
@@ -1810,6 +1870,9 @@ public class LatinIME extends InputMethodService implements
                 mKeyboardSwitcher.getCurrentKeyboardScript(),
                 mHandler);
         updateStateAfterInputTransaction(completeInputTransaction);
+        if (completeInputTransaction.didAffectContents()) {
+            mAiPolishController.onUserTypingActivity();
+        }
     }
 
     /**
@@ -2040,6 +2103,10 @@ public class LatinIME extends InputMethodService implements
 
     public ClipboardHistoryManager getClipboardHistoryManager() {
         return mClipboardHistoryManager;
+    }
+
+    protected KeyboardAiPolishController getAiPolishController() {
+        return mAiPolishController;
     }
 
     protected void onVoiceInputKeyTapped() {

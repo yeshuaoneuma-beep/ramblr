@@ -142,6 +142,7 @@ class RhemaLatinIME : LatinIME() {
     }
 
     override fun onVoiceInputKeyTapped() {
+        getAiPolishController().cancelIdleWritingCheck(true)
         val bridge = RhemaKeyboardBridgeRegistry.get()
         if (bridge.isVoiceDictationAvailable()) {
             mKeyboardSwitcher.dismissOverflowToolsPanelImmediate()

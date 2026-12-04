@@ -773,4 +773,518 @@ class KeyboardAiPolishTest {
         assertTrue(controller.canUndoToOriginal())
         assertEquals(View.VISIBLE, panel.findViewById<View>(R.id.kb_ai_polish_undo_btn).visibility)
     }
+
+    // ---- v71-C: Interactive Grammarly-Style Review, Idle Detector & Expanded Tone Studio ----
+
+    private class SurgicalEditorHost(
+        initialText: String = "",
+        cursorPos: Int = initialText.length,
+        var editorInfo: EditorInfo? = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
+        var idleCheckEnabled: Boolean = true,
+        var voiceActive: Boolean = false,
+        var localeTag: String? = "en-US",
+        var allowSetSelection: Boolean = true,
+        var corruptSelectionMismatch: Boolean = false,
+    ) : KeyboardAiPolishController.EditorHost {
+        var text: String = initialText
+        var selStart: Int = cursorPos
+        var selEnd: Int = cursorPos
+        val callLog = mutableListOf<String>()
+        val scheduledRunnables = mutableListOf<Pair<Runnable, Long>>()
+        var showPanelCount = 0
+        var dismissPanelCount = 0
+        var onSelectionChangedByHost: ((Int, Int, Int, Int) -> Unit)? = null
+
+        override fun currentEditorInfo(): EditorInfo? = editorInfo
+
+        override fun finishComposingText() {
+            callLog.add("finishComposingText")
+        }
+
+        override fun getSelectedText(): CharSequence? {
+            callLog.add("getSelectedText")
+            if (selStart == selEnd) return null
+            if (corruptSelectionMismatch) return "WRONG_WEBVIEW_SPAN"
+            val s = selStart.coerceIn(0, text.length)
+            val e = selEnd.coerceIn(s, text.length)
+            return text.substring(s, e)
+        }
+
+        override fun getTextBeforeCursor(maxChars: Int): CharSequence? {
+            callLog.add("getTextBeforeCursor")
+            val s = selStart.coerceIn(0, text.length)
+            val before = text.substring(0, s)
+            return if (before.length > maxChars) before.takeLast(maxChars) else before
+        }
+
+        override fun getTextAfterCursor(maxChars: Int): CharSequence? {
+            callLog.add("getTextAfterCursor")
+            val e = selEnd.coerceIn(0, text.length)
+            val after = text.substring(e)
+            return if (after.length > maxChars) after.take(maxChars) else after
+        }
+
+        override fun getSelectionRange(): IntRange? {
+            callLog.add("getSelectionRange")
+            return selStart..selEnd
+        }
+
+        override fun setSelection(start: Int, end: Int): Boolean {
+            callLog.add("setSelection($start,$end)")
+            if (!allowSetSelection) return false
+            if (start < 0 || end < start || end > text.length) return false
+            val oldS = selStart
+            val oldE = selEnd
+            selStart = start
+            selEnd = end
+            onSelectionChangedByHost?.invoke(oldS, oldE, selStart, selEnd)
+            return true
+        }
+
+        override fun replaceSelection(replacement: CharSequence): Boolean {
+            callLog.add("replaceSelection")
+            if (selStart == selEnd) return false
+            val oldS = selStart
+            val oldE = selEnd
+            text = text.substring(0, selStart) + replacement.toString() + text.substring(selEnd)
+            val newCursor = selStart + replacement.length
+            selStart = newCursor
+            selEnd = newCursor
+            onSelectionChangedByHost?.invoke(oldS, oldE, selStart, selEnd)
+            return true
+        }
+
+        override fun replaceSurrounding(beforeLength: Int, afterLength: Int, replacement: CharSequence): Boolean {
+            callLog.add("replaceSurrounding")
+            if (selStart != selEnd) return false
+            if (beforeLength > selStart || selEnd + afterLength > text.length) return false
+            val oldS = selStart
+            val oldE = selEnd
+            val start = selStart - beforeLength
+            val end = selEnd + afterLength
+            text = text.substring(0, start) + replacement.toString() + text.substring(end)
+            val newCursor = start + replacement.length
+            selStart = newCursor
+            selEnd = newCursor
+            onSelectionChangedByHost?.invoke(oldS, oldE, selStart, selEnd)
+            return true
+        }
+
+        override fun postToUiThread(action: Runnable) {
+            action.run()
+        }
+
+        override fun postDelayedToUiThread(action: Runnable, delayMs: Long) {
+            scheduledRunnables.add(action to delayMs)
+        }
+
+        override fun removeUiThreadCallbacks(action: Runnable) {
+            scheduledRunnables.removeAll { it.first === action }
+        }
+
+        override fun isIdleWritingCheckEnabled(): Boolean = idleCheckEnabled
+        override fun isVoiceOverlayActive(): Boolean = voiceActive
+        override fun currentLocaleTag(): String? = localeTag
+        override fun onShowAiPanel() { showPanelCount++ }
+        override fun onDismissAiPanel() { dismissPanelCount++ }
+
+        fun fireScheduledDebounce() {
+            val pending = scheduledRunnables.toList()
+            scheduledRunnables.clear()
+            pending.forEach { it.first.run() }
+        }
+    }
+
+    private class ReviewFakeBridge(
+        var available: Boolean = true,
+        var structuredReviewAvailable: Boolean = true,
+        var customEngineInfo: AiPolishEngineInfo = AiPolishEngineInfo(
+            isAvailable = true,
+            providerLabel = "OpenAI",
+            isLocalOnly = false,
+        ),
+    ) : KeyboardAiPolishBridge {
+        var polishCallCount = 0
+        var reviewCallCount = 0
+        var cancelIdleCount = 0
+        var lastPolishMode: PolishMode? = null
+        var lastPolishText: String? = null
+        var lastReviewText: String? = null
+        var lastReviewLocale: String? = null
+        var lastReviewIsBackground: Boolean? = null
+        var pendingPolishResult: ((PolishResult) -> Unit)? = null
+        var pendingReviewResult: ((WritingReviewResult) -> Unit)? = null
+
+        override fun isAvailable(): Boolean = available
+        override fun unavailableMessage(): String = KeyboardAiPolishBridgeRegistry.DEFAULT_UNAVAILABLE_MESSAGE
+        override fun engineInfo(): AiPolishEngineInfo = customEngineInfo
+        override fun isStructuredReviewAvailable(): Boolean = structuredReviewAvailable
+
+        override fun polishText(
+            text: String,
+            mode: PolishMode,
+            onStatus: (String) -> Unit,
+            onResult: (PolishResult) -> Unit,
+        ) {
+            polishCallCount++
+            lastPolishText = text
+            lastPolishMode = mode
+            pendingPolishResult = onResult
+        }
+
+        override fun reviewText(
+            text: String,
+            localeTag: String?,
+            isBackground: Boolean,
+            onStatus: (String) -> Unit,
+            onComplete: (WritingReviewResult) -> Unit,
+        ) {
+            reviewCallCount++
+            lastReviewText = text
+            lastReviewLocale = localeTag
+            lastReviewIsBackground = isBackground
+            pendingReviewResult = onComplete
+        }
+
+        override fun cancel() {}
+
+        override fun cancelIdleReview() {
+            cancelIdleCount++
+        }
+    }
+
+    @Test
+    fun `idle writing detector respects default OFF, S1 guards, minimum thresholds, debounce, hash cache, typing cancel, and strip priority`() {
+        val draft = "I has a teh great plan for tomorrow."
+        val host = SurgicalEditorHost(initialText = draft, idleCheckEnabled = false)
+        val bridge = ReviewFakeBridge()
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachSuggestionStripView(stripView)
+
+        // 1. Default OFF: ZERO scheduled debounce, ZERO IC calls, ZERO bridge calls
+        controller.onUserTypingActivity()
+        assertTrue(host.scheduledRunnables.isEmpty())
+        assertTrue(host.callLog.isEmpty())
+        assertEquals(0, bridge.reviewCallCount)
+
+        // 2. Enabled ON but sensitive field -> blocked BEFORE IC calls
+        host.idleCheckEnabled = true
+        host.editorInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        controller.onUserTypingActivity()
+        assertTrue(host.scheduledRunnables.isEmpty())
+        assertTrue(host.callLog.isEmpty())
+        assertEquals(0, bridge.reviewCallCount)
+
+        // 3. Enabled ON in incognito -> blocked BEFORE IC calls
+        host.editorInfo = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        prefs.edit().putBoolean(Settings.PREF_ALWAYS_INCOGNITO_MODE, true).commit()
+        Settings.getInstance().loadSettings(context, Locale.US, InputAttributes(EditorInfo(), false, context.packageName))
+        controller.onUserTypingActivity()
+        assertTrue(host.scheduledRunnables.isEmpty())
+        assertTrue(host.callLog.isEmpty())
+        prefs.edit().putBoolean(Settings.PREF_ALWAYS_INCOGNITO_MODE, false).commit()
+        Settings.getInstance().loadSettings(context, Locale.US, InputAttributes(EditorInfo(), false, context.packageName))
+
+        // 4. Below minimum threshold (< 4 words / < 18 non-ws chars) -> ZERO bridge calls
+        host.text = "hi teh cat"
+        host.selStart = host.text.length
+        host.selEnd = host.text.length
+        controller.onUserTypingActivity()
+        assertEquals(1, host.scheduledRunnables.size)
+        assertEquals(KeyboardAiPolishController.IDLE_DEBOUNCE_MS, host.scheduledRunnables[0].second)
+        host.fireScheduledDebounce()
+        assertEquals(0, bridge.reviewCallCount)
+        assertFalse(host.callLog.contains("finishComposingText"))
+
+        // 5. Valid draft + expected typing selection update preserves debounce -> fires background review -> shows emerald badge
+        host.text = draft
+        host.selStart = draft.length
+        host.selEnd = draft.length
+        controller.onUserTypingActivity()
+        assertEquals(1, host.scheduledRunnables.size)
+        controller.onSelectionUpdated(draft.length - 1, draft.length - 1, draft.length, draft.length, isExpectedTypingUpdate = true)
+        assertEquals("Expected typing selection update must NOT cancel debounce", 1, host.scheduledRunnables.size)
+
+        host.fireScheduledDebounce()
+        assertEquals(1, bridge.reviewCallCount)
+        assertEquals(true, bridge.lastReviewIsBackground)
+        val suggestions = listOf(
+            WritingSuggestion("s_0_2_5", 2, 5, "has", "have", WritingSuggestionCategory.CORRECTNESS, "Subject-verb agreement"),
+            WritingSuggestion("s_1_8_11", 8, 11, "teh", "the", WritingSuggestionCategory.CORRECTNESS, "Fix typo"),
+        )
+        bridge.pendingReviewResult!!.invoke(WritingReviewResult.Success(draft, suggestions, false, "OpenAI"))
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+        assertEquals(2, stripView.getWritingReviewBadgeCount())
+        val badgeView = stripView.findViewById<View>(R.id.kb_ai_writing_badge)
+        assertNotNull(badgeView)
+        assertEquals(View.VISIBLE, badgeView.visibility)
+
+        // 6. Content-hash cache suppresses repeat API calls on unchanged text
+        controller.onUserTypingActivity()
+        host.fireScheduledDebounce()
+        assertEquals("Unchanged draft hash must suppress repeat API call", 1, bridge.reviewCallCount)
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        // 7. Strip priority guard: Voice, AI overlay, AI panel, Tools drawer, Clipboard chip hide badge; live predictions coexist with compact badge
+        val liveWords = SuggestedWords(
+            arrayListOf(
+                SuggestedWordInfo("hello", "", 100, SuggestedWordInfo.KIND_CORRECTION, Dictionary.DICTIONARY_HARDCODED, 0, 0),
+                SuggestedWordInfo("world", "", 90, SuggestedWordInfo.KIND_PREDICTION, Dictionary.DICTIONARY_HARDCODED, 0, 0),
+            ),
+            null, null, false, false, false, SuggestedWords.INPUT_STYLE_TYPING, 1,
+        )
+        stripView.setSuggestions(liveWords, false)
+        assertTrue("Badge must coexist with live predictions", stripView.isWritingReviewBadgeVisible())
+        assertEquals("2", stripView.findViewById<TextView>(R.id.kb_ai_writing_badge_count).text.toString())
+
+        val voiceView = View(themedContext)
+        stripView.setVoiceOverlayView(voiceView)
+        assertFalse("Voice overlay must hide writing badge", stripView.isWritingReviewBadgeVisible())
+        stripView.setVoiceOverlayView(null)
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        stripView.setAiPanelOpen(true)
+        assertFalse("Open AI panel must hide writing badge", stripView.isWritingReviewBadgeVisible())
+        stripView.setAiPanelOpen(false)
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        stripView.setToolsPanelOpen(true)
+        assertFalse("Open Tools drawer must hide writing badge", stripView.isWritingReviewBadgeVisible())
+        stripView.setToolsPanelOpen(false)
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        val clipChip = TextView(themedContext).apply { text = "Copied text" }
+        stripView.setExternalSuggestionView(clipChip, true)
+        assertFalse("Clipboard chip must hide writing badge", stripView.isWritingReviewBadgeVisible())
+        stripView.setSuggestions(SuggestedWords.getEmptyInstance(), false)
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        // 8. External selection move cancels badge & debounce; typing cancels in-flight & badge
+        val cancelsBefore = bridge.cancelIdleCount
+        controller.onSelectionUpdated(draft.length, draft.length, 3, 3, isExpectedTypingUpdate = false)
+        assertFalse(stripView.isWritingReviewBadgeVisible())
+        assertTrue(bridge.cancelIdleCount > cancelsBefore)
+
+        // 9. Silent failure on offline/error (no banner, badge hidden, stays IDLE)
+        host.text = "Another sentence with a slight error here."
+        host.selStart = host.text.length
+        host.selEnd = host.text.length
+        controller.onUserTypingActivity()
+        host.fireScheduledDebounce()
+        bridge.pendingReviewResult!!.invoke(WritingReviewResult.Failure("No internet connection"))
+        assertEquals(KeyboardAiPolishController.State.IDLE, controller.state)
+        assertFalse(stripView.isWritingReviewBadgeVisible())
+        assertFalse(stripView.isAiPolishOverlayActive())
+
+        // 10. Typing key cancels pending debounce and in-flight idle review
+        host.text = "Typing more words to trigger a new idle check."
+        host.selStart = host.text.length
+        host.selEnd = host.text.length
+        controller.onUserTypingActivity()
+        assertEquals(1, host.scheduledRunnables.size)
+        controller.onUserKeyEvent('a'.code)
+        assertTrue(host.scheduledRunnables.isEmpty())
+    }
+
+    @Test
+    fun `two-tab Studio supports cached badge open, surgical span highlight, offset shift, multi-fix Undo, cross-tab Confident or Warm Undo, and Ignore All-Clear`() {
+        val original = "I has a teh big plan for tomorrow."
+        val host = SurgicalEditorHost(initialText = original, idleCheckEnabled = true)
+        val bridge = ReviewFakeBridge()
+        val panel = KeyboardAiPanelView(themedContext)
+        val controller = KeyboardAiPolishController(host) { bridge }
+        host.onSelectionChangedByHost = { os, oe, ns, ne ->
+            controller.onSelectionUpdated(os, oe, ns, ne, isExpectedTypingUpdate = false)
+        }
+        controller.attachSuggestionStripView(stripView)
+        controller.attachAiPanelView(panel)
+
+        // Populate idle review cache -> emerald badge
+        controller.onUserTypingActivity()
+        host.fireScheduledDebounce()
+        assertEquals(1, bridge.reviewCallCount)
+        val suggestions = listOf(
+            WritingSuggestion("s_0_2_5", 2, 5, "has", "have", WritingSuggestionCategory.CORRECTNESS, "Subject-verb agreement"),
+            WritingSuggestion("s_1_8_11", 8, 11, "teh", "the", WritingSuggestionCategory.CORRECTNESS, "Fix spelling"),
+        )
+        bridge.pendingReviewResult!!.invoke(WritingReviewResult.Success(original, suggestions, false, "OpenAI"))
+        assertTrue(stripView.isWritingReviewBadgeVisible())
+
+        // Tap strip badge -> opens Tab 1 (Review) using cached suggestions with ZERO duplicate reviewText call!
+        stripView.findViewById<View>(R.id.kb_ai_writing_badge).performClick()
+        assertEquals("Cached badge open must make ZERO duplicate reviewText calls", 1, bridge.reviewCallCount)
+        assertEquals(KeyboardAiPolishController.PanelTab.REVIEW, controller.activeTab)
+        assertEquals(KeyboardAiPolishController.State.REVIEW_READY, controller.state)
+        assertEquals(1, host.showPanelCount)
+        assertEquals(2..5, host.selStart..host.selEnd)
+        assertEquals("1 / 2", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+        assertEquals("Correctness", panel.findViewById<TextView>(R.id.kb_ai_review_category_pill).text.toString())
+        assertEquals("has", panel.findViewById<TextView>(R.id.kb_ai_review_original_text).text.toString())
+        assertEquals("have", panel.findViewById<TextView>(R.id.kb_ai_review_accept_btn).text.toString())
+
+        // Page Next (>) -> highlights suggestion 2/2 ("teh") and Prev (<) -> back to 1/2 ("has")
+        panel.findViewById<View>(R.id.kb_ai_review_next_btn).performClick()
+        assertEquals("2 / 2", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+        assertEquals(8..11, host.selStart..host.selEnd)
+        panel.findViewById<View>(R.id.kb_ai_review_prev_btn).performClick()
+        assertEquals("1 / 2", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+        assertEquals(2..5, host.selStart..host.selEnd)
+
+        // Accept Fix #1 ("has" -> "have", delta = +1) -> shifts Fix #2 from 8..11 to 9..12 and auto-highlights "teh"!
+        panel.findViewById<View>(R.id.kb_ai_review_accept_btn).performClick()
+        assertEquals("I have a teh big plan for tomorrow.", host.text)
+        assertEquals(9..12, host.selStart..host.selEnd)
+        assertEquals("1 / 1", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+        assertEquals("the", panel.findViewById<TextView>(R.id.kb_ai_review_accept_btn).text.toString())
+        assertTrue(controller.canUndoToOriginal())
+
+        // Accept Fix #2 ("teh" -> "the") -> All-Clear card
+        panel.findViewById<View>(R.id.kb_ai_review_accept_btn).performClick()
+        assertEquals("I have a the big plan for tomorrow.", host.text)
+        assertEquals(
+            "Looks great • No writing issues found",
+            panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString(),
+        )
+
+        // Tap Undo / Original -> restores EXACT pre-AI original in 1 tap!
+        panel.findViewById<View>(R.id.kb_ai_polish_undo_btn).performClick()
+        assertEquals(original, host.text)
+        assertFalse(controller.canUndoToOriginal())
+        assertEquals("1 / 2", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+
+        // Cross-tab continuity: Accept Fix #1 on Tab 1 -> switch to Tab 2 -> apply Confident -> Undo restores EXACT pre-AI original!
+        panel.findViewById<View>(R.id.kb_ai_review_accept_btn).performClick()
+        assertEquals("I have a teh big plan for tomorrow.", host.text)
+
+        panel.findViewById<View>(R.id.kb_ai_polish_tab_rewrite).performClick()
+        assertEquals(KeyboardAiPolishController.PanelTab.REWRITE, controller.activeTab)
+        assertTrue("Undo must stay available across tab switch", controller.canUndoToOriginal())
+
+        panel.findViewById<View>(R.id.kb_ai_polish_mode_confident_btn).performClick()
+        assertEquals(PolishMode.CONFIDENT, bridge.lastPolishMode)
+        assertEquals("Rewrite must polish true pre-AI original", original, bridge.lastPolishText)
+        bridge.pendingPolishResult!!.invoke(PolishResult.Success("I have a bold plan for tomorrow.", false, "OpenAI"))
+        panel.findViewById<View>(R.id.kb_ai_polish_apply_btn).performClick()
+        assertEquals("I have a bold plan for tomorrow.", host.text)
+
+        panel.findViewById<View>(R.id.kb_ai_polish_undo_btn).performClick()
+        assertEquals("Undo after cross-tab Rewrite must restore exact pre-AI original", original, host.text)
+
+        // Switch back to Tab 1, Ignore both suggestions -> All-Clear -> Open Rewrite jumps to Tab 2
+        panel.findViewById<View>(R.id.kb_ai_polish_tab_review).performClick()
+        assertEquals("1 / 2", panel.findViewById<TextView>(R.id.kb_ai_review_counter).text.toString())
+        panel.findViewById<View>(R.id.kb_ai_review_ignore_btn).performClick()
+        panel.findViewById<View>(R.id.kb_ai_review_ignore_btn).performClick()
+        assertEquals(
+            "Looks great • No writing issues found",
+            panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString(),
+        )
+        panel.findViewById<View>(R.id.kb_ai_review_jump_rewrite_btn).performClick()
+        assertEquals(KeyboardAiPolishController.PanelTab.REWRITE, controller.activeTab)
+    }
+
+    @Test
+    fun `WebView unverifiable-offset fallback degrades to verified whole-block replace and refuses on external text mutation`() {
+        val original = "I has a teh big plan for tomorrow."
+        val host = SurgicalEditorHost(initialText = original, allowSetSelection = false)
+        val bridge = ReviewFakeBridge()
+        val panel = KeyboardAiPanelView(themedContext)
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachAiPanelView(panel)
+
+        controller.onAiPolishInvoked()
+        panel.findViewById<View>(R.id.kb_ai_polish_tab_review).performClick()
+        val suggestions = listOf(
+            WritingSuggestion("s_0_2_5", 2, 5, "has", "have", WritingSuggestionCategory.CORRECTNESS, "Grammar"),
+            WritingSuggestion("s_1_8_11", 8, 11, "teh", "the", WritingSuggestionCategory.CORRECTNESS, "Spelling"),
+        )
+        bridge.pendingReviewResult!!.invoke(WritingReviewResult.Success(original, suggestions, false, "OpenAI"))
+
+        // setSelection returned false -> degraded cleanly to verified whole-block fallback
+        panel.findViewById<View>(R.id.kb_ai_review_accept_btn).performClick()
+        assertEquals("I have a teh big plan for tomorrow.", host.text)
+
+        // External mutation before Accept #2 -> refuses with "Text changed" and ZERO corruption!
+        host.text = "Completely edited externally."
+        host.selStart = host.text.length
+        host.selEnd = host.text.length
+        panel.findViewById<View>(R.id.kb_ai_review_accept_btn).performClick()
+        assertEquals(KeyboardAiPolishController.State.STATUS, controller.state)
+        assertEquals("Text changed", panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString())
+        assertEquals("Completely edited externally.", host.text)
+    }
+
+    @Test
+    fun `local-only Tab 1 shows cloud-required notice with Open Rewrite button and zero IC or reviewText calls, and all 6 Tab 2 presets render across themes`() {
+        val host = SurgicalEditorHost(initialText = "We has a draft ready to send.")
+        val bridge = ReviewFakeBridge(
+            available = true,
+            structuredReviewAvailable = false,
+            customEngineInfo = AiPolishEngineInfo(isAvailable = true, providerLabel = "On-device", isLocalOnly = true),
+        )
+        val panel = KeyboardAiPanelView(themedContext)
+        val controller = KeyboardAiPolishController(host) { bridge }
+        controller.attachAiPanelView(panel)
+
+        controller.onAiPolishInvoked()
+        assertTrue(host.callLog.isEmpty())
+        panel.findViewById<View>(R.id.kb_ai_polish_tab_review).performClick()
+
+        assertEquals(KeyboardAiPolishController.State.STATUS, controller.state)
+        assertTrue("Local-only Tab 1 must make ZERO IC reads", host.callLog.isEmpty())
+        assertEquals("Local-only Tab 1 must make ZERO reviewText calls", 0, bridge.reviewCallCount)
+        assertTrue(
+            panel.findViewById<TextView>(R.id.kb_ai_polish_status_text).text.toString()
+                .contains("Span-by-span review requires a cloud AI provider"),
+        )
+        val jumpBtn = panel.findViewById<View>(R.id.kb_ai_review_jump_rewrite_btn)
+        assertNotNull(jumpBtn)
+        jumpBtn.performClick()
+        assertEquals(KeyboardAiPolishController.PanelTab.REWRITE, controller.activeTab)
+
+        // Verify all 6 Tab 2 presets render across Light, Dark, High-Contrast, Outlined, Minimal, and Compact
+        val modes = listOf(
+            Triple(OneUiThemeMode.LIGHT, KeyboardTransparencyStyle.FROSTED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.FROSTED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.OUTLINED, false),
+            Triple(OneUiThemeMode.DARK, KeyboardTransparencyStyle.MINIMAL, true),
+        )
+        val prefs = DeviceProtectedUtils.getSharedPreferences(context)
+        for ((themeMode, style, compact) in modes) {
+            prefs.edit()
+                .putString(Settings.PREF_ONEUI_THEME_MODE, themeMode.key)
+                .putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, false)
+                .putString(Settings.PREF_TRANSPARENCY_STYLE, style.key)
+                .putBoolean(Settings.PREF_ONE_HANDED_MODE_PREFIX + "portrait", compact)
+                .commit()
+            Settings.getInstance().loadSettings(context, Locale.US, InputAttributes(EditorInfo(), false, context.packageName))
+            panel.render(
+                KeyboardAiPanelView.UiModel(
+                    state = KeyboardAiPolishController.State.MODE_PICKER,
+                    activeTab = KeyboardAiPolishController.PanelTab.REWRITE,
+                    engineInfo = AiPolishEngineInfo(true, "OpenAI"),
+                ),
+            )
+            assertEquals("Fix Grammar", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_fix_btn).text.toString())
+            assertEquals("Shorter", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_shorter_btn).text.toString())
+            assertEquals("Professional", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_formal_btn).text.toString())
+            assertEquals("Casual", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_casual_btn).text.toString())
+            assertEquals("Confident", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_confident_btn).text.toString())
+            assertEquals("Warm", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_warm_btn).text.toString())
+        }
+        prefs.edit().putBoolean(Settings.PREF_HIGH_CONTRAST_ENABLED, true).commit()
+        Settings.getInstance().loadSettings(context, Locale.US, InputAttributes(EditorInfo(), false, context.packageName))
+        panel.render(
+            KeyboardAiPanelView.UiModel(
+                state = KeyboardAiPolishController.State.MODE_PICKER,
+                activeTab = KeyboardAiPolishController.PanelTab.REWRITE,
+                engineInfo = AiPolishEngineInfo(true, "OpenAI"),
+            ),
+        )
+        assertEquals("Confident", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_confident_btn).text.toString())
+        assertEquals("Warm", panel.findViewById<TextView>(R.id.kb_ai_polish_mode_warm_btn).text.toString())
+    }
 }

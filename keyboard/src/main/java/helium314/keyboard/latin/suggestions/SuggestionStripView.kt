@@ -163,6 +163,11 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var pendingRemovalWord: String? = null
     private var aiPolishOverlayView: View? = null
     private var voiceOverlayView: View? = null
+    private var writingReviewCount: Int = 0
+    private var onWritingReviewBadgeClick: (() -> Unit)? = null
+    private var writingReviewBadgeView: LinearLayout? = null
+    private var writingReviewBadgeIcon: ImageView? = null
+    private var writingReviewBadgeCountView: TextView? = null
 
     private fun isCompactWidthMode(): Boolean =
         Settings.getValues()?.isCompactWidthMode() == true
@@ -190,6 +195,34 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
         val toolsPad = (if (compact) 4 else 5).dpToPx(resources)
         toolsPillButton.setPadding(toolsPad, toolsPad, toolsPad, toolsPad)
+
+        writingReviewBadgeView?.let { badge ->
+            (badge.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val targetH = (if (compact) 26 else 28).dpToPx(resources)
+                val targetEnd = (if (compact) 4 else 6).dpToPx(resources)
+                if (lp.height != targetH || lp.marginEnd != targetEnd) {
+                    lp.height = targetH
+                    lp.marginEnd = targetEnd
+                    badge.layoutParams = lp
+                }
+            }
+            val padH = (if (compact) 6 else 8).dpToPx(resources)
+            val padV = (if (compact) 2 else 3).dpToPx(resources)
+            badge.setPadding(padH, padV, padH, padV)
+            writingReviewBadgeIcon?.let { icon ->
+                val iconSize = (if (compact) 12 else 14).dpToPx(resources)
+                (icon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    val marginEnd = (if (compact) 3 else 4).dpToPx(resources)
+                    if (lp.width != iconSize || lp.height != iconSize || lp.marginEnd != marginEnd) {
+                        lp.width = iconSize
+                        lp.height = iconSize
+                        lp.marginEnd = marginEnd
+                        icon.layoutParams = lp
+                    }
+                }
+            }
+            writingReviewBadgeCountView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+        }
 
         (collapseSuggestionsButton.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             val targetW = (if (compact) 32 else 36).dpToPx(resources)
@@ -231,6 +264,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         // Left zone: Compact dedicated Tools pill
         toolsPillButton.setOnClickListener(this)
         applyToolsPillVisual(open = false, colors = colors)
+
+        // Writing review emerald badge placed right after toolsPillButton (never inside toolbar)
+        createWritingReviewBadge(colors)
 
         // Right-side "<" collapse chevron button (visible only while active predictions are expanded)
         applyToolbarKeyVisual(collapseSuggestionsButton, colors)
@@ -316,6 +352,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             }
         }
         applyToolsPillVisual(open = isToolsPanelOpen, colors = colors)
+        applyWritingReviewBadgeVisual(colors)
         applyToolbarKeyVisual(collapseSuggestionsButton, colors)
         for (i in 0 until toolbar.childCount) {
             val child = toolbar.getChildAt(i)
@@ -428,6 +465,17 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     fun isAiPanelOpen(): Boolean = isAiPanelOpen
 
     fun isInlineRemovalBarVisible(): Boolean = inlineRemovalBar != null && inlineRemovalBar?.isVisible == true
+
+    fun setWritingReviewBadge(count: Int, onClick: (() -> Unit)?) {
+        val clamped = count.coerceAtLeast(0)
+        writingReviewCount = clamped
+        onWritingReviewBadgeClick = if (clamped > 0) onClick else null
+        updateStripZonesVisibility()
+    }
+
+    fun isWritingReviewBadgeVisible(): Boolean = writingReviewBadgeView?.visibility == VISIBLE
+
+    fun getWritingReviewBadgeCount(): Int = writingReviewCount
 
     fun setAiPanelOpen(open: Boolean) {
         if (open) {
@@ -542,6 +590,27 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             !isToolsPanelOpen &&
             !predictionsCollapsedByUser &&
             hasLiveDictionarySuggestions(suggestedWords)
+        val badgeWasVisible = writingReviewBadgeView?.isVisible == true
+        val showWritingBadge = writingReviewCount > 0 &&
+            !showVoice &&
+            !showAiPolish &&
+            !isAiPanelOpen &&
+            !showInlineRemoval &&
+            !showExternal &&
+            !isToolsPanelOpen
+
+        writingReviewBadgeView?.let { badge ->
+            badge.isVisible = showWritingBadge
+            if (showWritingBadge) {
+                val compactLabel = showLivePredictions || isCompactWidthMode() || toolbar.childCount >= 5
+                writingReviewBadgeCountView?.text = if (compactLabel) {
+                    writingReviewCount.toString()
+                } else {
+                    context.getString(R.string.kb_ai_review_badge_label, writingReviewCount)
+                }
+                badge.contentDescription = context.getString(R.string.kb_ai_review_badge_desc, writingReviewCount)
+            }
+        }
 
         if (showVoice) {
             voiceOverlayView?.isVisible = true
@@ -576,6 +645,10 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             suggestionsStrip.isVisible = false
         }
         pinnedKeys.isVisible = false
+
+        if (badgeWasVisible != showWritingBadge && showLivePredictions) {
+            layoutSuggestionsInCenterSlot()
+        }
 
         if (DEBUG_SUGGESTIONS) {
             for (view in debugInfoViews) {
@@ -654,8 +727,17 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val hostWidth = this.width
         if (hostWidth <= 0) return 0
         val toolsWidth = toolsPillButton.width.takeIf { it > 0 } ?: 44.dpToPx(resources)
+        val badgeWidth = if (writingReviewBadgeView?.isVisible == true) {
+            val measured = writingReviewBadgeView?.width?.takeIf { it > 0 }
+                ?: (if (isCompactWidthMode()) 40 else 52).dpToPx(resources)
+            val marginEnd = (writingReviewBadgeView?.layoutParams as? LinearLayout.LayoutParams)?.marginEnd
+                ?: (if (isCompactWidthMode()) 4 else 6).dpToPx(resources)
+            measured + marginEnd
+        } else {
+            0
+        }
         val collapseWidth = collapseSuggestionsButton.width.takeIf { it > 0 } ?: 36.dpToPx(resources)
-        return (hostWidth - paddingStart - paddingEnd - 12.dpToPx(resources) - toolsWidth - collapseWidth)
+        return (hostWidth - paddingStart - paddingEnd - 12.dpToPx(resources) - toolsWidth - badgeWidth - collapseWidth)
             .coerceAtLeast(0)
     }
 
@@ -1300,6 +1382,143 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         colors.setColor(view, ColorType.TOOL_BAR_KEY)
         // Clean transparent resting background with subtle rounded press highlight.
         colors.setBackground(view, ColorType.STRIP_BACKGROUND)
+    }
+
+    private fun createWritingReviewBadge(colors: Colors) {
+        val parentRow = toolsPillButton.parent as? LinearLayout ?: return
+        val compact = isCompactWidthMode()
+        val badge = LinearLayout(context).apply {
+            id = R.id.kb_ai_writing_badge
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT,
+                (if (compact) 26 else 28).dpToPx(resources),
+            ).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginEnd = (if (compact) 4 else 6).dpToPx(resources)
+            }
+            val padH = (if (compact) 6 else 8).dpToPx(resources)
+            val padV = (if (compact) 2 else 3).dpToPx(resources)
+            setPadding(padH, padV, padH, padV)
+            setOnClickListener { view ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
+                onWritingReviewBadgeClick?.invoke()
+            }
+        }
+        val iconSize = (if (compact) 12 else 14).dpToPx(resources)
+        val icon = ImageView(context).apply {
+            id = R.id.kb_ai_writing_badge_icon
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageDrawable(ContextCompat.getDrawable(context, R.drawable.kb_ic_ai_polish)?.mutate())
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                marginEnd = (if (compact) 3 else 4).dpToPx(resources)
+            }
+        }
+        val countText = TextView(context).apply {
+            id = R.id.kb_ai_writing_badge_count
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTypeface(typeface, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT,
+            )
+        }
+        badge.addView(icon)
+        badge.addView(countText)
+        val insertIndex = (parentRow.indexOfChild(toolsPillButton) + 1).coerceIn(0, parentRow.childCount)
+        parentRow.addView(badge, insertIndex)
+        writingReviewBadgeView = badge
+        writingReviewBadgeIcon = icon
+        writingReviewBadgeCountView = countText
+        applyWritingReviewBadgeVisual(colors)
+    }
+
+    private fun applyWritingReviewBadgeVisual(colors: Colors) {
+        val badge = writingReviewBadgeView ?: return
+        val icon = writingReviewBadgeIcon
+        val label = writingReviewBadgeCountView
+        val emerald = 0xFF10B981.toInt()
+        val oneUiColors = colors as? OneUiKeyboardColors
+        val isHighContrast = oneUiColors?.spec?.isHighContrast == true
+        val transparencyStyle = colors.getTransparencyStyle()
+        val density = resources.displayMetrics.density
+        val stripBg = ColorUtils.setAlphaComponent(colors.get(ColorType.STRIP_BACKGROUND), 0xFF)
+        val badgeBase = ColorUtils.setAlphaComponent(
+            colors.getToolbarIconBadgeColor() ?: colors.get(ColorType.KEY_BACKGROUND),
+            0xFF,
+        )
+
+        val normalBg: Int
+        val pressedBg: Int
+        val fgColor: Int
+        val strokeColor: Int
+        val strokeWidthPx: Int
+
+        when {
+            isHighContrast -> {
+                normalBg = badgeBase
+                fgColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(emerald, badgeBase)
+                pressedBg = ColorUtils.blendARGB(badgeBase, fgColor, 0.18f)
+                strokeColor = fgColor
+                strokeWidthPx = (1.2f * density).toInt().coerceAtLeast(1)
+            }
+            transparencyStyle == KeyboardTransparencyStyle.OUTLINED -> {
+                normalBg = Color.TRANSPARENT
+                fgColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(emerald, stripBg)
+                pressedBg = ColorUtils.setAlphaComponent(emerald, 48)
+                strokeColor = fgColor
+                strokeWidthPx = (1.25f * density).toInt().coerceAtLeast(1)
+            }
+            transparencyStyle == KeyboardTransparencyStyle.MINIMAL -> {
+                normalBg = ColorUtils.setAlphaComponent(emerald, 0xD8)
+                pressedBg = ColorUtils.blendARGB(emerald, Color.BLACK, 0.14f)
+                fgColor = KeyboardOverflowPanelView.bestBlackOrWhiteOn(emerald)
+                strokeColor = Color.TRANSPARENT
+                strokeWidthPx = 0
+            }
+            else -> {
+                normalBg = emerald
+                pressedBg = ColorUtils.blendARGB(emerald, Color.BLACK, 0.14f)
+                fgColor = KeyboardOverflowPanelView.bestBlackOrWhiteOn(emerald)
+                strokeColor = Color.TRANSPARENT
+                strokeWidthPx = 0
+            }
+        }
+
+        val radius = 14f * density
+        val normalShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(normalBg)
+            if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+        }
+        val pressedShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(pressedBg)
+            if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+        }
+        badge.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
+            addState(intArrayOf(), normalShape)
+        }
+        icon?.let { iv ->
+            val drawable = ContextCompat.getDrawable(context, R.drawable.kb_ic_ai_polish)?.mutate()
+            drawable?.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                fgColor,
+                BlendModeCompat.SRC_IN,
+            )
+            iv.setImageDrawable(drawable)
+        }
+        label?.setTextColor(fgColor)
     }
 
     private fun applyToolsPillVisual(open: Boolean, colors: Colors) {

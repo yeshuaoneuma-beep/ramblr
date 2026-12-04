@@ -283,6 +283,17 @@ object KeyboardSettingsController {
         RhemaLatinIME.requestLiveReload()
     }
 
+    fun isAiIdleWritingCheckEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_AI_IDLE_WRITING_CHECK,
+            Defaults.PREF_AI_IDLE_WRITING_CHECK,
+        )
+
+    fun setAiIdleWritingCheckEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_AI_IDLE_WRITING_CHECK, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
     fun getScreenshotAccessState(context: Context): ScreenshotAccessState =
         ScreenshotPermissionHelper.getAccessState(context)
 

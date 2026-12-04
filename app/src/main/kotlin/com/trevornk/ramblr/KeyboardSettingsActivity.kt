@@ -417,6 +417,17 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             navigateTo(Page.MORE_TYPING_OPTIONS)
         }
 
+        val (aiIdleWritingCheckRow, _) = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "AI writing check while typing",
+            subtitle = "Quietly check paused drafts for grammar and clarity using your cloud AI provider",
+            checked = KeyboardSettingsController.isAiIdleWritingCheckEnabled(this),
+            icon = R.drawable.ic_settings_auto_awesome,
+            switchTag = TAG_AI_IDLE_WRITING_CHECK_TOGGLE,
+        ) { enabled ->
+            KeyboardSettingsController.setAiIdleWritingCheckEnabled(this, enabled)
+        }
+
         val retentionOptions = listOf(
             KeyboardSettingsController.CLIPBOARD_RETENTION_KEEP_FOREVER to "Keep until cleared",
             KeyboardSettingsController.CLIPBOARD_RETENTION_1_HOUR to "1 hour",
@@ -479,6 +490,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             suggestEmojiRow,
             shortcutsRow,
             moreTypingRow,
+            aiIdleWritingCheckRow,
             clipboardRetentionRow,
             screenshotAutoCaptureRow,
         )
@@ -1999,6 +2011,7 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_BACKSPACE_REVERTS_SWITCH = "keyboard_backspace_reverts_switch"
         const val TAG_SCREENSHOT_AUTO_CAPTURE_ROW = "keyboard_screenshot_auto_capture_row"
         const val TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE = "keyboard_screenshot_auto_capture_toggle"
+        const val TAG_AI_IDLE_WRITING_CHECK_TOGGLE = "keyboard_ai_idle_writing_check_toggle"
         const val TAG_SCREENSHOT_PARTIAL_WARNING_ROW = "keyboard_screenshot_partial_warning_row"
         const val TAG_SHOW_RESIZE_KEYBOARD_BTN = "keyboard_show_resize_btn"
         const val TAG_SIZE_RESIZE_INPUT = "keyboard_size_resize_input"

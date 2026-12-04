@@ -683,6 +683,7 @@ object CleanupWaterfallExecutor {
         // Casual) and off for rewriting ones (Notes, Email, Concise, custom). LOCAL_LLM output has
         // its own validator and is never checked here.
         fidelityGuard: Boolean = PostProcessor.preservesWording(prompt),
+        bypassOutputGuard: Boolean = false,
         // Ceiling on a chunked terminal LOCAL_LLM step (see [LOCAL_CHUNKED_TOTAL_BUDGET_MS]).
         // Live dictation keeps the default; the audio-file path passes [AUDIO_LOCAL_STEP_BUDGET_MS].
         localStepBudgetMs: Long = LOCAL_CHUNKED_TOTAL_BUDGET_MS,
@@ -887,14 +888,18 @@ object CleanupWaterfallExecutor {
             performStep(step, text, prompt, localPrompt, localVocabulary, credentialLookup, entryCredentialLookup, vaultCredentialLookup, stepTransport, localInference, localModelPath, cancelHolder, stepDeadlineAtMs, nowMs, temperatureCacheContext, isLastStep = index == steps.lastIndex, localStepBudgetMs = localStepBudgetMs, localPace = localPace, perProviderCapMs = perProviderCapMs) { stepOutcome ->
                 val effectiveVocab = if (vocabularyTerms.isNotEmpty()) vocabularyTerms else localVocabulary
                 val skipSafetyGuard = isPureTranslationPrompt(prompt)
-                val guardedOutcome = guardCloudOutput(
-                    step = step,
-                    rawText = text,
-                    outcome = stepOutcome,
-                    fidelityGuard = fidelityGuard,
-                    vocabularyTerms = effectiveVocab,
-                    skipSafetyGuard = skipSafetyGuard,
-                )
+                val guardedOutcome = if (bypassOutputGuard) {
+                    stepOutcome
+                } else {
+                    guardCloudOutput(
+                        step = step,
+                        rawText = text,
+                        outcome = stepOutcome,
+                        fidelityGuard = fidelityGuard,
+                        vocabularyTerms = effectiveVocab,
+                        skipSafetyGuard = skipSafetyGuard,
+                    )
+                }
                 logStepOutcome(step, startedAtMs, guardedOutcome, benchmarkContext, benchmarkCorrelationId)
                 if (stepDisqualificationKey != null && lastHttpCode != null && CloudErrorClassifier.isAccountDeadError(lastHttpCode)) {
                     disqualifiedAccounts += stepDisqualificationKey

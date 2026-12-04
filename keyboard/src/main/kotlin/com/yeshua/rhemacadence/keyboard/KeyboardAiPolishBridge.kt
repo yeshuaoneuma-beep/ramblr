@@ -12,6 +12,40 @@ enum class PolishMode {
     SHORTER,
     FORMAL,
     CASUAL,
+    CONFIDENT,
+    WARM,
+}
+
+enum class WritingSuggestionCategory {
+    CORRECTNESS,
+    CLARITY,
+    PUNCTUATION,
+    TONE,
+}
+
+data class WritingSuggestion(
+    val id: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val originalText: String,
+    val replacementText: String,
+    val category: WritingSuggestionCategory,
+    val reason: String,
+)
+
+sealed class WritingReviewResult {
+    data class Success(
+        val sourceText: String,
+        val suggestions: List<WritingSuggestion>,
+        val usedLocalModel: Boolean,
+        val providerLabel: String? = null,
+    ) : WritingReviewResult()
+
+    data class Failure(
+        val userMessage: String,
+    ) : WritingReviewResult()
+
+    object Cancelled : WritingReviewResult()
 }
 
 data class AiPolishEngineInfo(
@@ -59,6 +93,24 @@ interface KeyboardAiPolishBridge {
         onResult: (PolishResult) -> Unit,
     )
     fun cancel()
+
+    fun isStructuredReviewAvailable(): Boolean = isAvailable() && !engineInfo().isLocalOnly
+
+    fun reviewText(
+        text: String,
+        localeTag: String?,
+        isBackground: Boolean = false,
+        onStatus: (String) -> Unit,
+        onComplete: (WritingReviewResult) -> Unit,
+    ) {
+        if (!isAvailable()) {
+            onComplete(WritingReviewResult.Failure(unavailableMessage()))
+        } else {
+            onComplete(WritingReviewResult.Failure("Span-by-span review requires a cloud AI provider"))
+        }
+    }
+
+    fun cancelIdleReview() {}
 }
 
 object KeyboardAiPolishBridgeRegistry {

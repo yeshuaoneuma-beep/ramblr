@@ -787,6 +787,27 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         return reloadTextCache();
     }
 
+    @Nullable
+    public int[] getLiveSelectionRange() {
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected()) {
+            return null;
+        }
+        final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+        if (et != null && et.selectionStart >= 0 && et.selectionEnd >= 0) {
+            final int start = Math.max(0, et.selectionStart + et.startOffset);
+            final int end = Math.max(0, et.selectionEnd + et.startOffset);
+            return new int[] { Math.min(start, end), Math.max(start, end) };
+        }
+        if (mExpectedSelStart >= 0 && mExpectedSelEnd >= 0) {
+            return new int[] {
+                Math.min(mExpectedSelStart, mExpectedSelEnd),
+                Math.max(mExpectedSelStart, mExpectedSelEnd)
+            };
+        }
+        return null;
+    }
+
     public void selectAll() {
         if (!isConnected()) return;
         if (mExpectedSelStart != mExpectedSelEnd && mExpectedSelStart == 0 && !hasTextAfterCursor()) { // all text already selected
