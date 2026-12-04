@@ -15,35 +15,69 @@
     android:background="@android:color/transparent"
     style="?attr/emojiPalettesViewStyle"
 >
-    <LinearLayout
-        android:id="@id/kb_emoji_category_bar"
+    <View
+        android:id="@id/kb_emoji_header_divider"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="1px" />
+
+    <LinearLayout
+        android:id="@id/kb_emoji_inline_header_bar"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp" />
+        android:visibility="gone" />
 
     <FrameLayout
+        android:id="@id/kb_emoji_content_container"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:background="@android:color/transparent">
         <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/emoji_pager"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@id/kb_kaomoji_grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            android:clipToPadding="false"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:scrollbars="vertical"
+            android:scrollbarStyle="insideOverlay"
+            android:scrollbarSize="3dp"
+            android:fadeScrollbars="true"
+            android:scrollbarThumbVertical="@drawable/kb_emoji_scrollbar_thumb"
+            android:scrollbarTrackVertical="@android:color/transparent" />
+    </FrameLayout>
+
+    <View
+        android:id="@id/kb_emoji_bottom_rail_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1px" />
+
+    <LinearLayout
+        android:id="@id/kb_emoji_category_bar"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp">
         <ImageButton
             android:id="@id/kb_emoji_delete_btn"
             android:layout_width="44dp"
-            android:layout_height="38dp"
-            android:layout_gravity="bottom|end"
-            android:layout_marginEnd="8dp"
-            android:layout_marginBottom="6dp"
+            android:layout_height="match_parent"
             android:padding="9dp"
             android:scaleType="centerInside"
+            android:background="@android:color/transparent"
             android:src="@drawable/kb_ic_delete_outline"
-            android:contentDescription="@string/kb_emoji_delete_desc"
-            android:elevation="2dp" />
-    </FrameLayout>
+            android:contentDescription="@string/kb_emoji_delete_desc" />
+    </LinearLayout>
 
     <helium314.keyboard.keyboard.emoji.EmojiCategoryPageIndicatorView
         android:id="@+id/emoji_category_page_id_view"

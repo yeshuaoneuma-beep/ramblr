@@ -28,4 +28,11 @@ public interface EmojiViewCallback {
     String getDescription(String emoji);
 
     void onRemoveRecentsKey(Key key);
+
+    /**
+     * Called when the user selects an emoji variant (e.g. a skin tone) from a long-press popup.
+     */
+    default void onSelectEmojiVariant(Key baseKey, Key selectedVariantKey) {
+        onReleaseKey(selectedVariantKey);
+    }
 }

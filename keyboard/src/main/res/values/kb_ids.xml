@@ -16,6 +16,20 @@
     <item name="kb_emoji_search_btn" type="id" />
     <item name="kb_emoji_delete_btn" type="id" />
     <item name="kb_emoji_category_bar" type="id" />
+    <item name="kb_emoji_inline_header_bar" type="id" />
+    <item name="kb_emoji_header_divider" type="id" />
+    <item name="kb_emoji_bottom_rail_divider" type="id" />
+    <item name="kb_emoji_content_container" type="id" />
+    <item name="kb_emoji_mode_switcher" type="id" />
+    <item name="kb_emoji_mode_emoji_btn" type="id" />
+    <item name="kb_emoji_mode_kaomoji_btn" type="id" />
+    <item name="kb_emoji_abc_btn" type="id" />
+    <item name="kb_kaomoji_grid" type="id" />
+    <item name="kb_emoji_search_back_btn" type="id" />
+    <item name="kb_emoji_search_query_view" type="id" />
+    <item name="kb_emoji_search_clear_btn" type="id" />
+    <item name="kb_emoji_search_results_row" type="id" />
+    <item name="kb_emoji_search_empty_view" type="id" />
     <item name="kb_clipboard_back_btn" type="id" />
     <item name="kb_clipboard_pin_mode_btn" type="id" />
     <item name="kb_clipboard_trash_btn" type="id" />

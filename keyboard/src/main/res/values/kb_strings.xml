@@ -56,6 +56,12 @@
     <string name="kb_one_handed_switch_right">Move keyboard to right</string>
     <string name="kb_floating_drag_handle">Move floating keyboard</string>
     <string name="kb_emoji_search_hint">Search emojis…</string>
+    <string name="kb_emoji_search_placeholder">Search emojis</string>
+    <string name="kb_emoji_search_empty">No matching emojis</string>
+    <string name="kb_emoji_search_clear_desc">Clear search</string>
+    <string name="kb_emoji_mode_emoji_desc">Emoji</string>
+    <string name="kb_emoji_mode_kaomoji_desc">Kaomoji</string>
+    <string name="kb_emoji_abc_label">abc</string>
     <string name="kb_emoji_search_desc">Search emojis</string>
     <string name="kb_emoji_back_to_keyboard_desc">Back to keyboard</string>
     <string name="kb_emoji_delete_desc">Delete</string>

@@ -58,6 +58,7 @@ import helium314.keyboard.event.Event;
 import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.clipboard.ClipboardHistoryView;
 import helium314.keyboard.keyboard.emoji.EmojiPalettesView;
+import helium314.keyboard.keyboard.emoji.EmojiVariantPreferences;
 import helium314.keyboard.keyboard.internal.KeyboardState;
 import helium314.keyboard.keyboard.internal.LayoutDirective;
 import helium314.keyboard.keyboard.internal.ShiftMode;
@@ -111,7 +112,9 @@ public final class KeyboardSwitcher {
     private View mDockedBottomSpacer;
     private LinearLayout mEmojiSearchPanel;
     private TextView mEmojiSearchQueryView;
+    private ImageButton mEmojiSearchClearBtn;
     private LinearLayout mEmojiSearchResultsRow;
+    private TextView mEmojiSearchEmptyView;
     private boolean mEmojiSearchActive = false;
     private String mEmojiSearchQuery = "";
     private FrameLayout mStripContainer;
@@ -494,7 +497,23 @@ public final class KeyboardSwitcher {
         mEmojiSearchQuery = "";
         mState.onResetKeyboardStateToAlphabet(mLatinIME.getCurrentAutoCapsState(), mLatinIME.getCurrentRecapitalizeState());
         renderEmojiSearchPanel();
+        mEmojiSearchPanel.animate().cancel();
         mEmojiSearchPanel.setVisibility(View.VISIBLE);
+        final Context ctx = mThemeContext != null ? mThemeContext : mEmojiSearchPanel.getContext();
+        if (KeyboardMotionUtil.INSTANCE.areAnimationsEnabled(ctx)) {
+            final float glidePx = 8f * ctx.getResources().getDisplayMetrics().density;
+            mEmojiSearchPanel.setAlpha(0f);
+            mEmojiSearchPanel.setTranslationY(-glidePx);
+            mEmojiSearchPanel.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(KeyboardMotionUtil.DURATION_PANEL_ENTER_MS)
+                    .setInterpolator(KeyboardMotionUtil.INSTANCE.getENTER_INTERPOLATOR())
+                    .start();
+        } else {
+            mEmojiSearchPanel.setAlpha(1f);
+            mEmojiSearchPanel.setTranslationY(0f);
+        }
     }
 
     public void exitEmojiSearchMode(final boolean returnToEmojiPanel) {
@@ -504,6 +523,9 @@ public final class KeyboardSwitcher {
         mEmojiSearchActive = false;
         mEmojiSearchQuery = "";
         if (mEmojiSearchPanel != null) {
+            mEmojiSearchPanel.animate().cancel();
+            mEmojiSearchPanel.setAlpha(1f);
+            mEmojiSearchPanel.setTranslationY(0f);
             mEmojiSearchPanel.setVisibility(View.GONE);
         }
         if (returnToEmojiPanel) {
@@ -564,21 +586,30 @@ public final class KeyboardSwitcher {
         final KeyboardTransparencyStyle style = colors != null ? colors.getTransparencyStyle() : KeyboardTransparencyStyle.FROSTED;
         final int glassAlpha = oneUi != null ? oneUi.getEffectiveSurfaceGlassAlphaPercent() : 100;
         final boolean unifiedTransparent = colors != null && useUnifiedTransparentSurface(colors);
-        final int surfaceBg = unifiedTransparent
-                ? Color.TRANSPARENT
-                : (colors != null ? colors.get(ColorType.STRIP_BACKGROUND) : 0xFF17191E);
+        final int surfaceBg = oneUi != null
+                ? oneUi.getDualRowToolbarBackground()
+                : (unifiedTransparent
+                        ? Color.TRANSPARENT
+                        : (colors != null ? colors.get(ColorType.STRIP_BACKGROUND) : 0xFF17191E));
+        final int dividerColor = oneUi != null
+                ? oneUi.getHairlineDividerColor()
+                : ColorUtils.setAlphaComponent(colors != null ? colors.get(ColorType.TOOL_BAR_KEY) : Color.WHITE, 32);
         final int rawPillBg = colors != null ? colors.get(ColorType.EMOJI_SEARCH_BACKGROUND) : 0xFF232730;
         final int textColor = colors != null ? colors.get(ColorType.EMOJI_SEARCH_TEXT) : Color.WHITE;
         final int iconColor = colors != null ? colors.get(ColorType.TOOL_BAR_KEY) : Color.WHITE;
-        final int hintColor = ColorUtils.setAlphaComponent(textColor, 150);
+        final int hintColor = ColorUtils.setAlphaComponent(textColor, 155);
 
         mEmojiSearchPanel.removeAllViews();
         mEmojiSearchPanel.setBackgroundColor(surfaceBg);
+        mEmojiSearchPanel.setPadding(0, 0, 0, 0);
+
+        final LinearLayout contentColumn = new LinearLayout(ctx);
+        contentColumn.setOrientation(LinearLayout.VERTICAL);
         final int padH = Math.round(8f * density);
         final int padV = Math.round(6f * density);
-        mEmojiSearchPanel.setPadding(padH, padV, padH, padV);
+        contentColumn.setPadding(padH, padV, padH, padV);
 
-        // Row 1: Search bar (< | query text / hint | X clear)
+        // Row 1: Search bar (< | query text / hint | X clear when non-empty)
         final LinearLayout searchRow = new LinearLayout(ctx);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -593,9 +624,11 @@ public final class KeyboardSwitcher {
             barBg.setStroke(Math.max(1, Math.round(1.25f * density)), wireColor);
         } else if (style == KeyboardTransparencyStyle.MINIMAL) {
             barBg.setColor(Color.TRANSPARENT);
+            barBg.setStroke(Math.max(1, Math.round(1f * density)), ColorUtils.setAlphaComponent(iconColor, 90));
         } else if (unifiedTransparent) {
             if (glassAlpha <= 0) {
                 barBg.setColor(Color.TRANSPARENT);
+                barBg.setStroke(Math.max(1, Math.round(1f * density)), ColorUtils.setAlphaComponent(iconColor, 96));
             } else {
                 final int scaledAlpha = Math.max(0, Math.min(255, Math.round((Color.alpha(rawPillBg) * glassAlpha) / 100f)));
                 barBg.setColor(ColorUtils.setAlphaComponent(rawPillBg, scaledAlpha));
@@ -611,6 +644,7 @@ public final class KeyboardSwitcher {
         searchRow.setPadding(Math.round(6f * density), Math.round(4f * density), Math.round(6f * density), Math.round(4f * density));
 
         final ImageButton backBtn = new ImageButton(ctx, null, 0);
+        backBtn.setId(R.id.kb_emoji_search_back_btn);
         final int btnSize = Math.round(30f * density);
         backBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSize, btnSize));
         backBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -632,6 +666,7 @@ public final class KeyboardSwitcher {
         searchRow.addView(backBtn);
 
         mEmojiSearchQueryView = new TextView(ctx);
+        mEmojiSearchQueryView.setId(R.id.kb_emoji_search_query_view);
         final LinearLayout.LayoutParams queryLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         queryLp.setMarginStart(Math.round(6f * density));
         queryLp.setMarginEnd(Math.round(6f * density));
@@ -639,7 +674,7 @@ public final class KeyboardSwitcher {
         mEmojiSearchQueryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         mEmojiSearchQueryView.setSingleLine(true);
         mEmojiSearchQueryView.setEllipsize(TextUtils.TruncateAt.END);
-        mEmojiSearchQueryView.setHint(ctx.getString(R.string.kb_emoji_search_hint));
+        mEmojiSearchQueryView.setHint(ctx.getString(R.string.kb_emoji_search_placeholder));
         mEmojiSearchQueryView.setHintTextColor(hintColor);
         mEmojiSearchQueryView.setTextColor(textColor);
         if (colors != null && colors.needsAdaptiveContrastShadow()) {
@@ -649,6 +684,7 @@ public final class KeyboardSwitcher {
         searchRow.addView(mEmojiSearchQueryView);
 
         final ImageButton clearBtn = new ImageButton(ctx, null, 0);
+        clearBtn.setId(R.id.kb_emoji_search_clear_btn);
         clearBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSize, btnSize));
         clearBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         clearBtn.setPadding(btnPad, btnPad, btnPad, btnPad);
@@ -659,33 +695,57 @@ public final class KeyboardSwitcher {
             m.setColorFilter(BlendModeColorFilterCompat.createBlendModeColorFilterCompat(iconColor, BlendModeCompat.SRC_IN));
             clearBtn.setImageDrawable(m);
         }
-        clearBtn.setContentDescription(ctx.getString(R.string.kb_overflow_close));
+        clearBtn.setContentDescription(ctx.getString(R.string.kb_emoji_search_clear_desc));
+        clearBtn.setVisibility(mEmojiSearchQuery.isEmpty() ? View.GONE : View.VISIBLE);
         clearBtn.setOnClickListener(v -> {
             AudioAndHapticFeedbackManager.getInstance()
                     .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, v, HapticEvent.KEY_PRESS);
-            if (mEmojiSearchQuery.isEmpty()) {
-                exitEmojiSearchMode(true);
-            } else {
-                mEmojiSearchQuery = "";
-                updateEmojiSearchResults();
-            }
+            mEmojiSearchQuery = "";
+            updateEmojiSearchResults();
         });
+        mEmojiSearchClearBtn = clearBtn;
         searchRow.addView(clearBtn);
-        mEmojiSearchPanel.addView(searchRow);
+        contentColumn.addView(searchRow);
 
-        // Row 2: Horizontal scrollable filtered emoji chips
+        // Row 2: Horizontal scrollable filtered emoji chips + empty state view
+        final FrameLayout resultsContainer = new FrameLayout(ctx);
+        final LinearLayout.LayoutParams resultsContainerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42f * density));
+        resultsContainerLp.topMargin = Math.round(6f * density);
+        resultsContainer.setLayoutParams(resultsContainerLp);
+
         final HorizontalScrollView resultsScroll = new HorizontalScrollView(ctx);
         resultsScroll.setHorizontalScrollBarEnabled(false);
-        final LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42f * density));
-        scrollLp.topMargin = Math.round(6f * density);
-        resultsScroll.setLayoutParams(scrollLp);
+        resultsScroll.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         mEmojiSearchResultsRow = new LinearLayout(ctx);
+        mEmojiSearchResultsRow.setId(R.id.kb_emoji_search_results_row);
         mEmojiSearchResultsRow.setOrientation(LinearLayout.HORIZONTAL);
         mEmojiSearchResultsRow.setGravity(Gravity.CENTER_VERTICAL);
         resultsScroll.addView(mEmojiSearchResultsRow);
-        mEmojiSearchPanel.addView(resultsScroll);
+        resultsContainer.addView(resultsScroll);
+
+        mEmojiSearchEmptyView = new TextView(ctx);
+        mEmojiSearchEmptyView.setId(R.id.kb_emoji_search_empty_view);
+        mEmojiSearchEmptyView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mEmojiSearchEmptyView.setGravity(Gravity.CENTER_VERTICAL);
+        mEmojiSearchEmptyView.setPadding(Math.round(8f * density), 0, Math.round(8f * density), 0);
+        mEmojiSearchEmptyView.setText(R.string.kb_emoji_search_empty);
+        mEmojiSearchEmptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mEmojiSearchEmptyView.setTextColor(hintColor);
+        mEmojiSearchEmptyView.setVisibility(View.GONE);
+        resultsContainer.addView(mEmojiSearchEmptyView);
+
+        contentColumn.addView(resultsContainer);
+        mEmojiSearchPanel.addView(contentColumn);
+
+        // Subtle 1px bottom hairline divider matching drawer header
+        final View bottomDivider = new View(ctx);
+        bottomDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        bottomDivider.setBackgroundColor(dividerColor);
+        mEmojiSearchPanel.addView(bottomDivider);
 
         updateEmojiSearchResults();
     }
@@ -694,17 +754,33 @@ public final class KeyboardSwitcher {
         if (mEmojiSearchQueryView != null) {
             mEmojiSearchQueryView.setText(mEmojiSearchQuery);
         }
+        if (mEmojiSearchClearBtn != null) {
+            mEmojiSearchClearBtn.setVisibility(mEmojiSearchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         if (mEmojiSearchResultsRow == null || mEmojiSearchPanel == null) return;
         final Context ctx = mEmojiSearchResultsRow.getContext();
         final float density = ctx.getResources().getDisplayMetrics().density;
         final List<String> matches = EmojiSearchEngine.INSTANCE.search(ctx, mEmojiSearchQuery, 36);
         mEmojiSearchResultsRow.removeAllViews();
+        if (matches.isEmpty()) {
+            if (mEmojiSearchEmptyView != null) {
+                mEmojiSearchEmptyView.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (mEmojiSearchEmptyView != null) {
+            mEmojiSearchEmptyView.setVisibility(View.GONE);
+        }
         final int chipWidth = Math.round(40f * density);
         final int chipHeight = Math.round(38f * density);
         final int gap = Math.round(4f * density);
         for (String emoji : matches) {
+            final String neutral = EmojiParserKt.getEmojiNeutralVersion(emoji);
+            final String preferred = EmojiVariantPreferences.getPreferredVariant(ctx, neutral);
+            final String displayEmoji = (preferred != null && !preferred.isEmpty()) ? preferred : emoji;
+
             final TextView chip = new TextView(ctx);
-            chip.setText(emoji);
+            chip.setText(displayEmoji);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
             chip.setGravity(Gravity.CENTER);
             final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(chipWidth, chipHeight);
@@ -714,10 +790,10 @@ public final class KeyboardSwitcher {
                 AudioAndHapticFeedbackManager.getInstance()
                         .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, v, HapticEvent.KEY_PRESS);
                 if (mLatinIME != null) {
-                    mLatinIME.onTextInput(emoji);
+                    mLatinIME.onTextInput(displayEmoji);
                 }
                 if (mEmojiPalettesView != null) {
-                    mEmojiPalettesView.recordRecentEmojiText(emoji);
+                    mEmojiPalettesView.recordRecentEmojiText(displayEmoji);
                 }
             });
             mEmojiSearchResultsRow.addView(chip);

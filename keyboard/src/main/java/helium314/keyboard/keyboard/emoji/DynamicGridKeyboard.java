@@ -34,7 +34,7 @@ import java.util.Locale;
 /**
  * This is a Keyboard class where you can add keys dynamically shown in a grid layout
  */
-final class DynamicGridKeyboard extends Keyboard {
+public final class DynamicGridKeyboard extends Keyboard {
     private static final String TAG = DynamicGridKeyboard.class.getSimpleName();
     private final Object mLock = new Object();
 
@@ -146,6 +146,55 @@ final class DynamicGridKeyboard extends Keyboard {
 
     public boolean isRecents() {
         return mIsRecents;
+    }
+
+    public boolean replaceKeyVariant(@NonNull final Key oldKey, @NonNull final Key newVariantKey) {
+        if (mIsRecents) {
+            return false;
+        }
+        final String variantText = newVariantKey.getOutputText() != null
+                ? newVariantKey.getOutputText()
+                : newVariantKey.getLabel();
+        final int variantCode;
+        final String variantOutputText;
+        if (variantText != null && !variantText.isEmpty()) {
+            if (StringUtils.codePointCount(variantText) == 1) {
+                variantCode = Character.codePointAt(variantText, 0);
+                variantOutputText = null;
+            } else {
+                variantCode = KeyCode.MULTIPLE_CODE_POINTS;
+                variantOutputText = variantText;
+            }
+        } else {
+            variantCode = newVariantKey.getCode();
+            variantOutputText = newVariantKey.getOutputText();
+        }
+        synchronized (mLock) {
+            boolean replaced = false;
+            final ArrayList<GridKey> rebuilt = new ArrayList<>(mGridKeys.size());
+            for (final GridKey existing : mGridKeys) {
+                if (!replaced && (existing == oldKey || existing.equals(oldKey))) {
+                    rebuilt.add(new GridKey(
+                            existing,
+                            existing.getPopupKeys(),
+                            existing.getHintLabel(),
+                            existing.getBackgroundType(),
+                            variantCode,
+                            variantOutputText));
+                    replaced = true;
+                } else {
+                    rebuilt.add(existing);
+                }
+            }
+            if (!replaced) {
+                return false;
+            }
+            mGridKeys.clear();
+            mGridKeys.addAll(rebuilt);
+            mCachedGridKeys = null;
+            updateCoordinates();
+            return true;
+        }
     }
 
     public void removeRecentsKey(Key key) {
@@ -337,6 +386,12 @@ final class DynamicGridKeyboard extends Keyboard {
         public GridKey(@NonNull final Key originalKey, @Nullable final PopupKeySpec[] popupKeys,
              @Nullable final String labelHint, final int backgroundType) {
             super(originalKey, popupKeys, labelHint, backgroundType);
+        }
+
+        public GridKey(@NonNull final Key geometrySource, @Nullable final PopupKeySpec[] popupKeys,
+             @Nullable final String labelHint, final int backgroundType,
+             final int code, @Nullable final String outputText) {
+            super(geometrySource, popupKeys, labelHint, backgroundType, code, outputText);
         }
 
         public void updateCoordinates(final int x0, final int y0, final int x1, final int y1) {

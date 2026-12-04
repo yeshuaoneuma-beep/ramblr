@@ -129,6 +129,19 @@ internal class EmojiCategory(private val context: Context, private var layoutSet
 
     fun reloadRecents() = categoryKeyboardMap[getCategoryKeyboardMapKey(Category.RECENTS, 0)]?.loadRecentKeys(categoryKeyboardMap.values)
 
+    fun updatePreferredVariantInCache(baseKey: Key, variantKey: Key): Boolean {
+        var updated = false
+        synchronized(categoryKeyboardMap) {
+            for (kbd in categoryKeyboardMap.values) {
+                if (kbd.isRecents) continue
+                if (kbd.replaceKeyVariant(baseKey, variantKey)) {
+                    updated = true
+                }
+            }
+        }
+        return updated
+    }
+
     fun getKeyboard(category: Category, id: Int): DynamicGridKeyboard {
         synchronized(categoryKeyboardMap) {
             val categoryKeyboardMapKey = getCategoryKeyboardMapKey(category, id)

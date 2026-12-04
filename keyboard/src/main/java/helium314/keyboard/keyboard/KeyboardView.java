@@ -618,8 +618,9 @@ public class KeyboardView extends View {
             paint.setTextScaleX(1.0f);
         }
 
-        // Draw hint label.
-        String hintLabel = key.getHintLabel();
+        // Draw hint label (skip top-right emoji hint label on EmojiPageKeyboardView;
+        // EmojiPageKeyboardView renders a dedicated bottom-right corner variant triangle).
+        String hintLabel = (this instanceof EmojiPageKeyboardView) ? null : key.getHintLabel();
         Drawable hintIcon = (keyboard == null || !mShowsHints || hintLabel != null) ? null
                         : key.getHintIcon(keyboard.mIconsSet, params.mAnimAlpha);
         if (hintLabel != null && mShowsHints) {

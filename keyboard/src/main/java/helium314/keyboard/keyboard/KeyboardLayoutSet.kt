@@ -236,6 +236,11 @@ class KeyboardLayoutSet internal constructor(private val mContext: Context, priv
             clearKeyboardCache()
         }
 
+        @JvmStatic
+        fun clearEmojiKeyboardCache() {
+            keyboardCache.entries.removeAll { it.key.element.isEmojiLayout }
+        }
+
         private fun clearKeyboardCache() {
             keyboardCache.clear()
             uniqueKeysCache.clear()

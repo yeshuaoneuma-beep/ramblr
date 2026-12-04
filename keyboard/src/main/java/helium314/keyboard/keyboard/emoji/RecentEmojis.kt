@@ -24,6 +24,7 @@ object RecentEmojis {
 
     @JvmStatic
     fun add(emoji: String) {
+        if (Settings.getValues()?.mIncognitoModeEnabled == true) return
         if (emoji.isEmpty() || isStandaloneRegionalIndicator(emoji)) return
         val recents = get()
         recents.removeAll { it == emoji }

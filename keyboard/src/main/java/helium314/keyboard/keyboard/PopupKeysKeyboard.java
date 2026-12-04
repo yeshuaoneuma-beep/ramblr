@@ -298,15 +298,40 @@ public final class PopupKeysKeyboard extends Keyboard {
                 dividerWidth = 0;
             }
             final PopupKeySpec[] popupKeys = key.getPopupKeys();
-            final int defaultColumns = key.getPopupKeysColumnNumber();
-            final int spaceForKeys = keyboard.mId.getWidth() / keyWidth;
-            int finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
-                    ? defaultColumns
-                    : (spaceForKeys > 0 ? spaceForKeys : defaultColumns);
-            if (finalNumColumns < 1) finalNumColumns = 1; // avoid exception in setParameters
-            mParams.setParameters(popupKeys.length, finalNumColumns, keyWidth,
-                    rowHeight, key.getX() + key.getWidth() / 2, keyboard.mId.getWidth(),
-                    key.isPopupKeysFixedColumn(), key.isPopupKeysFixedOrder(), dividerWidth);
+            final boolean isEmojiPopup = keyboard.mId != null && keyboard.mId.getElement().isEmojiLayout();
+            if (isEmojiPopup) {
+                final int effectiveParentWidth = keyboard.mOccupiedWidth > 0
+                        ? keyboard.mOccupiedWidth
+                        : keyboard.mId.getWidth();
+                final int safeRowHeight = rowHeight > 0 ? rowHeight : Math.max(1, key.getHeight());
+                final int targetColumns = Math.max(1, Math.min(popupKeys.length, 6));
+                final int maxFitKeyWidth = Math.max(1, effectiveParentWidth / targetColumns);
+                final int minSensibleWidth = Math.max(
+                        1, Math.round(28f * context.getResources().getDisplayMetrics().density));
+                final int emojiKeyWidth;
+                final int finalNumColumns;
+                if (maxFitKeyWidth >= minSensibleWidth) {
+                    emojiKeyWidth = Math.max(1, Math.min(keyWidth, maxFitKeyWidth));
+                    finalNumColumns = targetColumns;
+                } else {
+                    emojiKeyWidth = Math.max(1, Math.min(keyWidth, Math.min(minSensibleWidth, effectiveParentWidth)));
+                    finalNumColumns = Math.max(1, Math.min(targetColumns, effectiveParentWidth / emojiKeyWidth));
+                }
+                mParams.mAbsolutePopupKeyWidth = emojiKeyWidth;
+                mParams.setParameters(popupKeys.length, finalNumColumns, emojiKeyWidth,
+                        safeRowHeight, key.getX() + key.getWidth() / 2, effectiveParentWidth,
+                        true /* isPopupKeysFixedColumn */, true /* isPopupKeysFixedOrder */, 0 /* dividerWidth */);
+            } else {
+                final int defaultColumns = key.getPopupKeysColumnNumber();
+                final int spaceForKeys = keyboard.mId.getWidth() / keyWidth;
+                int finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
+                        ? defaultColumns
+                        : (spaceForKeys > 0 ? spaceForKeys : defaultColumns);
+                if (finalNumColumns < 1) finalNumColumns = 1; // avoid exception in setParameters
+                mParams.setParameters(popupKeys.length, finalNumColumns, keyWidth,
+                        rowHeight, key.getX() + key.getWidth() / 2, keyboard.mId.getWidth(),
+                        key.isPopupKeysFixedColumn(), key.isPopupKeysFixedOrder(), dividerWidth);
+            }
         }
 
         private static int getMaxKeyWidth(final Key parentKey, final int minKeyWidth,

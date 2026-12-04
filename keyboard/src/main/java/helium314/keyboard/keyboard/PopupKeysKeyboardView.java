@@ -151,7 +151,9 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
                 + getPaddingBottom();
 
         parentView.getLocationInWindow(mCoordinates);
-        final int containerY = y + CoordinateUtils.y(mCoordinates);
+        final int rawContainerY = y + CoordinateUtils.y(mCoordinates);
+        final int containerY = Math.max(0, rawContainerY);
+        final int clampedDeltaY = containerY - rawContainerY;
         container.setY(containerY);
 
         // This is needed for cases where there's also a text popup above this keyboard
@@ -177,7 +179,7 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
         controller.setLayoutGravity(layoutGravity);
 
         mOriginX = panelFinalX;
-        mOriginY = y + container.getPaddingTop() + (int) getY();
+        mOriginY = y + clampedDeltaY + container.getPaddingTop() + (int) getY();
         controller.onShowPopupKeysPanel(this);
         final PopupKeysKeyboardAccessibilityDelegate accessibilityDelegate = mAccessibilityDelegate;
         if (accessibilityDelegate != null

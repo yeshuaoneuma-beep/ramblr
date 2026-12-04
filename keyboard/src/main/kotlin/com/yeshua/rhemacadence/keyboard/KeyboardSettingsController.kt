@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import androidx.core.content.edit
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardSwitcher
+import helium314.keyboard.keyboard.emoji.EmojiVariantPreferences
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.ClipboardHistoryEntry
 import helium314.keyboard.latin.RichInputMethodManager
@@ -1185,6 +1186,7 @@ object KeyboardSettingsController {
     fun resetKeyboardSettings(context: Context) {
         val sharedPrefs = prefs(context)
         sharedPrefs.edit { clear() }
+        EmojiVariantPreferences.clear(context)
         Settings.clearCachedBackgroundImages()
         clearCustomToolbarKeyCodes()
         KeyboardPrefsMigration.applyK2Defaults(context)

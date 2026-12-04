@@ -148,6 +148,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_EMOJI_FONT_SCALE = "emoji_font_scale";
     public static final String PREF_EMOJI_KEY_FIT = "emoji_key_fit";
     public static final String PREF_EMOJI_SKIN_TONE = "emoji_skin_tone";
+    public static final String PREF_EMOJI_PREFERRED_VARIANTS = "rhema_kb_emoji_preferred_variants";
     public static final String PREF_SPACE_HORIZONTAL_SWIPE = "horizontal_space_swipe";
     public static final String PREF_SPACE_VERTICAL_SWIPE = "vertical_space_swipe";
     public static final String PREF_DELETE_SWIPE = "delete_swipe";
@@ -260,6 +261,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     private static boolean reloadOnChanged(String key) {
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
+                 PREF_EMOJI_PREFERRED_VARIANTS,
                  PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION,
                  PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER, PREF_SCREENSHOT_AUTO_CAPTURE,
                  PREF_CUSTOM_THEME_SLOTS_JSON, PREF_ACTIVE_CUSTOM_THEME_SLOT -> false;

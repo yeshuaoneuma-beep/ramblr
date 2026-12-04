@@ -36,9 +36,9 @@ internal class EmojiLayoutParams(res: Resources) {
         val rowCount = KeyboardParams.DEFAULT_KEYBOARD_ROWS + if (sv.mShowsNumberRow) 1 else 0
         bottomRowKeyboardHeight = (defaultKeyboardHeight - bottomPadding - topPadding) / rowCount - keyVerticalGap / 2
 
-        val categoryBarHeight = ((if (sv.isCompactWidthMode()) 34f else 38f) * res.displayMetrics.density).toInt()
+        val bottomRailHeight = ((if (sv.isCompactWidthMode()) 36f else 40f) * res.displayMetrics.density).toInt()
         val offset = 1.25f * res.displayMetrics.density * sv.mKeyboardHeightScale
-        val emojiListHeight = (defaultKeyboardHeight - categoryBarHeight - bottomPadding + offset.toInt())
+        val emojiListHeight = (defaultKeyboardHeight - bottomRailHeight - bottomPadding - 2 + offset.toInt())
             .coerceAtLeast(1)
         emojiListBottomMargin = 0
         emojiKeyboardHeight = emojiListHeight

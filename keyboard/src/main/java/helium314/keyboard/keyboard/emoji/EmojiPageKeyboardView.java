@@ -9,7 +9,9 @@ package helium314.keyboard.keyboard.emoji;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.os.Handler;
@@ -28,6 +30,10 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
+
+import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle;
+import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors;
 
 import helium314.keyboard.accessibility.AccessibilityUtils;
 import helium314.keyboard.accessibility.KeyboardAccessibilityDelegate;
@@ -38,8 +44,12 @@ import helium314.keyboard.keyboard.KeyboardView;
 import helium314.keyboard.keyboard.PopupKeysKeyboard;
 import helium314.keyboard.keyboard.PopupKeysKeyboardView;
 import helium314.keyboard.keyboard.PopupKeysPanel;
+import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.PopupKeySpec;
+import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
 import helium314.keyboard.latin.R;
+import helium314.keyboard.latin.common.ColorType;
+import helium314.keyboard.latin.common.Colors;
 import helium314.keyboard.latin.common.CoordinateUtils;
 import helium314.keyboard.latin.settings.Settings;
 import kotlin.Unit;
@@ -92,6 +102,10 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
     // More keys panel (used by popup keys keyboard view)
     // TODO: Consider extending to support multiple popup keys panels
     private PopupKeysPanel mPopupKeysPanel;
+
+    // Reusable drawing primitives for bottom-right variant corner indicator (zero alloc in onDraw)
+    private final Paint mVariantIndicatorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path mVariantIndicatorPath = new Path();
 
     public EmojiPageKeyboardView(final Context context, final AttributeSet attrs) {
         this(context, attrs, R.attr.keyboardViewStyle);
@@ -168,6 +182,77 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
     /**
      * {@inheritDoc}
      */
+    public boolean hasEmojiVariants(@Nullable final Key key) {
+        if (key == null) return false;
+        final Keyboard kbd = getKeyboard();
+        if (kbd instanceof DynamicGridKeyboard && ((DynamicGridKeyboard) kbd).isRecents()) {
+            return false;
+        }
+        final PopupKeySpec[] popupKeys = key.getPopupKeys();
+        if (popupKeys == null || popupKeys.length == 0) {
+            return false;
+        }
+        return popupKeys[0].mCode != KeyCode.UNSPECIFIED;
+    }
+
+    @Override
+    protected void onDrawKeyTopVisuals(@NonNull final Key key, @NonNull final Canvas canvas,
+            @NonNull final Paint paint, @NonNull final KeyDrawParams params) {
+        super.onDrawKeyTopVisuals(key, canvas, paint, params);
+        if (!hasEmojiVariants(key)) {
+            return;
+        }
+        final float density = getResources().getDisplayMetrics().density;
+        final int keyWidth = key.getDrawWidth();
+        final int keyHeight = key.getHeight();
+        if (keyWidth <= 0 || keyHeight <= 0) {
+            return;
+        }
+        final float inset = Math.max(2f, 2.5f * density);
+        final float triSize = Math.max(4f, Math.min(Math.min(keyWidth, keyHeight) * 0.16f, 6f * density));
+        final float right = keyWidth - inset;
+        final float bottom = keyHeight - inset;
+
+        mVariantIndicatorPath.reset();
+        mVariantIndicatorPath.moveTo(right, bottom - triSize);
+        mVariantIndicatorPath.lineTo(right, bottom);
+        mVariantIndicatorPath.lineTo(right - triSize, bottom);
+        mVariantIndicatorPath.close();
+
+        final Colors colors = mColors != null
+                ? mColors
+                : (Settings.getValues() != null ? Settings.getValues().mColors : null);
+        final boolean isHighContrast = (colors instanceof OneUiKeyboardColors)
+                && ((OneUiKeyboardColors) colors).getSpec().isHighContrast();
+        final int baseColor = colors != null ? colors.get(ColorType.EMOJI_CATEGORY) : 0xFFFFFFFF;
+        final int indicatorColor;
+        if (isHighContrast) {
+            indicatorColor = ColorUtils.setAlphaComponent(baseColor, 0xEB);
+        } else if (colors != null && colors.getTransparencyStyle() != KeyboardTransparencyStyle.FROSTED) {
+            indicatorColor = ColorUtils.setAlphaComponent(baseColor, 0xC8);
+        } else {
+            indicatorColor = ColorUtils.setAlphaComponent(baseColor, 0x99);
+        }
+        mVariantIndicatorPaint.setStyle(Paint.Style.FILL);
+        mVariantIndicatorPaint.setColor(indicatorColor);
+        if (colors != null && colors.needsAdaptiveContrastShadow()) {
+            final boolean isLight = ColorUtils.calculateLuminance(
+                    ColorUtils.setAlphaComponent(baseColor, 0xFF)) >= 0.45;
+            mVariantIndicatorPaint.setShadowLayer(
+                    1.8f * density, 0f, 0.5f * density, isLight ? 0xBB000000 : 0xBBFFFFFF);
+        } else {
+            mVariantIndicatorPaint.clearShadowLayer();
+        }
+        canvas.drawPath(mVariantIndicatorPath, mVariantIndicatorPaint);
+    }
+
+    @Override
+    public void refreshColorsInPlace(@NonNull final Colors colors) {
+        super.refreshColorsInPlace(colors);
+        mPopupKeysKeyboardView.refreshColorsInPlace(colors);
+        mPopupKeysKeyboardCache.clear();
+    }
+
     @Override
     public void setKeyboard(@NonNull final Keyboard keyboard) {
         super.setKeyboard(keyboard);
@@ -300,6 +385,9 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
             return;
         }
 
+        if (Settings.getValues() != null && Settings.getValues().mColors != null) {
+            mPopupKeysKeyboardView.refreshColorsInPlace(Settings.getValues().mColors);
+        }
         var descriptionPanel = showDescription(key);
         final PopupKeysPanel popupKeysPanel = showPopupKeysKeyboard(key);
 
@@ -320,8 +408,13 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
             (popupKeysPanel != null ? popupKeysPanel : descriptionPanel)
                 .showPopupKeysPanel(this, this, pointX, pointY,
                     (popupKey) -> {
-                        if (keyboard.isRecents()) mEmojiViewCallback.onRemoveRecentsKey(key);
-                        else mEmojiViewCallback.onReleaseKey(popupKey);
+                        if (keyboard.isRecents()) {
+                            mEmojiViewCallback.onRemoveRecentsKey(key);
+                        } else {
+                            mEmojiViewCallback.onSelectEmojiVariant(key, popupKey);
+                            mPopupKeysKeyboardCache.remove(key);
+                            invalidateAllKeys();
+                        }
                         return Unit.INSTANCE;
                     }
                 );
