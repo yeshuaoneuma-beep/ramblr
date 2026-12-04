@@ -226,6 +226,11 @@ open class WhisperAccessibilityService : AccessibilityService() {
                     IconVisibilityNotifications.cancel(service)
                     service.applyOverlayVisibility()
                 }
+                if (service.runtime.currentState() == RecordingStateMachine.State.IDLE &&
+                    OverlayAppearancePrefs.isBubbleParked(service)
+                ) {
+                    setBubbleParked(service, false)
+                }
                 service.onTap()
             }
             return true
@@ -248,6 +253,47 @@ open class WhisperAccessibilityService : AccessibilityService() {
          *  than weakening #35's general "don't cover Settings switches" behavior, which remains
          *  correct for every other Settings screen. */
         @Volatile private var overlayForceVisibleOverride = false
+
+        @Volatile private var rhemaKeyboardVisible = false
+
+        private val bubbleParkedListeners = java.util.concurrent.CopyOnWriteArraySet<(Boolean) -> Unit>()
+
+        /** Notifies the overlay when Rhema Cadence's software keyboard opens or closes. */
+        fun setRhemaKeyboardVisible(visible: Boolean) {
+            rhemaKeyboardVisible = visible
+            instance?.let { service -> service.handler.post { service.applyOverlayVisibility() } }
+        }
+
+        internal fun isRhemaKeyboardVisibleForTest(): Boolean = rhemaKeyboardVisible
+
+        fun addBubbleParkedListener(listener: (Boolean) -> Unit) {
+            bubbleParkedListeners.add(listener)
+        }
+
+        fun removeBubbleParkedListener(listener: (Boolean) -> Unit) {
+            bubbleParkedListeners.remove(listener)
+        }
+
+        fun isBubbleAvailable(): Boolean = instance != null
+
+        fun isBubbleParked(context: Context): Boolean = OverlayAppearancePrefs.isBubbleParked(context)
+
+        /**
+         * Parks or unparks the floating bubble into Rhema Cadence's keyboard toolbar/drawer.
+         * Returns false when the accessibility service is not running (never parks an unavailable bubble).
+         */
+        fun setBubbleParked(context: Context, parked: Boolean): Boolean {
+            val service = instance ?: return false
+            OverlayAppearancePrefs.setBubbleParked(context, parked)
+            bubbleParkedListeners.forEach { listener -> runCatching { listener(parked) } }
+            service.handler.post {
+                service.applyOverlayVisibility()
+                if (!parked) {
+                    service.restoreFromPeekIfPeeked()
+                }
+            }
+            return true
+        }
 
         /** Called from MainActivity's onResume/onPause so the floating overlay never covers its own
          *  Settings switches (#35). Safe to call whether or not the service is currently connected. */
@@ -1093,6 +1139,10 @@ open class WhisperAccessibilityService : AccessibilityService() {
     private var lastFeedbackIsFallback = false
     private var lastFeedbackDismissible = false
     private var lastUiModeNightMask: Int = 0
+    private var parkDropZoneView: TextView? = null
+    private var parkDropZoneParams: WindowManager.LayoutParams? = null
+    private var parkDropZoneRect: ParkDropZoneRect? = null
+    private var parkDropZoneHovered: Boolean = false
     private var styleMenuIsHideConfirm = false
     /** True from [showFeedback] until [hideFeedback] runs; keeps the keyboard-only gate from
      *  hiding the ring under a bubble that may still need a tap. Main thread only. */
@@ -1496,10 +1546,13 @@ open class WhisperAccessibilityService : AccessibilityService() {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
                 RingVisibilityMode.KEY -> onRingVisibilityModeChanged()
-                IconHiddenState.KEY -> {
+                IconHiddenState.KEY,
+                OverlayAppearancePrefs.KEY_BUBBLE_PARKED,
+                OverlayAppearancePrefs.KEY_AUTO_HIDE_WHILE_KEYBOARD_OPEN -> {
                     if (Looper.myLooper() == Looper.getMainLooper()) applyOverlayVisibility()
                     else handler.post { applyOverlayVisibility() }
                 }
+                OverlayAppearancePrefs.KEY_LIVE_WINDOW_TRANSPARENCY_PERCENT -> applyLiveWindowTransparency()
                 // The keyboard (or Settings) changed the shared "Translate to" choice: keep the badge true.
                 KeyboardTranslation.KEY_TARGET, KeyboardTranslation.KEY_LANGUAGES -> refreshTranslationBadge()
             }
@@ -1585,6 +1638,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
         bubbleHaloRing?.cancelAnimations()
         bubbleSoundwave?.stop()
         capsuleSoundwave?.stop()
+        dismissParkDropZone()
         dismissStyleMenu()
         removeOverlay()
         super.onDestroy()
@@ -1923,6 +1977,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                             dismissStyleMenu()
                             styleMenuOpenedByLongPress = false
                         }
+                        showParkDropZoneIfEligible()
                     }
                     // Inside the slop the ring stays put: a held thumb's natural roll must not nudge
                     // it. Once dragging, it tracks the finger 1:1 from the DOWN point.
@@ -1937,6 +1992,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                             }
                         }
                         reanchorLiveWindowOverlays(params)
+                        updateParkDropZoneHover(params.x, params.y, params.width)
                     }
                     true
                 }
@@ -1965,7 +2021,20 @@ open class WhisperAccessibilityService : AccessibilityService() {
                         }
                         RingGestureOutcome.DRAG -> {
                             clearDiscardHoldFeedback(restoreRecordingUi = true)
-                            settleRingAfterDrag(v)
+                            val activeZone = parkDropZoneRect
+                            val droppedInPark = activeZone != null &&
+                                isInParkDropZone(params.x, params.y, params.width, activeZone)
+                            dismissParkDropZone()
+                            if (droppedInPark) {
+                                params.x = startX
+                                params.y = startY
+                                wm.updateViewLayout(v, params)
+                                persistOverlayPosition(params.x, params.y)
+                                setBubbleParked(this, true)
+                                Toast.makeText(this, "Bubble parked in keyboard", Toast.LENGTH_SHORT).show()
+                            } else {
+                                settleRingAfterDrag(v)
+                            }
                         }
                         RingGestureOutcome.HOLD_ABORTED -> {
                             // Released before the 3-second cancel hold elapsed: abort cleanly and
@@ -1982,6 +2051,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                     handler.removeCallbacks(holdFeedback)
                     handler.removeCallbacks(longPress)
                     clearDiscardHoldFeedback(restoreRecordingUi = true)
+                    dismissParkDropZone()
                     if (!consumedByPeekRestore) {
                         val wasDragging = gesture.onCancel()
                         Log.i(TAG, "Ring touch CANCEL: dragging=$wasDragging max=${gesture.maxDisplacementPx.toInt()}px")
@@ -2189,6 +2259,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
      * peeked, correctly positioned for the new screen, with isPeeked/prePeekX staying consistent.
      */
     private fun handleScreenSizeChange() {
+        dismissParkDropZone()
         dismissStyleMenu()
         val params = layoutParams ?: return
         val newScreenW = screenW
@@ -2272,6 +2343,10 @@ open class WhisperAccessibilityService : AccessibilityService() {
             currentForegroundPackageName(),
             PerAppExclusionStore.exclusions(this),
         )
+        val appearance = OverlayAppearancePrefs.load(this)
+        val dictationIdle = (runtimeInstance?.currentState() ?: RecordingStateMachine.State.IDLE) ==
+            RecordingStateMachine.State.IDLE
+        val bubbleShowing = feedbackShowing || pendingPreview != null
         val visibilityMode = RingVisibilityMode.read(this)
         val gated = visibilityMode != RingVisibilityMode.ALWAYS
         val hiddenByVisibilityMode = ringHiddenByVisibilityMode(
@@ -2280,9 +2355,15 @@ open class WhisperAccessibilityService : AccessibilityService() {
             keyboardShowing = gated && isKeyboardShowing(),
             textFieldFocused = visibilityMode == RingVisibilityMode.TEXT_FIELD && isTextFieldFocused(),
             // runtimeInstance, not runtime: reading the lazy getter here would construct one.
-            dictationIdle = (runtimeInstance?.currentState() ?: RecordingStateMachine.State.IDLE) ==
-                RecordingStateMachine.State.IDLE,
-            bubbleShowing = feedbackShowing || pendingPreview != null,
+            dictationIdle = dictationIdle,
+            bubbleShowing = bubbleShowing,
+        )
+        val parkedInKeyboard = appearance.bubbleParked && dictationIdle
+        val hiddenForKeyboardOpen = bubbleHiddenForRhemaKeyboard(
+            autoHideEnabled = appearance.autoHideWhileKeyboardOpen,
+            rhemaKeyboardVisible = rhemaKeyboardVisible,
+            dictationIdle = dictationIdle,
+            bubbleShowing = bubbleShowing,
         )
         val screenOff = isScreenOff()
         val keyguardLocked = isKeyguardLocked()
@@ -2294,6 +2375,8 @@ open class WhisperAccessibilityService : AccessibilityService() {
             excludedForeground,
             hiddenByVisibilityMode,
             screenOff,
+            parkedInKeyboard = parkedInKeyboard,
+            hiddenForKeyboardOpen = hiddenForKeyboardOpen,
         )
         // #373: window-level alpha, only while hidden AND the screen is off. While the display is
         // off/dozing the app renders no frame, so the View-alpha hide below never reaches the
@@ -2376,7 +2459,13 @@ open class WhisperAccessibilityService : AccessibilityService() {
     /** Re-evaluates visibility after a dictation state change, but only when a visibility-mode
      *  gate is on -- every other gate ignores dictation state, so there's nothing to redo. */
     private fun reapplyVisibilityModeGate() {
-        if (RingVisibilityMode.read(this) != RingVisibilityMode.ALWAYS) handler.post { applyOverlayVisibility() }
+        val appearance = OverlayAppearancePrefs.load(this)
+        if (RingVisibilityMode.read(this) != RingVisibilityMode.ALWAYS ||
+            appearance.autoHideWhileKeyboardOpen ||
+            appearance.bubbleParked
+        ) {
+            handler.post { applyOverlayVisibility() }
+        }
     }
 
     /** Whether the node holding input focus (in any window) is an editable text field -- the
@@ -2669,6 +2758,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
     }
 
     private fun removeOverlay() {
+        dismissParkDropZone()
         // Cancel any in-flight peek/restore animation first (M2): its per-frame update listener
         // calls wm.updateViewLayout(overlay, …), which throws IllegalArgumentException ("View not
         // attached") on the main thread if it fires after the views below are removed.
@@ -2981,7 +3071,12 @@ open class WhisperAccessibilityService : AccessibilityService() {
     private fun liveWindowBodyMaxHeightPx(): Int =
         minOf((180 * dp).toInt(), (screenH * 0.28f).toInt().coerceAtLeast((80 * dp).toInt()))
 
-    private fun styleSwapChipButton(view: TextView, primary: Boolean) {
+    private fun styleSwapChipButton(
+        view: TextView,
+        primary: Boolean,
+        secondaryFillOverride: Int? = null,
+        borderOverride: Int? = null,
+    ) {
         view.setTextColor(if (primary) 0xFFFFFFFF.toInt() else overlayPopupPrimaryText())
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -2989,9 +3084,117 @@ open class WhisperAccessibilityService : AccessibilityService() {
             if (primary) {
                 setColor(COLOR_GLYPH_DEFAULT)
             } else {
-                setColor(if (isDarkMode()) 0xFF22222A.toInt() else 0xFFF3F4F6.toInt())
-                setStroke((1 * dp).toInt().coerceAtLeast(1), overlayPopupBorder())
+                setColor(secondaryFillOverride ?: if (isDarkMode()) 0xFF22222A.toInt() else 0xFFF3F4F6.toInt())
+                setStroke((1 * dp).toInt().coerceAtLeast(1), borderOverride ?: overlayPopupBorder())
             }
+        }
+    }
+
+    private fun showParkDropZoneIfEligible() {
+        if (capsuleExpanded || runtime.currentState() != RecordingStateMachine.State.IDLE) return
+        if (parkDropZoneView != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val usableW = (screenW - screenLeft).coerceAtLeast((160 * dp).toInt())
+        val zoneW = (176 * dp).toInt().coerceAtMost((usableW - (32 * dp).toInt()).coerceAtLeast((120 * dp).toInt()))
+        val zoneH = (44 * dp).toInt()
+        val bottomMargin = (36 * dp).toInt()
+        val hitPadding = (22 * dp).toInt()
+        val visualBounds = parkDropZoneBounds(
+            screenLeft = screenLeft,
+            screenW = screenW,
+            screenH = screenH,
+            zoneWidth = zoneW,
+            zoneHeight = zoneH,
+            bottomMargin = bottomMargin,
+            hitPaddingPx = 0,
+        )
+        val hitBounds = parkDropZoneBounds(
+            screenLeft = screenLeft,
+            screenW = screenW,
+            screenH = screenH,
+            zoneWidth = zoneW,
+            zoneHeight = zoneH,
+            bottomMargin = bottomMargin,
+            hitPaddingPx = hitPadding,
+        )
+        val pill = TextView(this).apply {
+            text = "Park in keyboard"
+            textSize = 13f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(overlayPopupPrimaryText())
+            background = buildParkDropZoneBackground(hovered = false)
+            elevation = 6 * dp
+        }
+        val lp = WindowManager.LayoutParams(
+            zoneW,
+            zoneH,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = visualBounds.left
+            y = visualBounds.top
+        }
+        val added = runCatching { wm.addView(pill, lp) }.isSuccess
+        if (!added) return
+        parkDropZoneView = pill
+        parkDropZoneParams = lp
+        parkDropZoneRect = hitBounds
+        parkDropZoneHovered = false
+        if (!isReducedMotionEnabled()) {
+            pill.alpha = 0f
+            pill.animate().alpha(1f).setDuration(120L).start()
+        } else {
+            pill.alpha = 1f
+        }
+    }
+
+    private fun buildParkDropZoneBackground(hovered: Boolean): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 22 * dp
+        if (hovered) {
+            setColor(COLOR_GLYPH_DEFAULT)
+            setStroke((2 * dp).toInt().coerceAtLeast(2), 0xFFFFFFFF.toInt())
+        } else {
+            setColor(overlayPopupBg())
+            setStroke((1.25f * dp).toInt().coerceAtLeast(1), overlayPopupBorder())
+        }
+    }
+
+    private fun updateParkDropZoneHover(ringX: Int, ringY: Int, ringSize: Int) {
+        val zone = parkDropZoneRect ?: return
+        val view = parkDropZoneView ?: return
+        val hovered = isInParkDropZone(ringX, ringY, ringSize, zone)
+        if (hovered == parkDropZoneHovered) return
+        parkDropZoneHovered = hovered
+        view.background = buildParkDropZoneBackground(hovered)
+        view.setTextColor(if (hovered) 0xFFFFFFFF.toInt() else overlayPopupPrimaryText())
+        if (!isReducedMotionEnabled()) {
+            val scale = if (hovered) 1.06f else 1f
+            view.animate().scaleX(scale).scaleY(scale).setDuration(100L).start()
+        } else {
+            view.scaleX = 1f
+            view.scaleY = 1f
+        }
+        if (hovered) {
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    private fun dismissParkDropZone() {
+        val view = parkDropZoneView
+        parkDropZoneView = null
+        parkDropZoneParams = null
+        parkDropZoneRect = null
+        parkDropZoneHovered = false
+        if (view != null) {
+            view.animate().cancel()
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            runCatching { wm.removeView(view) }
         }
     }
 
@@ -3318,12 +3521,43 @@ open class WhisperAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun styleLiveWindowChrome() {
+    fun applyLiveWindowTransparency() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            styleLiveWindowChrome()
+            liveWindowView?.invalidate()
+        } else {
+            handler.post {
+                styleLiveWindowChrome()
+                liveWindowView?.invalidate()
+            }
+        }
+    }
+
+    private fun currentLiveWindowGlassStyle(): LiveWindowGlassStyle = resolveLiveWindowGlassStyle(
+        transparencyPercent = OverlayAppearancePrefs.getLiveWindowTransparencyPercent(this),
+        baseBgColor = overlayPopupBg(),
+        baseBorderColor = overlayPopupBorder(),
+        isDarkMode = isDarkMode(),
+    )
+
+    private fun applyLiveWindowTextShadow(view: TextView?, glass: LiveWindowGlassStyle) {
+        if (view == null) return
+        if (glass.adaptiveShadowRadiusDp > 0f) {
+            view.setShadowLayer(glass.adaptiveShadowRadiusDp * dp, 0f, 1f * dp, glass.adaptiveShadowColor)
+        } else {
+            view.setShadowLayer(0f, 0f, 0f, 0)
+        }
+    }
+
+    internal fun styleLiveWindowChrome() {
+        val glass = currentLiveWindowGlassStyle()
+        // Glass transparency applies strictly to the backdrop/border/button drawables and adaptive
+        // text shadows — NEVER to liveWindowView.alpha or liveWindowParams.alpha (BLASTSyncEngine & AOD).
         liveWindowView?.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 16 * dp
-            setColor(overlayPopupBg())
-            setStroke((1 * dp).toInt().coerceAtLeast(1), overlayPopupBorder())
+            setColor(glass.backdropColor)
+            setStroke((1 * dp).toInt().coerceAtLeast(1), glass.borderColor)
         }
         liveWindowHeaderText?.setTextColor(overlayPopupPrimaryText())
         liveWindowCloseButton?.setTextColor(overlayPopupSecondaryText())
@@ -3333,8 +3567,13 @@ open class WhisperAccessibilityService : AccessibilityService() {
         )
         liveTranscriptEditText?.setTextColor(overlayPopupPrimaryText())
         liveTranscriptEditText?.setHintTextColor(overlayPopupSecondaryText())
+        applyLiveWindowTextShadow(liveWindowHeaderText, glass)
+        applyLiveWindowTextShadow(liveTranscriptTextView, glass)
+        applyLiveWindowTextShadow(liveTranscriptEditText, glass)
+        applyLiveWindowTextShadow(liveWindowInlineStatusText, glass)
+        applyLiveWindowTextShadow(liveWindowCloseButton, glass)
         styleLiveReopenChip()
-        styleLiveWindowActionButtons()
+        styleLiveWindowActionButtons(glass)
     }
 
     private fun styleLiveReopenChip() {
@@ -3373,12 +3612,21 @@ open class WhisperAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun styleLiveWindowActionButtons() {
+    private fun styleLiveWindowActionButtons(glassOverride: LiveWindowGlassStyle? = null) {
+        val glass = glassOverride ?: currentLiveWindowGlassStyle()
         val primaryBtn = liveWindowPrimaryActionButton ?: return
         val editBtn = liveWindowEditActionButton
         val tertiaryBtn = liveWindowTertiaryActionButton
         val quaternaryBtn = liveWindowQuaternaryActionButton
         val secondaryBtn = liveWindowSecondaryActionButton ?: return
+        val styleSecondary: (TextView) -> Unit = { btn ->
+            styleSwapChipButton(
+                view = btn,
+                primary = false,
+                secondaryFillOverride = glass.secondaryButtonFillColor,
+                borderOverride = glass.borderColor,
+            )
+        }
         editBtn?.visibility = View.GONE
         tertiaryBtn?.visibility = View.GONE
         quaternaryBtn?.visibility = View.GONE
@@ -3389,16 +3637,16 @@ open class WhisperAccessibilityService : AccessibilityService() {
             if (tertiaryBtn != null) {
                 tertiaryBtn.visibility = View.VISIBLE
                 tertiaryBtn.text = "Done"
-                styleSwapChipButton(tertiaryBtn, primary = false)
+                styleSecondary(tertiaryBtn)
             }
             if (quaternaryBtn != null) {
                 quaternaryBtn.visibility = View.VISIBLE
                 quaternaryBtn.text = "Insert"
-                styleSwapChipButton(quaternaryBtn, primary = false)
+                styleSecondary(quaternaryBtn)
             }
             secondaryBtn.visibility = View.VISIBLE
             secondaryBtn.text = "Discard"
-            styleSwapChipButton(secondaryBtn, primary = false)
+            styleSecondary(secondaryBtn)
             return
         }
         when (liveWindowState.phase) {
@@ -3406,7 +3654,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 primaryBtn.visibility = View.GONE
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = "Discard"
-                styleSwapChipButton(secondaryBtn, primary = false)
+                styleSecondary(secondaryBtn)
             }
             LiveWindowPhase.LIVE_STREAMING -> {
                 if (liveWindowState.transcript.isNotBlank()) {
@@ -3416,14 +3664,14 @@ open class WhisperAccessibilityService : AccessibilityService() {
                     if (editBtn != null) {
                         editBtn.visibility = View.VISIBLE
                         editBtn.text = "Edit"
-                        styleSwapChipButton(editBtn, primary = false)
+                        styleSecondary(editBtn)
                     }
                 } else {
                     primaryBtn.visibility = View.GONE
                 }
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = "Discard"
-                styleSwapChipButton(secondaryBtn, primary = false)
+                styleSecondary(secondaryBtn)
             }
             LiveWindowPhase.LIVE_DISCONNECTED_RECORDING -> {
                 if (liveWindowState.transcript.isNotBlank()) {
@@ -3435,7 +3683,7 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 }
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = "Discard"
-                styleSwapChipButton(secondaryBtn, primary = false)
+                styleSecondary(secondaryBtn)
             }
             LiveWindowPhase.LIVE_PAUSED_CONTINUE -> {
                 primaryBtn.visibility = View.VISIBLE
@@ -3444,34 +3692,34 @@ open class WhisperAccessibilityService : AccessibilityService() {
                 if (liveWindowState.transcript.isNotBlank() && editBtn != null) {
                     editBtn.visibility = View.VISIBLE
                     editBtn.text = "Edit"
-                    styleSwapChipButton(editBtn, primary = false)
+                    styleSecondary(editBtn)
                 }
                 if (liveWindowState.postCleanupEnabled && liveWindowState.transcript.isNotBlank() && tertiaryBtn != null) {
                     tertiaryBtn.visibility = View.VISIBLE
                     tertiaryBtn.text = "Cleanup"
-                    styleSwapChipButton(tertiaryBtn, primary = false)
+                    styleSecondary(tertiaryBtn)
                 }
                 if (liveWindowState.transcript.isNotBlank() && quaternaryBtn != null) {
                     quaternaryBtn.visibility = View.VISIBLE
                     quaternaryBtn.text = "Insert"
-                    styleSwapChipButton(quaternaryBtn, primary = false)
+                    styleSecondary(quaternaryBtn)
                 }
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = "Discard"
-                styleSwapChipButton(secondaryBtn, primary = false)
+                styleSecondary(secondaryBtn)
             }
             LiveWindowPhase.RECONCILIATION_WAITING_BATCH -> {
                 primaryBtn.visibility = View.VISIBLE
                 primaryBtn.text = "Keep Live"
-                styleSwapChipButton(primaryBtn, primary = false)
+                styleSecondary(primaryBtn)
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = if (liveWindowState.queuedUseBatch) "Queued Batch\u2026" else "Preparing Batch\u2026"
-                styleSwapChipButton(secondaryBtn, primary = false)
+                styleSecondary(secondaryBtn)
             }
             LiveWindowPhase.RECONCILIATION_BATCH_READY -> {
                 primaryBtn.visibility = View.VISIBLE
                 primaryBtn.text = "Keep Live"
-                styleSwapChipButton(primaryBtn, primary = false)
+                styleSecondary(primaryBtn)
                 secondaryBtn.visibility = View.VISIBLE
                 secondaryBtn.text = "Use Batch"
                 styleSwapChipButton(secondaryBtn, primary = true)

@@ -28,7 +28,10 @@ data class OverlayAppearance(
     val borderColor: Int?,
     val fillColor: Int?,
     val glyphColor: Int?,
-    val hasCustomIcon: Boolean
+    val hasCustomIcon: Boolean,
+    val bubbleParked: Boolean = false,
+    val autoHideWhileKeyboardOpen: Boolean = false,
+    val liveWindowTransparencyPercent: Int = OverlayAppearancePrefs.DEFAULT_LIVE_WINDOW_TRANSPARENCY_PERCENT,
 )
 
 object OverlayAppearancePrefs {
@@ -38,6 +41,9 @@ object OverlayAppearancePrefs {
     const val KEY_FILL_COLOR = "overlay_fill_color"
     const val KEY_GLYPH_COLOR = "overlay_glyph_color"
     const val KEY_HAS_CUSTOM_ICON = "overlay_has_custom_icon"
+    const val KEY_BUBBLE_PARKED = "overlay_bubble_parked"
+    const val KEY_AUTO_HIDE_WHILE_KEYBOARD_OPEN = "overlay_auto_hide_while_keyboard_open"
+    const val KEY_LIVE_WINDOW_TRANSPARENCY_PERCENT = "live_window_transparency_percent"
 
     /** Matches the pre-#53 fixed RING_DP constant, so an unconfigured install is unaffected. */
     const val DEFAULT_RING_DP = 56
@@ -47,6 +53,10 @@ object OverlayAppearancePrefs {
     const val MIN_RING_DP = 40
     const val MAX_RING_DP = 96
 
+    const val DEFAULT_LIVE_WINDOW_TRANSPARENCY_PERCENT = 0
+    const val MIN_LIVE_WINDOW_TRANSPARENCY_PERCENT = 0
+    const val MAX_LIVE_WINDOW_TRANSPARENCY_PERCENT = 100
+
     /** SharedPreferences has no "unset int" -- 0 is used as the "no override" sentinel for the
      *  color keys, since every color this app ever picks/stores is opaque (alpha byte set), so a
      *  real color value is never exactly 0. */
@@ -54,12 +64,20 @@ object OverlayAppearancePrefs {
 
     fun clampRingSizeDp(dp: Int): Int = dp.coerceIn(MIN_RING_DP, MAX_RING_DP)
 
+    fun clampLiveWindowTransparencyPercent(percent: Int): Int =
+        percent.coerceIn(MIN_LIVE_WINDOW_TRANSPARENCY_PERCENT, MAX_LIVE_WINDOW_TRANSPARENCY_PERCENT)
+
     fun load(prefs: SharedPreferences): OverlayAppearance = OverlayAppearance(
         ringSizeDp = clampRingSizeDp(prefs.getInt(KEY_RING_SIZE_DP, DEFAULT_RING_DP)),
         borderColor = prefs.getInt(KEY_BORDER_COLOR, NO_COLOR).takeIf { it != NO_COLOR },
         fillColor = prefs.getInt(KEY_FILL_COLOR, NO_COLOR).takeIf { it != NO_COLOR },
         glyphColor = prefs.getInt(KEY_GLYPH_COLOR, NO_COLOR).takeIf { it != NO_COLOR },
-        hasCustomIcon = prefs.getBoolean(KEY_HAS_CUSTOM_ICON, false)
+        hasCustomIcon = prefs.getBoolean(KEY_HAS_CUSTOM_ICON, false),
+        bubbleParked = prefs.getBoolean(KEY_BUBBLE_PARKED, false),
+        autoHideWhileKeyboardOpen = prefs.getBoolean(KEY_AUTO_HIDE_WHILE_KEYBOARD_OPEN, false),
+        liveWindowTransparencyPercent = clampLiveWindowTransparencyPercent(
+            prefs.getInt(KEY_LIVE_WINDOW_TRANSPARENCY_PERCENT, DEFAULT_LIVE_WINDOW_TRANSPARENCY_PERCENT)
+        ),
     )
 
     fun load(context: Context): OverlayAppearance = load(prefs(context))
@@ -76,11 +94,42 @@ object OverlayAppearancePrefs {
         prefs.edit().putBoolean(KEY_HAS_CUSTOM_ICON, has).apply()
     }
 
+    fun isBubbleParked(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_BUBBLE_PARKED, false)
+
+    fun setBubbleParked(prefs: SharedPreferences, parked: Boolean) {
+        prefs.edit().putBoolean(KEY_BUBBLE_PARKED, parked).apply()
+    }
+
+    fun isAutoHideWhileKeyboardOpen(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_AUTO_HIDE_WHILE_KEYBOARD_OPEN, false)
+
+    fun setAutoHideWhileKeyboardOpen(prefs: SharedPreferences, enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_HIDE_WHILE_KEYBOARD_OPEN, enabled).apply()
+    }
+
+    fun getLiveWindowTransparencyPercent(prefs: SharedPreferences): Int =
+        clampLiveWindowTransparencyPercent(
+            prefs.getInt(KEY_LIVE_WINDOW_TRANSPARENCY_PERCENT, DEFAULT_LIVE_WINDOW_TRANSPARENCY_PERCENT)
+        )
+
+    fun setLiveWindowTransparencyPercent(prefs: SharedPreferences, percent: Int) {
+        prefs.edit().putInt(KEY_LIVE_WINDOW_TRANSPARENCY_PERCENT, clampLiveWindowTransparencyPercent(percent)).apply()
+    }
+
     fun setRingSizeDp(context: Context, dp: Int) = setRingSizeDp(prefs(context), dp)
     fun setBorderColor(context: Context, color: Int?) = setBorderColor(prefs(context), color)
     fun setFillColor(context: Context, color: Int?) = setFillColor(prefs(context), color)
     fun setGlyphColor(context: Context, color: Int?) = setGlyphColor(prefs(context), color)
     fun setHasCustomIcon(context: Context, has: Boolean) = setHasCustomIcon(prefs(context), has)
+    fun isBubbleParked(context: Context): Boolean = isBubbleParked(prefs(context))
+    fun setBubbleParked(context: Context, parked: Boolean) = setBubbleParked(prefs(context), parked)
+    fun isAutoHideWhileKeyboardOpen(context: Context): Boolean = isAutoHideWhileKeyboardOpen(prefs(context))
+    fun setAutoHideWhileKeyboardOpen(context: Context, enabled: Boolean) =
+        setAutoHideWhileKeyboardOpen(prefs(context), enabled)
+    fun getLiveWindowTransparencyPercent(context: Context): Int = getLiveWindowTransparencyPercent(prefs(context))
+    fun setLiveWindowTransparencyPercent(context: Context, percent: Int) =
+        setLiveWindowTransparencyPercent(prefs(context), percent)
 
     private fun putOrRemove(prefs: SharedPreferences, key: String, color: Int?) {
         val editor = prefs.edit()

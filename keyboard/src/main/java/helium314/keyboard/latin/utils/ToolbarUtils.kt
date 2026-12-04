@@ -10,6 +10,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.content.edit
 import androidx.core.view.forEach
+import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
@@ -34,6 +35,7 @@ fun createToolbarKey(context: Context, key: ToolbarKey): ImageButton {
     button.contentDescription = when (key) {
         MORE_TOOLS -> context.getString(R.string.kb_more_tools)
         AI_POLISH -> context.getString(R.string.kb_overflow_tool_ai_polish)
+        BUBBLE -> context.getString(R.string.kb_overflow_tool_bubble)
         else -> key.name.lowercase().getStringResourceOrName("", context)
     }
     setToolbarButtonActivatedState(button)
@@ -61,6 +63,7 @@ private fun setToolbarButtonActivatedState(button: ImageButton) {
         ONE_HANDED -> settingsValues?.mOneHandedModeEnabled ?: false
         SPLIT -> settingsValues?.mIsSplitKeyboardEnabled ?: false
         AUTOCORRECT -> settingsValues?.mAutoCorrectionEnabledPerUserSettings ?: Defaults.PREF_AUTO_CORRECTION
+        BUBBLE -> RhemaKeyboardBridgeRegistry.get().isFloatingBubbleParked()
         BACKGROUND_GATHERING -> false
         else -> true
     }
@@ -102,6 +105,7 @@ fun getCodeForToolbarKey(key: ToolbarKey) = Settings.getInstance().getCustomTool
     BACKGROUND_GATHERING -> KeyCode.BACKGROUND_GATHERING
     MORE_TOOLS -> KeyCode.MORE_TOOLS
     AI_POLISH -> KeyCode.AI_POLISH
+    BUBBLE -> KeyCode.TOGGLE_BUBBLE_PARK
 }
 
 fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getCustomToolbarLongpressCode(key) ?: when (key) {
@@ -128,7 +132,7 @@ fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getC
 enum class ToolbarKey {
     VOICE, CLIPBOARD, NUMPAD, DPAD, UNDO, REDO, SETTINGS, SELECT_ALL, SELECT_WORD, COPY, CUT, PASTE, ONE_HANDED, FLOATING, SPLIT,
     INCOGNITO, AUTOCORRECT, CLEAR_CLIPBOARD, CLOSE_HISTORY, EMOJI, LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT,
-    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING, MORE_TOOLS, AI_POLISH
+    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING, MORE_TOOLS, AI_POLISH, BUBBLE
 }
 
 enum class ToolbarMode {

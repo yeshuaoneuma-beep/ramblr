@@ -164,4 +164,119 @@ class OverlayVisibilityTest {
             assertEquals(false, hidden(mode, bubble = true))
         }
     }
+
+    // --- v71-B: bubble parking & auto-hide while Rhema keyboard is open ---
+
+    @Test fun `bubbleHiddenForRhemaKeyboard hides only when enabled, keyboard visible, idle, and no feedback bubble`() {
+        assertEquals(
+            true,
+            bubbleHiddenForRhemaKeyboard(
+                autoHideEnabled = true,
+                rhemaKeyboardVisible = true,
+                dictationIdle = true,
+                bubbleShowing = false,
+            ),
+        )
+        assertEquals(
+            false,
+            bubbleHiddenForRhemaKeyboard(
+                autoHideEnabled = false,
+                rhemaKeyboardVisible = true,
+                dictationIdle = true,
+                bubbleShowing = false,
+            ),
+        )
+        assertEquals(
+            false,
+            bubbleHiddenForRhemaKeyboard(
+                autoHideEnabled = true,
+                rhemaKeyboardVisible = false,
+                dictationIdle = true,
+                bubbleShowing = false,
+            ),
+        )
+        assertEquals(
+            false,
+            bubbleHiddenForRhemaKeyboard(
+                autoHideEnabled = true,
+                rhemaKeyboardVisible = true,
+                dictationIdle = false,
+                bubbleShowing = false,
+            ),
+        )
+        assertEquals(
+            false,
+            bubbleHiddenForRhemaKeyboard(
+                autoHideEnabled = true,
+                rhemaKeyboardVisible = true,
+                dictationIdle = true,
+                bubbleShowing = true,
+            ),
+        )
+    }
+
+    @Test fun `parkedInKeyboard and hiddenForKeyboardOpen cooperate cleanly with forceVisible, keyguard, and AOD`() {
+        // Parked hides even under forceVisibleOverride (mirrors explicit hiddenByUser)
+        assertEquals(
+            false,
+            overlayShouldBeVisible(
+                mainActivityForeground = false,
+                hiddenByUser = false,
+                lockedByKeyguard = false,
+                parkedInKeyboard = true,
+            ),
+        )
+        assertEquals(
+            false,
+            overlayShouldBeVisible(
+                mainActivityForeground = true,
+                hiddenByUser = false,
+                lockedByKeyguard = false,
+                forceVisibleOverride = true,
+                parkedInKeyboard = true,
+            ),
+        )
+        // Auto-hide for keyboard open hides normal idle overlay, but onboarding forceVisible still shows
+        assertEquals(
+            false,
+            overlayShouldBeVisible(
+                mainActivityForeground = false,
+                hiddenByUser = false,
+                lockedByKeyguard = false,
+                hiddenForKeyboardOpen = true,
+            ),
+        )
+        assertEquals(
+            true,
+            overlayShouldBeVisible(
+                mainActivityForeground = true,
+                hiddenByUser = false,
+                lockedByKeyguard = false,
+                forceVisibleOverride = true,
+                hiddenForKeyboardOpen = true,
+            ),
+        )
+        // Keyguard and screen-off AOD still win unconditionally
+        assertEquals(
+            false,
+            overlayShouldBeVisible(
+                mainActivityForeground = false,
+                hiddenByUser = false,
+                lockedByKeyguard = true,
+                parkedInKeyboard = false,
+                hiddenForKeyboardOpen = false,
+            ),
+        )
+        assertEquals(
+            false,
+            overlayShouldBeVisible(
+                mainActivityForeground = false,
+                hiddenByUser = false,
+                lockedByKeyguard = false,
+                screenOff = true,
+                parkedInKeyboard = false,
+                hiddenForKeyboardOpen = false,
+            ),
+        )
+    }
 }

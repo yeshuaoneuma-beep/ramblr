@@ -494,7 +494,7 @@ public final class KeyboardSwitcher {
             exitEmojiSearchMode(code == KeyCode.EMOJI);
             return true;
         }
-        if (code == KeyCode.MORE_TOOLS || code == KeyCode.CLIPBOARD || code == KeyCode.VOICE_INPUT || code == KeyCode.AI_POLISH) {
+        if (code == KeyCode.MORE_TOOLS || code == KeyCode.CLIPBOARD || code == KeyCode.VOICE_INPUT || code == KeyCode.AI_POLISH || code == KeyCode.TOGGLE_BUBBLE_PARK) {
             exitEmojiSearchMode(false);
             return false;
         }
@@ -1528,6 +1528,12 @@ public final class KeyboardSwitcher {
         animateOverflowToolsOut();
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setToolsPanelOpen(false);
+        }
+    }
+
+    public void refreshOverflowToolsPanelIfOpen() {
+        if (mOverflowToolsView != null && mOverflowToolsView.getVisibility() == View.VISIBLE) {
+            mOverflowToolsView.refreshTools();
         }
     }
 

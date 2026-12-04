@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import com.google.android.material.materialswitch.MaterialSwitch
 import java.util.UUID
@@ -392,6 +393,46 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
                 saveConfig(config.copy(liveWindowEnabled = !config.liveWindowEnabled))
             }
         )
+
+        bodyContainer.addView(hairlineDivider(24, 24))
+        val initialTransparency = OverlayAppearancePrefs.getLiveWindowTransparencyPercent(this)
+        val glassWrap = vertical(0).apply {
+            setPadding(dp(24), dp(12), dp(24), dp(14))
+        }
+        glassWrap.addView(TextView(this).apply {
+            text = "Live window glass transparency"
+            textSize = 15f
+            setTextColor(attrColor(android.R.attr.textColorPrimary))
+        })
+        val readoutView = TextView(this).apply {
+            text = formatLiveWindowTransparencyReadout(initialTransparency)
+            textSize = 12.5f
+            setTextColor(secondaryText)
+            setPadding(0, dp(2), 0, dp(8))
+            tag = "live_window_glass_readout"
+        }
+        glassWrap.addView(readoutView)
+        var syncingSlider = true
+        val glassSeekBar = SeekBar(this).apply {
+            max = OverlayAppearancePrefs.MAX_LIVE_WINDOW_TRANSPARENCY_PERCENT
+            progress = initialTransparency
+            contentDescription = "Live window glass transparency"
+            tag = "live_window_glass_seekbar"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (syncingSlider) return
+                    val clamped = OverlayAppearancePrefs.clampLiveWindowTransparencyPercent(progress)
+                    readoutView.text = formatLiveWindowTransparencyReadout(clamped)
+                    OverlayAppearancePrefs.setLiveWindowTransparencyPercent(this@LiveTranscriptionActivity, clamped)
+                    WhisperAccessibilityService.instance?.applyLiveWindowTransparency()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        syncingSlider = false
+        glassWrap.addView(glassSeekBar)
+        bodyContainer.addView(glassWrap)
     }
 
     private fun addPostCleanupSection(config: LiveTranscriptionConfig) {

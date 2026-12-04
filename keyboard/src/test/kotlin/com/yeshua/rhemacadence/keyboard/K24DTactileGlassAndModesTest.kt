@@ -130,7 +130,7 @@ class K24DTactileGlassAndModesTest {
     @Test
     fun `Tools drawer uses unified 4x2 ViewPager2 paging in all modes and includes Full float with 98 percent max width`() {
         val allTools = KeyboardOverflowToolsRegistry.getDefaultTools()
-        assertEquals(11, allTools.size)
+        assertEquals(12, allTools.size)
         assertTrue(allTools.any { it.id == "ai_polish" })
         val floatingIdx = allTools.indexOfFirst { it.id == "floating" }
         val fullFloatIdx = allTools.indexOfFirst { it.id == "full_float" }

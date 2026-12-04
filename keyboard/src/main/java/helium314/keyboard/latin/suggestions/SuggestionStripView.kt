@@ -44,6 +44,7 @@ import androidx.core.view.isVisible
 import com.yeshua.rhemacadence.keyboard.KeyboardOverflowPanelView
 import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.OneUiKeyboardColors
+import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import helium314.keyboard.event.HapticEvent
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet
@@ -1229,7 +1230,73 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         applyToolbarKeyVisual(view, colors)
     }
 
+    fun refreshBubbleToolbarIndicator() {
+        val colors = Settings.getValues()?.mColors ?: return
+        val parked = RhemaKeyboardBridgeRegistry.get().isFloatingBubbleParked()
+        val refreshGroup: (ViewGroup) -> Unit = { group ->
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child is ImageButton && child.tag == ToolbarKey.BUBBLE) {
+                    child.isActivated = parked
+                    applyToolbarKeyVisual(child, colors)
+                }
+            }
+        }
+        refreshGroup(toolbar)
+        refreshGroup(pinnedKeys)
+    }
+
     private fun applyToolbarKeyVisual(view: ImageButton, colors: Colors) {
+        if (view.tag == ToolbarKey.BUBBLE && RhemaKeyboardBridgeRegistry.get().isFloatingBubbleParked()) {
+            val oneUiColors = colors as? OneUiKeyboardColors
+            val isHighContrast = oneUiColors?.spec?.isHighContrast == true
+            val density = resources.displayMetrics.density
+            val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+            val iconBase = colors.get(ColorType.TOOL_BAR_KEY)
+            val badgeBase = colors.getToolbarIconBadgeColor() ?: colors.get(ColorType.TOOL_BAR_EXPAND_KEY_BACKGROUND)
+            val normalBg = if (isHighContrast) badgeBase else ColorUtils.setAlphaComponent(accentColor, 34)
+            val pressedBg = if (isHighContrast) {
+                ColorUtils.blendARGB(badgeBase, iconBase, 0.20f)
+            } else {
+                ColorUtils.setAlphaComponent(accentColor, 58)
+            }
+            val strokeColor = if (isHighContrast) iconBase else accentColor
+            val strokeWidthPx = (1.2f * density).toInt().coerceAtLeast(1)
+            val iconTint = if (isHighContrast) {
+                if (ColorUtils.calculateContrast(accentColor, ColorUtils.setAlphaComponent(normalBg, 0xFF)) >= 4.5) {
+                    accentColor
+                } else {
+                    iconBase
+                }
+            } else {
+                accentColor
+            }
+            val radius = 15f * density
+            val normalShape = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(normalBg)
+                setStroke(strokeWidthPx, strokeColor)
+            }
+            val pressedShape = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(pressedBg)
+                setStroke(strokeWidthPx, strokeColor)
+            }
+            view.background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
+                addState(intArrayOf(), normalShape)
+            }
+            view.imageTintList = null
+            view.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                iconTint,
+                BlendModeCompat.SRC_IN,
+            )
+            view.isActivated = true
+            return
+        }
+        view.colorFilter = null
         colors.setColor(view, ColorType.TOOL_BAR_KEY)
         // Clean transparent resting background with subtle rounded press highlight.
         colors.setBackground(view, ColorType.STRIP_BACKGROUND)

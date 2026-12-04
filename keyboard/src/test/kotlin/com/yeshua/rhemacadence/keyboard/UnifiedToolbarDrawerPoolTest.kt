@@ -4,8 +4,10 @@ package com.yeshua.rhemacadence.keyboard
 import android.content.Context
 import android.view.ContextThemeWrapper
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
@@ -16,6 +18,7 @@ import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.InputAttributes
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.suggestions.SuggestionStripView
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
 import helium314.keyboard.latin.utils.SubtypeLocaleUtils
@@ -61,6 +64,7 @@ class UnifiedToolbarDrawerPoolTest {
 
     @After
     fun tearDown() {
+        RhemaKeyboardBridgeRegistry.reset()
         KeyboardOverflowToolsRegistry.clearExtensionTools()
         DeviceProtectedUtils.getSharedPreferences(context).edit().clear().commit()
     }
@@ -175,5 +179,50 @@ class UnifiedToolbarDrawerPoolTest {
             Gravity.TOP,
             pageGrid.gravity and Gravity.VERTICAL_GRAVITY_MASK,
         )
+    }
+
+    @Test
+    fun `bubble tool integrates into unified toolbar-drawer pool without duplicates and reflects parked state`() {
+        // Default toolbar keeps EMOJI, CLIPBOARD, VOICE unchanged; bubble starts in drawer
+        val defaults = KeyboardSettingsController.getToolbarKeys(context)
+        assertEquals(listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE), defaults)
+        assertTrue(ToolbarKey.BUBBLE in KeyboardSettingsController.getAvailableToolbarKeys())
+        assertEquals(ToolbarKey.BUBBLE, ToolbarDragSwapHelper.toolbarKeyForToolId("bubble"))
+        assertEquals("bubble", ToolbarDragSwapHelper.toolIdForToolbarKey(ToolbarKey.BUBBLE))
+        assertTrue("bubble" in OverflowToolsLayoutStore.getActiveTools(context).map { it.id })
+
+        // Pin BUBBLE to toolbar -> disappears from overflow drawer (zero duplication)
+        KeyboardSettingsController.setToolbarKeys(
+            context,
+            listOf(ToolbarKey.EMOJI, ToolbarKey.CLIPBOARD, ToolbarKey.VOICE, ToolbarKey.BUBBLE),
+        )
+        assertFalse("bubble" in OverflowToolsLayoutStore.getActiveTools(context).map { it.id })
+        assertFalse("bubble" in OverflowToolsLayoutStore.resolve(context).hiddenTools.map { it.id })
+
+        // Parked state updates both overflow active provider and top-bar indicator
+        var parked = false
+        RhemaKeyboardBridgeRegistry.register(
+            object : RhemaKeyboardBridge {
+                override fun onVoiceKeyTapped() = Unit
+                override fun onOpenKeyboardSettings() = Unit
+                override fun onEditorChanged(packageName: String?, inputType: Int, imeOptions: Int) = Unit
+                override fun onKeyboardHidden() = Unit
+                override fun isVoiceDictationAvailable(): Boolean = true
+                override fun isFloatingBubbleParked(): Boolean = parked
+            },
+        )
+        val bubbleTool = KeyboardOverflowToolsRegistry.getDefaultTools().first { it.id == "bubble" }
+        assertFalse(bubbleTool.isActiveProvider?.invoke(context) == true)
+
+        val container = LayoutInflater.from(themedContext).inflate(R.layout.strip_container, null, false)
+        val stripView = container.findViewById<SuggestionStripView>(R.id.suggestion_strip_view)
+        val bubbleButton = stripView.findViewWithTag<ImageButton>(ToolbarKey.BUBBLE)
+        assertNotNull("Expected pinned ToolbarKey.BUBBLE button in SuggestionStripView", bubbleButton)
+        assertFalse(bubbleButton.isActivated)
+
+        parked = true
+        assertTrue(bubbleTool.isActiveProvider?.invoke(context) == true)
+        stripView.refreshBubbleToolbarIndicator()
+        assertTrue("Pinned Bubble toolbar key must highlight as activated when parked", bubbleButton.isActivated)
     }
 }

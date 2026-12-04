@@ -10,6 +10,8 @@ enum class VoiceDictationPhase {
     TRANSCRIBING,
     CLEANING,
     STATUS,
+    LIVE_PAUSED,
+    LIVE_RECONCILIATION,
 }
 
 /**
@@ -22,6 +24,10 @@ data class VoiceDictationUiState(
     val countdownText: String? = null,
     val audioLevel: Float = 0f,
     val isError: Boolean = false,
+    val isLiveConnected: Boolean = false,
+    val isLiveDisconnected: Boolean = false,
+    val canInsertPaused: Boolean = false,
+    val canUseBatch: Boolean = false,
 )
 
 /**
@@ -45,12 +51,21 @@ interface RhemaKeyboardBridge {
     fun onVoiceKeyTapped()
     fun onOpenKeyboardSettings()
     fun onEditorChanged(packageName: String?, inputType: Int, imeOptions: Int)
+    fun onKeyboardShown() = Unit
     fun onKeyboardHidden()
     fun isVoiceDictationAvailable(): Boolean
     fun onEngineStatusUpdated(status: KeyboardEngineStatus) = Unit
     fun getLatestEngineStatus(): KeyboardEngineStatus = KeyboardEngineStatus.UNINITIALIZED
     fun attachVoiceHost(host: KeyboardVoiceHost?) = Unit
     fun onVoiceCancelRequested() = Unit
+    fun onVoiceContinueLiveRequested() = Unit
+    fun onVoiceFinishPausedRequested() = Unit
+    fun onVoiceKeepLiveRequested() = Unit
+    fun onVoiceUseBatchRequested() = Unit
+    fun isFloatingBubbleParked(): Boolean = false
+    fun isFloatingBubbleAvailable(): Boolean = false
+    fun onToggleFloatingBubbleParked(): Boolean = false
+    fun setBubbleParkedStateListener(listener: ((Boolean) -> Unit)?) = Unit
     fun onHostTrimMemory(level: Int) = Unit
     fun onHostDestroyed() = Unit
 

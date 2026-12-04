@@ -17,6 +17,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.material.materialswitch.MaterialSwitch
 import kotlin.concurrent.thread
 
 /**
@@ -34,6 +35,12 @@ class OverlayAppearanceActivity : BaseSettingsActivity() {
     private lateinit var overlayGlyphColorRow: LinearLayout
     private lateinit var overlayCustomIconRow: LinearLayout
     private lateinit var overlayRemoveCustomIconRow: LinearLayout
+    private lateinit var autoHideKeyboardSwitch: MaterialSwitch
+    private lateinit var autoHideKeyboardRow: LinearLayout
+    private lateinit var restoreParkedBubbleRow: LinearLayout
+    private lateinit var liveWindowGlassReadout: TextView
+    private lateinit var liveWindowGlassSeekBar: SeekBar
+    private var syncingGlassSlider: Boolean = false
 
     private val pickOverlayIcon = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -111,6 +118,70 @@ class OverlayAppearanceActivity : BaseSettingsActivity() {
         }
         root.addView(overlayRemoveCustomIconRow)
 
+        root.addView(sectionHeader("Floating bubble & keyboard"))
+        autoHideKeyboardSwitch = MaterialSwitch(this).apply {
+            isClickable = false
+            contentDescription = "Auto-hide while Rhema keyboard is open"
+        }
+        autoHideKeyboardRow = settingsRow(
+            title = "Auto-hide while Rhema keyboard is open",
+            subtitle = "Hides the idle floating bubble while Rhema Cadence keyboard is visible",
+            widget = autoHideKeyboardSwitch,
+        ) {
+            val next = !OverlayAppearancePrefs.isAutoHideWhileKeyboardOpen(this)
+            OverlayAppearancePrefs.setAutoHideWhileKeyboardOpen(this, next)
+            WhisperAccessibilityService.instance?.applyOverlayVisibility()
+            refreshOverlayAppearanceRows()
+        }
+        root.addView(autoHideKeyboardRow)
+
+        restoreParkedBubbleRow = settingsRow(
+            title = "Restore parked bubble",
+            subtitle = "Floating bubble is currently parked in the keyboard toolbar/drawer",
+        ) {
+            if (!WhisperAccessibilityService.setBubbleParked(this, false)) {
+                OverlayAppearancePrefs.setBubbleParked(this, false)
+            }
+            refreshOverlayAppearanceRows()
+            toast("Floating bubble restored")
+        }
+        root.addView(restoreParkedBubbleRow)
+
+        root.addView(sectionHeader("Live transcript window"))
+        val glassSection = vertical(0).apply {
+            setPadding(dp(24), dp(12), dp(24), dp(16))
+        }
+        glassSection.addView(TextView(this).apply {
+            text = "Live window glass transparency"
+            textSize = 16f
+            setTextColor(attrColor(android.R.attr.textColorPrimary))
+        })
+        liveWindowGlassReadout = TextView(this).apply {
+            textSize = 13f
+            setTextColor(attrColor(android.R.attr.textColorSecondary))
+            setPadding(0, dp(2), 0, dp(8))
+            tag = "live_window_glass_readout"
+        }
+        glassSection.addView(liveWindowGlassReadout)
+        liveWindowGlassSeekBar = SeekBar(this).apply {
+            max = OverlayAppearancePrefs.MAX_LIVE_WINDOW_TRANSPARENCY_PERCENT
+            contentDescription = "Live window glass transparency"
+            tag = "live_window_glass_seekbar"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (syncingGlassSlider) return
+                    val clamped = OverlayAppearancePrefs.clampLiveWindowTransparencyPercent(progress)
+                    liveWindowGlassReadout.text = formatLiveWindowTransparencyReadout(clamped)
+                    OverlayAppearancePrefs.setLiveWindowTransparencyPercent(this@OverlayAppearanceActivity, clamped)
+                    WhisperAccessibilityService.instance?.applyLiveWindowTransparency()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        glassSection.addView(liveWindowGlassSeekBar)
+        root.addView(glassSection)
+
         setContentView(ScrollView(this).apply {
             setBackgroundColor(attrColor(android.R.attr.colorBackground))
             addView(root)
@@ -163,6 +234,14 @@ class OverlayAppearanceActivity : BaseSettingsActivity() {
         overlayCustomIconRow.findViewWithTag<TextView>("subtitle").text =
             if (hasCustomIcon) "Custom image set" else "Not set — using the default mic icon"
         overlayRemoveCustomIconRow.visibility = if (hasCustomIcon) View.VISIBLE else View.GONE
+
+        autoHideKeyboardSwitch.isChecked = appearance.autoHideWhileKeyboardOpen
+        restoreParkedBubbleRow.visibility = if (appearance.bubbleParked) View.VISIBLE else View.GONE
+
+        syncingGlassSlider = true
+        liveWindowGlassSeekBar.progress = appearance.liveWindowTransparencyPercent
+        liveWindowGlassReadout.text = formatLiveWindowTransparencyReadout(appearance.liveWindowTransparencyPercent)
+        syncingGlassSlider = false
     }
 
     private fun setOverlayColorRowState(row: LinearLayout, color: Int?, disabledByCustomIcon: Boolean) {

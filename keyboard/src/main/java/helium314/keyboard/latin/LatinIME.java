@@ -1638,6 +1638,13 @@ public class LatinIME extends InputMethodService implements
         if (mKeyboardSwitcher.isInEmojiSearchMode() && mKeyboardSwitcher.handleEmojiSearchEvent(event)) {
             return;
         }
+        if (KeyCode.TOGGLE_BUBBLE_PARK == event.getKeyCode()) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.dismissInlineRemovalBar();
+            }
+            onToggleFloatingBubbleTapped();
+            return;
+        }
         if (KeyCode.AI_POLISH == event.getKeyCode()) {
             mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
             if (hasSuggestionStripView()) {
@@ -1880,6 +1887,7 @@ public class LatinIME extends InputMethodService implements
                 || code == KeyCode.DPAD
                 || code == KeyCode.SETTINGS
                 || code == KeyCode.AI_POLISH
+                || code == KeyCode.TOGGLE_BUBBLE_PARK
                 || code == KeyCode.VOICE_INPUT
                 || code == KeyCode.EMOJI
                 || code == KeyCode.CLIPBOARD;
@@ -2036,6 +2044,16 @@ public class LatinIME extends InputMethodService implements
 
     protected void onVoiceInputKeyTapped() {
         mRichImm.switchToShortcutIme(this);
+    }
+
+    protected void onToggleFloatingBubbleTapped() {
+        // Overridden by RhemaLatinIME to park/unpark the floating bubble via RhemaKeyboardBridge.
+    }
+
+    protected void refreshBubbleToolbarIndicator() {
+        if (hasSuggestionStripView()) {
+            mSuggestionStripView.refreshBubbleToolbarIndicator();
+        }
     }
 
     protected void launchSettings() {

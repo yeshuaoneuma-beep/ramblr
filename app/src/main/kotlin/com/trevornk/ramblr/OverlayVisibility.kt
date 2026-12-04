@@ -46,11 +46,24 @@ fun overlayShouldBeVisible(
     excludedForeground: Boolean = false,
     hiddenByVisibilityMode: Boolean = false,
     screenOff: Boolean = false,
+    parkedInKeyboard: Boolean = false,
+    hiddenForKeyboardOpen: Boolean = false,
 ): Boolean =
     if (lockedByKeyguard || screenOff) false
     else if (excludedForeground) false
-    else if (forceVisibleOverride) !hiddenByUser
-    else !mainActivityForeground && !hiddenByUser && !hiddenByVisibilityMode
+    else if (forceVisibleOverride) !hiddenByUser && !parkedInKeyboard
+    else !mainActivityForeground && !hiddenByUser && !parkedInKeyboard && !hiddenByVisibilityMode && !hiddenForKeyboardOpen
+
+/**
+ * Whether the floating bubble should auto-hide because the Rhema Cadence keyboard is currently
+ * visible. Never hides while dictation is running or while a feedback/preview bubble is up.
+ */
+fun bubbleHiddenForRhemaKeyboard(
+    autoHideEnabled: Boolean,
+    rhemaKeyboardVisible: Boolean,
+    dictationIdle: Boolean,
+    bubbleShowing: Boolean,
+): Boolean = autoHideEnabled && rhemaKeyboardVisible && dictationIdle && !bubbleShowing
 
 /**
  * #373: whether a [android.view.Display] state means the panel is not fully on. Samsung's Always

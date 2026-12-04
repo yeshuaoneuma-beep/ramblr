@@ -27,6 +27,9 @@ class OverlayAppearancePrefsTest {
         assertNull(appearance.fillColor)
         assertNull(appearance.glyphColor)
         assertFalse(appearance.hasCustomIcon)
+        assertFalse(appearance.bubbleParked)
+        assertFalse(appearance.autoHideWhileKeyboardOpen)
+        assertEquals(0, appearance.liveWindowTransparencyPercent)
     }
 
     @Test fun `setters persist and are read back through load`() {
@@ -56,6 +59,26 @@ class OverlayAppearancePrefsTest {
         OverlayAppearancePrefs.setBorderColor(prefs, 0xFF112233.toInt())
         OverlayAppearancePrefs.setBorderColor(prefs, null)
         assertNull(OverlayAppearancePrefs.load(prefs).borderColor)
+    }
+
+    @Test fun `bubble parked, auto-hide while keyboard open, and live window transparency persist and clamp 0 to 100`() {
+        val prefs = FakeSharedPreferences()
+        OverlayAppearancePrefs.setBubbleParked(prefs, true)
+        OverlayAppearancePrefs.setAutoHideWhileKeyboardOpen(prefs, true)
+        OverlayAppearancePrefs.setLiveWindowTransparencyPercent(prefs, 65)
+
+        val loaded = OverlayAppearancePrefs.load(prefs)
+        assertTrue(loaded.bubbleParked)
+        assertTrue(loaded.autoHideWhileKeyboardOpen)
+        assertEquals(65, loaded.liveWindowTransparencyPercent)
+
+        // Clamping checks
+        assertEquals(0, OverlayAppearancePrefs.clampLiveWindowTransparencyPercent(-25))
+        assertEquals(100, OverlayAppearancePrefs.clampLiveWindowTransparencyPercent(145))
+        OverlayAppearancePrefs.setLiveWindowTransparencyPercent(prefs, -10)
+        assertEquals(0, OverlayAppearancePrefs.getLiveWindowTransparencyPercent(prefs))
+        OverlayAppearancePrefs.setLiveWindowTransparencyPercent(prefs, 250)
+        assertEquals(100, OverlayAppearancePrefs.getLiveWindowTransparencyPercent(prefs))
     }
 
     /** Minimal in-memory [SharedPreferences] fake covering int/boolean storage + removal, which

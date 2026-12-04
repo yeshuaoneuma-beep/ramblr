@@ -912,7 +912,7 @@ public final class InputLogic {
                 // We need to switch to the shortcut IME. This is handled by LatinIME since the
                 // input logic has no business with IME switching.
             case KeyCode.EMOJI, KeyCode.TOGGLE_ONE_HANDED_MODE, KeyCode.SWITCH_ONE_HANDED_MODE, KeyCode.TOGGLE_FLOATING_WINDOW,
-                 KeyCode.MORE_TOOLS, KeyCode.AI_POLISH, KeyCode.KEY_REPEAT: // can be configured on main layout using !code/-11000, and we shouldn't crash on this in debug mode
+                 KeyCode.MORE_TOOLS, KeyCode.AI_POLISH, KeyCode.TOGGLE_BUBBLE_PARK, KeyCode.KEY_REPEAT: // can be configured on main layout using !code/-11000, and we shouldn't crash on this in debug mode
                 break;
             default:
                 if (KeyCode.INSTANCE.isModifier(keyCode))

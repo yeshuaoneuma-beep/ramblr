@@ -186,6 +186,14 @@ object KeyboardOverflowToolsRegistry {
             iconName = ToolbarKey.SETTINGS.name.lowercase(Locale.US),
             keyCode = KeyCode.SETTINGS,
         ),
+        OverflowToolItem(
+            id = "bubble",
+            labelRes = R.string.kb_overflow_tool_bubble,
+            labelFallback = "Bubble",
+            iconName = ToolbarKey.BUBBLE.name.lowercase(Locale.US),
+            keyCode = KeyCode.TOGGLE_BUBBLE_PARK,
+            isActiveProvider = { RhemaKeyboardBridgeRegistry.get().isFloatingBubbleParked() },
+        ),
     )
 
     fun getAllTools(): List<OverflowToolItem> = getDefaultTools() + extensionTools

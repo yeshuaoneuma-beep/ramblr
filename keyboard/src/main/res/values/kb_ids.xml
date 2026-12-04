@@ -63,10 +63,15 @@
     <item name="kb_ai_polish_settings_btn" type="id" />
     <item name="kb_voice_strip" type="id" />
     <item name="kb_voice_indicator" type="id" />
+    <item name="kb_voice_text_scroll" type="id" />
     <item name="kb_voice_status_text" type="id" />
     <item name="kb_voice_progress" type="id" />
     <item name="kb_voice_stop_btn" type="id" />
     <item name="kb_voice_cancel_btn" type="id" />
+    <item name="kb_voice_continue_btn" type="id" />
+    <item name="kb_voice_insert_paused_btn" type="id" />
+    <item name="kb_voice_keep_live_btn" type="id" />
+    <item name="kb_voice_use_batch_btn" type="id" />
     <item name="kb_voice_undo_raw_btn" type="id" />
     <item name="kb_voice_close_btn" type="id" />
 </resources>

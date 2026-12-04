@@ -146,3 +146,53 @@ fun styleMenuPosition(
     if (besideX >= margin && besideX + menuW + margin <= screenW) return besideX to centredY
     return edgeAlignedX to aboveY.coerceIn(margin, maxY)
 }
+
+/**
+ * Pure screen-space rectangle for the bottom-center "Park in keyboard" drop zone shown while
+ * dragging the idle floating bubble.
+ */
+data class ParkDropZoneRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+}
+
+/**
+ * Computes the centered bottom drop-zone bounds in window coordinates, optionally expanded by
+ * [hitPaddingPx] for forgiving drag-target hit testing.
+ */
+fun parkDropZoneBounds(
+    screenLeft: Int,
+    screenW: Int,
+    screenH: Int,
+    zoneWidth: Int,
+    zoneHeight: Int,
+    bottomMargin: Int,
+    hitPaddingPx: Int = 0,
+): ParkDropZoneRect {
+    val usableW = (screenW - screenLeft).coerceAtLeast(zoneWidth)
+    val centerX = screenLeft + usableW / 2
+    val left = centerX - zoneWidth / 2 - hitPaddingPx
+    val right = centerX + zoneWidth / 2 + hitPaddingPx
+    val top = (screenH - bottomMargin - zoneHeight - hitPaddingPx).coerceAtLeast(0)
+    val bottom = (screenH - bottomMargin + hitPaddingPx).coerceAtMost(screenH + hitPaddingPx)
+    return ParkDropZoneRect(left = left, top = top, right = right, bottom = bottom)
+}
+
+/**
+ * Returns true when the dragged floating bubble's center point lies inside [zone].
+ */
+fun isInParkDropZone(
+    ringX: Int,
+    ringY: Int,
+    ringSize: Int,
+    zone: ParkDropZoneRect,
+): Boolean {
+    val centerX = ringX + ringSize / 2
+    val centerY = ringY + ringSize / 2
+    return centerX in zone.left..zone.right && centerY in zone.top..zone.bottom
+}

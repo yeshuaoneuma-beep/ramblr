@@ -465,3 +465,99 @@ internal fun liveWindowPosition(
     }
     return x to y
 }
+
+/**
+ * Pure resolved glass chrome styling for the floating Live Transcript Window.
+ *
+ * Applied strictly to drawable fill/stroke colors and adaptive text shadows — NEVER to
+ * `liveWindowView.alpha` or `liveWindowParams.alpha` (preserving BLASTSyncEngine & AOD invariants).
+ */
+data class LiveWindowGlassStyle(
+    val transparencyPercent: Int,
+    val backdropAlpha: Int,
+    val backdropColor: Int,
+    val borderColor: Int,
+    val secondaryButtonFillColor: Int,
+    val adaptiveShadowRadiusDp: Float,
+    val adaptiveShadowColor: Int,
+)
+
+/**
+ * Resolves 0–100% Live Transcript Window glass transparency:
+ * - `0%`: solid glass (`backdropAlpha = 255`, `adaptiveShadowRadiusDp = 0f`, identical to baseline).
+ * - `100%`: crystal-clear glass (`backdropAlpha = 0`, subtle visible glass rim, frosted secondary
+ *   button backing floor `alpha >= 135`, and adaptive contrast text shadow `1.5dp..3.5dp` for `>= 40%`).
+ */
+fun resolveLiveWindowGlassStyle(
+    transparencyPercent: Int,
+    baseBgColor: Int,
+    baseBorderColor: Int,
+    isDarkMode: Boolean,
+): LiveWindowGlassStyle {
+    val clamped = transparencyPercent.coerceIn(0, 100)
+    val backdropAlpha = ((100 - clamped) * 255 + 50) / 100
+    val backdropColor = (backdropAlpha shl 24) or (baseBgColor and 0x00FFFFFF)
+
+    val borderColor = if (clamped == 0) {
+        baseBorderColor
+    } else {
+        val rimFloorAlpha = if (isDarkMode) 115 else 110
+        val baseBorderAlpha = (baseBorderColor ushr 24) and 0xFF
+        val borderAlpha = (baseBorderAlpha - ((baseBorderAlpha - rimFloorAlpha) * clamped) / 100)
+            .coerceIn(rimFloorAlpha, 255)
+        val rimRgb = if (isDarkMode) 0xFFFFFF else 0x111827
+        val baseRgb = baseBorderColor and 0x00FFFFFF
+        val blendRgb = blendRgbChannels(baseRgb, rimRgb, clamped / 100f)
+        (borderAlpha shl 24) or blendRgb
+    }
+
+    val secondaryBaseRgb = if (isDarkMode) 0x22222A else 0xF3F4F6
+    val secondaryAlpha = (255 - ((255 - 140) * clamped) / 100).coerceIn(140, 255)
+    val secondaryButtonFillColor = (secondaryAlpha shl 24) or secondaryBaseRgb
+
+    val adaptiveShadowRadiusDp: Float
+    val adaptiveShadowColor: Int
+    if (clamped < 40) {
+        adaptiveShadowRadiusDp = 0f
+        adaptiveShadowColor = 0
+    } else {
+        val shadowFrac = (clamped - 40) / 60f
+        adaptiveShadowRadiusDp = 1.5f + 2.0f * shadowFrac
+        val shadowAlpha = (150 + (85 * shadowFrac).toInt()).coerceIn(150, 235)
+        val shadowRgb = if (isDarkMode) 0x000000 else 0xFFFFFF
+        adaptiveShadowColor = (shadowAlpha shl 24) or shadowRgb
+    }
+
+    return LiveWindowGlassStyle(
+        transparencyPercent = clamped,
+        backdropAlpha = backdropAlpha,
+        backdropColor = backdropColor,
+        borderColor = borderColor,
+        secondaryButtonFillColor = secondaryButtonFillColor,
+        adaptiveShadowRadiusDp = adaptiveShadowRadiusDp,
+        adaptiveShadowColor = adaptiveShadowColor,
+    )
+}
+
+fun formatLiveWindowTransparencyReadout(percent: Int): String {
+    val clamped = percent.coerceIn(0, 100)
+    return when (clamped) {
+        0 -> "0% \u00b7 Solid glass"
+        100 -> "100% \u00b7 Crystal-clear glass"
+        else -> "$clamped% \u00b7 Frosted glass"
+    }
+}
+
+private fun blendRgbChannels(fromRgb: Int, toRgb: Int, ratio: Float): Int {
+    val t = ratio.coerceIn(0f, 1f)
+    val r1 = (fromRgb ushr 16) and 0xFF
+    val g1 = (fromRgb ushr 8) and 0xFF
+    val b1 = fromRgb and 0xFF
+    val r2 = (toRgb ushr 16) and 0xFF
+    val g2 = (toRgb ushr 8) and 0xFF
+    val b2 = toRgb and 0xFF
+    val r = (r1 + ((r2 - r1) * t).toInt()).coerceIn(0, 255)
+    val g = (g1 + ((g2 - g1) * t).toInt()).coerceIn(0, 255)
+    val b = (b1 + ((b2 - b1) * t).toInt()).coerceIn(0, 255)
+    return (r shl 16) or (g shl 8) or b
+}

@@ -2,11 +2,13 @@
 package com.yeshua.rhemacadence.keyboard
 
 import android.content.Context
+import android.provider.Settings as AndroidSettings
 import android.text.InputType
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.InputAttributes
@@ -111,6 +113,10 @@ class KeyboardVoiceControllerTest {
     private class FakeVoiceBridge : RhemaKeyboardBridge {
         var voiceTapCount = 0
         var cancelCount = 0
+        var continueLiveCount = 0
+        var finishPausedCount = 0
+        var keepLiveCount = 0
+        var useBatchCount = 0
 
         override fun onVoiceKeyTapped() {
             voiceTapCount++
@@ -122,6 +128,22 @@ class KeyboardVoiceControllerTest {
         override fun isVoiceDictationAvailable(): Boolean = true
         override fun onVoiceCancelRequested() {
             cancelCount++
+        }
+
+        override fun onVoiceContinueLiveRequested() {
+            continueLiveCount++
+        }
+
+        override fun onVoiceFinishPausedRequested() {
+            finishPausedCount++
+        }
+
+        override fun onVoiceKeepLiveRequested() {
+            keepLiveCount++
+        }
+
+        override fun onVoiceUseBatchRequested() {
+            useBatchCount++
         }
     }
 
@@ -269,5 +291,224 @@ class KeyboardVoiceControllerTest {
         assertEquals(3, bridge.cancelCount)
         assertFalse(controller.commitDictatedText("leaked cross-app text"))
         assertEquals("", host.beforeCursor)
+    }
+
+    @Test
+    fun `waveform and emerald-amber-blue ring modes reuse views in place and stay static under ANIMATOR_DURATION_SCALE 0`() {
+        AndroidSettings.Global.putFloat(context.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        try {
+            val host = FakeVoiceEditorHost()
+            val bridge = FakeVoiceBridge()
+            val controller = KeyboardVoiceController(host) { bridge }
+            controller.attachSuggestionStripView(stripView)
+
+            controller.onVoiceKeyTapped()
+            controller.onVoiceStateChanged(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    statusText = "Listening…",
+                    audioLevel = 0.5f,
+                ),
+            )
+            val waveform = stripView.findViewById<KeyboardVoiceWaveformView>(R.id.kb_voice_indicator)
+            val ring = stripView.findViewById<KeyboardVoiceRingView>(R.id.kb_voice_progress)
+            assertNotNull(waveform)
+            assertNotNull(ring)
+            assertEquals(View.VISIBLE, waveform.visibility)
+            assertEquals(KeyboardVoiceRingView.Mode.RECORDING_EMERALD, ring.currentModeForTest())
+            assertFalse("Waveform must not animate when ANIMATOR_DURATION_SCALE == 0f", waveform.isAnimatingForTest())
+            assertFalse("Ring must not animate when ANIMATOR_DURATION_SCALE == 0f", ring.isAnimatingForTest())
+
+            // In-place update on 20 Hz audioLevel tick & disconnect amber mode
+            controller.onVoiceStateChanged(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    statusText = "Live dropped • Recording batch",
+                    partialText = "captured live words",
+                    audioLevel = 0.9f,
+                    isLiveDisconnected = true,
+                ),
+            )
+            assertTrue("Waveform view must be reused in place", waveform === stripView.findViewById<View>(R.id.kb_voice_indicator))
+            assertTrue("Ring view must be reused in place", ring === stripView.findViewById<View>(R.id.kb_voice_progress))
+            assertEquals(KeyboardVoiceRingView.Mode.LIVE_DISCONNECTED_AMBER, ring.currentModeForTest())
+
+            // In-place transition to TRANSCRIBING -> PROCESSING_BLUE, waveform hides, stop container disabled
+            controller.onVoiceStateChanged(
+                VoiceDictationUiState(phase = VoiceDictationPhase.TRANSCRIBING, statusText = "Transcribing…"),
+            )
+            assertTrue("Ring view must be reused across RECORDING->TRANSCRIBING", ring === stripView.findViewById<View>(R.id.kb_voice_progress))
+            assertEquals(KeyboardVoiceRingView.Mode.PROCESSING_BLUE, ring.currentModeForTest())
+            assertEquals(View.GONE, waveform.visibility)
+            assertFalse(stripView.findViewById<View>(R.id.kb_voice_stop_btn).isClickable)
+            assertFalse(ring.isAnimatingForTest())
+        } finally {
+            AndroidSettings.Global.putFloat(context.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }
+    }
+
+    @Test
+    fun `auto-scrolls HorizontalScrollView to trailing edge on long live partial text without ellipsizing`() {
+        AndroidSettings.Global.putFloat(context.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        try {
+            val host = FakeVoiceEditorHost()
+            val bridge = FakeVoiceBridge()
+            val controller = KeyboardVoiceController(host) { bridge }
+            controller.attachSuggestionStripView(stripView)
+
+            controller.onVoiceKeyTapped()
+            val longLiveText = "This is a very long live dictation sentence that keeps streaming more words beyond the viewport width so the newest trailing words remain visible"
+            controller.onVoiceStateChanged(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    partialText = longLiveText,
+                ),
+            )
+            val scroll = stripView.findViewById<HorizontalScrollView>(R.id.kb_voice_text_scroll)
+            val statusText = stripView.findViewById<TextView>(R.id.kb_voice_status_text)
+            assertNotNull(scroll)
+            assertEquals(null, statusText.ellipsize)
+
+            // Measure/layout the scroll container with a narrow width and wide child to confirm trailing scroll
+            scroll.measure(
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(80, View.MeasureSpec.EXACTLY),
+            )
+            scroll.layout(0, 0, 240, 80)
+            statusText.layout(0, 0, 1200, 80)
+            // Trigger another text update to invoke trailing-edge scroll
+            controller.onVoiceStateChanged(
+                VoiceDictationUiState(
+                    phase = VoiceDictationPhase.RECORDING,
+                    partialText = "$longLiveText tail",
+                ),
+            )
+            assertTrue("Expected scrollX to advance toward trailing edge", scroll.scrollX > 0)
+        } finally {
+            AndroidSettings.Global.putFloat(context.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }
+    }
+
+    @Test
+    fun `smart leading-space helper and commitDictatedText handle spacing and exact Raw undo span`() {
+        // Pure helper unit assertions
+        assertEquals(" ", computeSmartLeadingSpace('.', "Next"))
+        assertEquals(" ", computeSmartLeadingSpace('o', "world"))
+        assertEquals("", computeSmartLeadingSpace(null, "Hello"))
+        assertEquals("", computeSmartLeadingSpace(' ', "world"))
+        assertEquals("", computeSmartLeadingSpace('\n', "Next line"))
+        assertEquals("", computeSmartLeadingSpace('(', "inside"))
+        assertEquals("", computeSmartLeadingSpace('"', "quoted"))
+        assertEquals("", computeSmartLeadingSpace('\u201C', "quoted"))
+        assertEquals("", computeSmartLeadingSpace('a', ", comma"))
+        assertEquals("", computeSmartLeadingSpace('a', "."))
+        assertEquals("", computeSmartLeadingSpace('a', " leading"))
+
+        val host = FakeVoiceEditorHost(beforeCursor = "First sentence.")
+        val bridge = FakeVoiceBridge()
+        val controller = KeyboardVoiceController(host) { bridge }
+        controller.attachSuggestionStripView(stripView)
+
+        controller.onVoiceKeyTapped()
+        controller.onVoiceStateChanged(VoiceDictationUiState(phase = VoiceDictationPhase.RECORDING))
+        assertTrue(controller.commitDictatedText(text = "Second sentence.", rawText = "um second sentence"))
+        assertEquals("First sentence. Second sentence.", host.beforeCursor)
+
+        // Tap "Polished • Raw" -> replaces exact committed span including smart leading space
+        val rawBtn = stripView.findViewById<TextView>(R.id.kb_voice_undo_raw_btn)
+        assertNotNull(rawBtn)
+        rawBtn.performClick()
+        assertEquals("First sentence. um second sentence", host.beforeCursor)
+
+        // Opening bracket before cursor -> NO leading space prepended
+        host.beforeCursor = "("
+        controller.onVoiceKeyTapped()
+        controller.onVoiceStateChanged(VoiceDictationUiState(phase = VoiceDictationPhase.RECORDING))
+        assertTrue(controller.commitDictatedText(text = "note)", rawText = null))
+        assertEquals("(note)", host.beforeCursor)
+    }
+
+    @Test
+    fun `LIVE_PAUSED and LIVE_RECONCILIATION controls wire actions, enforce S1, and cancel cleanly on hide`() {
+        val host = FakeVoiceEditorHost()
+        val bridge = FakeVoiceBridge()
+        val controller = KeyboardVoiceController(host) { bridge }
+        controller.attachSuggestionStripView(stripView)
+
+        controller.onVoiceKeyTapped()
+        controller.onVoiceStateChanged(
+            VoiceDictationUiState(
+                phase = VoiceDictationPhase.LIVE_PAUSED,
+                statusText = "Live paused",
+                partialText = "captured prefix",
+                isLiveDisconnected = true,
+                canInsertPaused = true,
+            ),
+        )
+        assertTrue(controller.isDictationActive())
+        val continueBtn = stripView.findViewById<TextView>(R.id.kb_voice_continue_btn)
+        val insertBtn = stripView.findViewById<TextView>(R.id.kb_voice_insert_paused_btn)
+        assertNotNull(continueBtn)
+        assertNotNull(insertBtn)
+
+        continueBtn.performClick()
+        assertEquals(1, bridge.continueLiveCount)
+
+        // Tapping voice key while LIVE_PAUSED also routes to Continue Live
+        controller.onVoiceKeyTapped()
+        assertEquals(2, bridge.continueLiveCount)
+
+        insertBtn.performClick()
+        assertEquals(1, bridge.finishPausedCount)
+
+        // LIVE_RECONCILIATION pending -> ready
+        controller.onVoiceStateChanged(
+            VoiceDictationUiState(
+                phase = VoiceDictationPhase.LIVE_RECONCILIATION,
+                statusText = "Preparing batch…",
+                partialText = "live draft",
+                isLiveDisconnected = true,
+                canUseBatch = false,
+            ),
+        )
+        assertEquals("Batch…", stripView.findViewById<TextView>(R.id.kb_voice_use_batch_btn).text.toString())
+
+        controller.onVoiceStateChanged(
+            VoiceDictationUiState(
+                phase = VoiceDictationPhase.LIVE_RECONCILIATION,
+                statusText = "Batch ready",
+                partialText = "batch text",
+                isLiveDisconnected = true,
+                canUseBatch = true,
+            ),
+        )
+        assertEquals("Use batch", stripView.findViewById<TextView>(R.id.kb_voice_use_batch_btn).text.toString())
+        stripView.findViewById<View>(R.id.kb_voice_keep_live_btn).performClick()
+        assertEquals(1, bridge.keepLiveCount)
+        stripView.findViewById<View>(R.id.kb_voice_use_batch_btn).performClick()
+        assertEquals(1, bridge.useBatchCount)
+
+        // Window hide during LIVE_RECONCILIATION cancels bridge so lease never leaks
+        controller.onWindowHidden()
+        assertEquals(1, bridge.cancelCount)
+        assertFalse(controller.isDictationActive())
+
+        // S1 blocks Continue / Insert / Keep Live / Use Batch in password fields
+        val sensitiveHost = FakeVoiceEditorHost(
+            editorInfo = EditorInfo().apply {
+                packageName = "com.bank.app"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            },
+        )
+        val sensitiveController = KeyboardVoiceController(sensitiveHost) { bridge }
+        sensitiveController.attachSuggestionStripView(stripView)
+        sensitiveController.onContinueLiveClicked()
+        sensitiveController.onFinishPausedClicked()
+        sensitiveController.onKeepLiveClicked()
+        sensitiveController.onUseBatchClicked()
+        assertEquals(2, bridge.continueLiveCount)
+        assertEquals(1, bridge.finishPausedCount)
+        assertEquals(1, bridge.keepLiveCount)
+        assertEquals(1, bridge.useBatchCount)
     }
 }

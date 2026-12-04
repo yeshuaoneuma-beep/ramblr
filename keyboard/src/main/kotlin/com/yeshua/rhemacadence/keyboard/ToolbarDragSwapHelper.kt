@@ -50,6 +50,7 @@ object ToolbarDragSwapHelper {
         "emoji" -> ToolbarKey.EMOJI
         "clipboard" -> ToolbarKey.CLIPBOARD
         "voice" -> ToolbarKey.VOICE
+        "bubble" -> ToolbarKey.BUBBLE
         else -> null
     }
 
@@ -66,6 +67,7 @@ object ToolbarDragSwapHelper {
         ToolbarKey.EMOJI -> "emoji"
         ToolbarKey.CLIPBOARD -> "clipboard"
         ToolbarKey.VOICE -> "voice"
+        ToolbarKey.BUBBLE -> "bubble"
         else -> null
     }
 

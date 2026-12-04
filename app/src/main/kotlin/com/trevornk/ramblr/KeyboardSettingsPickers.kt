@@ -388,6 +388,7 @@ object KeyboardSettingsPolicy {
         ToolbarKey.BACKGROUND_GATHERING -> "Diagnostics"
         ToolbarKey.MORE_TOOLS -> "More tools"
         ToolbarKey.AI_POLISH -> "AI Polish"
+        ToolbarKey.BUBBLE -> "Floating bubble"
     }
 
     fun formatHexColor(@ColorInt color: Int): String =

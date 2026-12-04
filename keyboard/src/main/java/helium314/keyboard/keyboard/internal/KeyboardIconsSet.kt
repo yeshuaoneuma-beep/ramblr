@@ -167,6 +167,7 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_more_horiz
                     ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
                 })
             }
         } }
@@ -237,6 +238,7 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_more_horiz
                     ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
                 })
             }
         } }
@@ -307,6 +309,7 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
                     ToolbarKey.MORE_TOOLS -> R.drawable.kb_ic_tools_grid
                     ToolbarKey.AI_POLISH -> R.drawable.kb_ic_ai_polish
+                    ToolbarKey.BUBBLE -> R.drawable.kb_ic_bubble
                 })
             }
         } }

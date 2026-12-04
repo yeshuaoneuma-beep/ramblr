@@ -23,6 +23,8 @@
     <string name="kb_overflow_tool_emoji">Emoji</string>
     <string name="kb_overflow_tool_clipboard">Clipboard</string>
     <string name="kb_overflow_tool_voice">Voice</string>
+    <string name="kb_overflow_tool_bubble">Bubble</string>
+    <string name="kb_overflow_tool_bubble_parked">Unpark bubble</string>
     <string name="kb_overflow_add_tool">Edit</string>
     <string name="kb_overflow_edit_available">Available buttons</string>
     <string name="kb_overflow_edit_available_empty">All buttons are in the drawer</string>
@@ -90,10 +92,20 @@
     <string name="kb_voice_sensitive_blocked">Voice disabled in sensitive fields</string>
     <string name="kb_voice_incognito_blocked">Voice disabled in incognito mode</string>
     <string name="kb_voice_listening">Listening…</string>
+    <string name="kb_voice_connecting">Connecting…</string>
     <string name="kb_voice_transcribing">Transcribing…</string>
     <string name="kb_voice_cleaning">Cleaning…</string>
     <string name="kb_voice_stop">Stop</string>
     <string name="kb_voice_cancel">Cancel</string>
+    <string name="kb_voice_live_paused">Live paused</string>
+    <string name="kb_voice_live_disconnected">Live dropped • Recording batch</string>
+    <string name="kb_voice_continue">Continue</string>
+    <string name="kb_voice_insert">Insert</string>
+    <string name="kb_voice_choose_transcript">Choose transcript</string>
+    <string name="kb_voice_keep_live">Keep live</string>
+    <string name="kb_voice_use_batch">Use batch</string>
+    <string name="kb_voice_preparing_batch">Batch…</string>
+    <string name="kb_voice_cleanup_fallback">Cleanup unavailable • Raw text inserted</string>
     <string name="kb_voice_polished_raw">Polished • Raw</string>
     <string name="kb_voice_close">Close voice</string>
 </resources>

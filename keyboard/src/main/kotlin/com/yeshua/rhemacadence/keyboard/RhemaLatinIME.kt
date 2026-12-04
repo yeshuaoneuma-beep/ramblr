@@ -26,6 +26,9 @@ import java.util.concurrent.atomic.AtomicReference
 class RhemaLatinIME : LatinIME() {
 
     private val liveReloadRunnable = Runnable { performLiveReload() }
+    private val bubbleParkedStateListener: (Boolean) -> Unit = {
+        mHandler.post { refreshBubbleIndicators() }
+    }
 
     private val voiceController = KeyboardVoiceController(
         host = object : KeyboardVoiceController.EditorHost {
@@ -53,7 +56,9 @@ class RhemaLatinIME : LatinIME() {
         KeyboardRuntimeInit.ensureInitialized(applicationContext)
         super.onCreate()
         activeInstance = WeakReference(this)
-        RhemaKeyboardBridgeRegistry.get().attachVoiceHost(voiceController)
+        val bridge = RhemaKeyboardBridgeRegistry.get()
+        bridge.attachVoiceHost(voiceController)
+        bridge.setBubbleParkedStateListener(bubbleParkedStateListener)
     }
 
     override fun onDestroy() {
@@ -64,6 +69,7 @@ class RhemaLatinIME : LatinIME() {
         mHandler.removeCallbacks(liveReloadRunnable)
         voiceController.onDestroy()
         val bridge = RhemaKeyboardBridgeRegistry.get()
+        bridge.setBubbleParkedStateListener(null)
         bridge.attachVoiceHost(null)
         bridge.onHostDestroyed()
         super.onDestroy()
@@ -99,6 +105,9 @@ class RhemaLatinIME : LatinIME() {
             inputType = editorInfo?.inputType ?: 0,
             imeOptions = editorInfo?.imeOptions ?: 0,
         )
+        if (isInputViewShown) {
+            bridge.onKeyboardShown()
+        }
         if (consumePendingResizeMode()) {
             mHandler.post { mKeyboardSwitcher.showResizeOverlay() }
         }
@@ -111,6 +120,8 @@ class RhemaLatinIME : LatinIME() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        RhemaKeyboardBridgeRegistry.get().onKeyboardShown()
+        refreshBubbleIndicators()
         if (isInputViewShown && consumePendingResizeMode()) {
             mKeyboardSwitcher.showResizeOverlay()
         }
@@ -141,6 +152,16 @@ class RhemaLatinIME : LatinIME() {
         } else {
             super.onVoiceInputKeyTapped()
         }
+    }
+
+    override fun onToggleFloatingBubbleTapped() {
+        RhemaKeyboardBridgeRegistry.get().onToggleFloatingBubbleParked()
+        refreshBubbleIndicators()
+    }
+
+    private fun refreshBubbleIndicators() {
+        refreshBubbleToolbarIndicator()
+        mKeyboardSwitcher.refreshOverflowToolsPanelIfOpen()
     }
 
     override fun launchSettings() {

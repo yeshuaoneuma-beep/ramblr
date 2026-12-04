@@ -36,12 +36,24 @@ class RhemaKeyboardHostBridgeTest {
         var stopCount = 0
         var cancelRecordingCount = 0
         var cancelTranscriptionCount = 0
+        var pendingContinue = false
+        var pendingReconciliation = false
+        var continueLiveCount = 0
+        var finishContinueCleanupCount = 0
+        var finishContinueRawCount = 0
+        var discardContinueCount = 0
+        var keepLiveCount = 0
+        var useBatchCount = 0
+        var dismissReconciliationCount = 0
+        var emitCancelMessage = false
         var trimMemoryLevels = mutableListOf<Int>()
         var beginShutdownCount = 0
         var finishShutdownCount = 0
 
         override fun currentState(): RecordingStateMachine.State = state
         override fun isRecording(): Boolean = state == RecordingStateMachine.State.RECORDING
+        override fun hasPendingContinue(): Boolean = pendingContinue
+        override fun hasPendingReconciliation(): Boolean = pendingReconciliation
 
         override fun onTap() {
             tapCount++
@@ -68,6 +80,56 @@ class RhemaKeyboardHostBridgeTest {
 
         override fun cancelTranscription() {
             cancelTranscriptionCount++
+            state = RecordingStateMachine.State.IDLE
+            if (emitCancelMessage) {
+                listener.onUserMessage("Transcription cancelled")
+            }
+        }
+
+        override fun continueLiveSession() {
+            continueLiveCount++
+            pendingContinue = false
+            state = RecordingStateMachine.State.RECORDING
+            listener.onCloudLiveContinued("preserved prefix")
+        }
+
+        override fun finishContinueWithPostCleanup() {
+            finishContinueCleanupCount++
+            pendingContinue = false
+            state = RecordingStateMachine.State.TRANSCRIBING
+            listener.onEnterTranscribingUi()
+        }
+
+        override fun finishContinueInsertRaw() {
+            finishContinueRawCount++
+            pendingContinue = false
+            state = RecordingStateMachine.State.IDLE
+        }
+
+        override fun discardContinueSession() {
+            discardContinueCount++
+            pendingContinue = false
+            state = RecordingStateMachine.State.IDLE
+            if (emitCancelMessage) {
+                listener.onUserMessage("Recording discarded")
+            }
+        }
+
+        override fun chooseReconciliationKeepLive() {
+            keepLiveCount++
+            pendingReconciliation = false
+            state = RecordingStateMachine.State.IDLE
+        }
+
+        override fun chooseReconciliationUseBatch() {
+            useBatchCount++
+            pendingReconciliation = false
+            state = RecordingStateMachine.State.IDLE
+        }
+
+        override fun dismissReconciliation() {
+            dismissReconciliationCount++
+            pendingReconciliation = false
             state = RecordingStateMachine.State.IDLE
         }
 
@@ -282,5 +344,209 @@ class RhemaKeyboardHostBridgeTest {
         assertEquals(1, control.beginShutdownCount)
         assertEquals(1, control.finishShutdownCount)
         assertNull("ActiveDictationHostRegistry IME handle must be unregistered on destroy", ActiveDictationHostRegistry.resolveActiveHost())
+    }
+
+    @Test
+    fun `forwards audioLevel, live connect-disconnect dual-audio batch fallback, and sanitized cleanup-failure fallback`() {
+        val app = RuntimeEnvironment.getApplication()
+        var createdControl: FakeRuntimeControl? = null
+        val bridge = RhemaKeyboardHostBridge(
+            context = app,
+            aiPolishAdapter = KeyboardAiPolishAdapter(app),
+            runtimeFactory = { _, listener, _ ->
+                FakeRuntimeControl(listener).also { createdControl = it }
+            },
+            postToMain = { it() },
+        )
+        val voiceHost = FakeVoiceHost()
+        bridge.attachVoiceHost(voiceHost)
+        bridge.onEditorChanged("com.example.notes", InputType.TYPE_CLASS_TEXT, 0)
+
+        bridge.onVoiceKeyTapped()
+        val control = createdControl!!
+        assertTrue(control.listener.wantsAudioLevel())
+        assertTrue(control.listener.supportsInteractiveLiveReconciliation())
+
+        // Connecting -> Connected -> Live interim + 20 Hz audio level
+        control.listener.onCloudLiveConnecting()
+        assertEquals("Connecting…", voiceHost.states.last().statusText)
+        assertFalse(voiceHost.states.last().isLiveConnected)
+
+        control.listener.onCloudLiveConnected()
+        assertTrue(voiceHost.states.last().isLiveConnected)
+        assertFalse(voiceHost.states.last().isLiveDisconnected)
+
+        control.listener.onCloudLiveInterim("live spoken words", bufferOnly = false)
+        control.listener.onAudioLevel(0.75f)
+        assertEquals(0.75f, voiceHost.states.last().audioLevel, 0.001f)
+        assertEquals("live spoken words", voiceHost.states.last().partialText)
+
+        // Cutoff warning + disconnect preserves partial text & flips amber disconnected state
+        control.listener.onCloudLiveCutoffWarning(45_000L)
+        assertEquals("0:45", voiceHost.states.last().countdownText)
+        control.listener.onCloudLiveDisconnected(
+            LiveDisconnectEvent(reason = CloudLiveFailureReason.NETWORK_ERROR.name.lowercase(), elapsedSec = 120),
+        )
+        assertTrue(voiceHost.states.last().isLiveDisconnected)
+        assertEquals("Live dropped • Recording batch", voiceHost.states.last().statusText)
+        assertEquals("live spoken words", voiceHost.states.last().partialText)
+
+        control.listener.onCloudLiveDisconnected(
+            LiveDisconnectEvent(reason = CloudLiveFailureReason.SESSION_LIMIT.name.lowercase(), elapsedSec = 540),
+        )
+        assertEquals("Live limit (9:00) • Recording batch", voiceHost.states.last().statusText)
+
+        // Cleanup-failure fallback: delivers raw text + sanitized status notice without leaking raw error or transcript
+        control.listener.deliverText(
+            text = "raw private transcript",
+            rawText = null,
+            paidFallbackGroup = null,
+            cleanupError = "HTTP 503 upstream provider key=secret raw body",
+            feedbackDurationMs = 1500L,
+            liveText = "live spoken words",
+        )
+        assertEquals(listOf("raw private transcript" to null), voiceHost.delivered)
+        val fallbackState = voiceHost.states.last()
+        assertEquals(VoiceDictationPhase.STATUS, fallbackState.phase)
+        assertEquals("Cleanup unavailable • Raw text inserted", fallbackState.statusText)
+        assertFalse(fallbackState.statusText.contains("503"))
+        assertFalse(fallbackState.statusText.contains("raw private transcript"))
+
+        // Subsequent onIdleUi() must not wipe the cleanup-fallback status pill
+        control.listener.onIdleUi()
+        assertEquals(VoiceDictationPhase.STATUS, voiceHost.states.last().phase)
+    }
+
+    @Test
+    fun `CONTINUE_LIVE_SESSION pause-resume-finish-discard and ASK_ME reconciliation avoid lease leaks and suppress cancel toast`() {
+        val app = RuntimeEnvironment.getApplication()
+        var createdControl: FakeRuntimeControl? = null
+        val bridge = RhemaKeyboardHostBridge(
+            context = app,
+            aiPolishAdapter = KeyboardAiPolishAdapter(app),
+            runtimeFactory = { _, listener, _ ->
+                FakeRuntimeControl(listener).also { createdControl = it }
+            },
+            postToMain = { it() },
+        )
+        val voiceHost = FakeVoiceHost()
+        bridge.attachVoiceHost(voiceHost)
+        bridge.onEditorChanged("com.example.notes", InputType.TYPE_CLASS_TEXT, 0)
+
+        bridge.onVoiceKeyTapped()
+        val control = createdControl!!
+        control.emitCancelMessage = true
+
+        // 1. Paused for Continue -> Continue resumes with preserved prefix
+        control.state = RecordingStateMachine.State.IDLE
+        control.pendingContinue = true
+        control.listener.onCloudLivePausedForContinue(
+            "accumulated live words",
+            LiveDisconnectEvent(reason = CloudLiveFailureReason.NETWORK_ERROR.name.lowercase(), elapsedSec = 60),
+        )
+        assertEquals(VoiceDictationPhase.LIVE_PAUSED, voiceHost.states.last().phase)
+        assertTrue(voiceHost.states.last().canInsertPaused)
+
+        bridge.onVoiceContinueLiveRequested()
+        assertEquals(1, control.continueLiveCount)
+        assertEquals(VoiceDictationPhase.RECORDING, voiceHost.states.last().phase)
+        assertEquals("preserved prefix", voiceHost.states.last().partialText)
+
+        // 2. Finish paused honors Live Post-Cleanup OFF (raw insert) vs ON (post-cleanup)
+        LiveTranscriptionConfigStore.save(app, LiveTranscriptionConfig(postCleanupEnabled = false))
+        control.state = RecordingStateMachine.State.IDLE
+        control.pendingContinue = true
+        bridge.onVoiceFinishPausedRequested()
+        assertEquals(1, control.finishContinueRawCount)
+        assertEquals(0, control.finishContinueCleanupCount)
+
+        LiveTranscriptionConfigStore.save(app, LiveTranscriptionConfig(postCleanupEnabled = true))
+        control.pendingContinue = true
+        bridge.onVoiceFinishPausedRequested()
+        assertEquals(1, control.finishContinueCleanupCount)
+
+        // 3. Hide during pending continue discards continue session (no lease leak) and suppresses cancel error toast
+        control.state = RecordingStateMachine.State.IDLE
+        control.pendingContinue = true
+        bridge.onKeyboardHidden()
+        assertEquals(1, control.discardContinueCount)
+        assertEquals(VoiceDictationPhase.IDLE, voiceHost.states.last().phase)
+        assertFalse("Cancel toast must be suppressed on explicit cancel/hide", voiceHost.states.last().isError)
+
+        // 4. ASK_ME reconciliation: Keep live, Use batch, and dismiss on cancel
+        control.pendingReconciliation = true
+        control.listener.onLiveReconciliationReady("live draft", batchPending = true)
+        assertEquals(VoiceDictationPhase.LIVE_RECONCILIATION, voiceHost.states.last().phase)
+        assertFalse(voiceHost.states.last().canUseBatch)
+
+        control.listener.onLiveReconciliationBatchReady("live draft", "better batch text")
+        assertTrue(voiceHost.states.last().canUseBatch)
+        assertEquals("better batch text", voiceHost.states.last().partialText)
+
+        bridge.onVoiceKeepLiveRequested()
+        assertEquals(1, control.keepLiveCount)
+
+        control.pendingReconciliation = true
+        bridge.onVoiceUseBatchRequested()
+        assertEquals(1, control.useBatchCount)
+
+        control.pendingReconciliation = true
+        bridge.onVoiceCancelRequested()
+        assertEquals(1, control.dismissReconciliationCount)
+        assertEquals(VoiceDictationPhase.IDLE, voiceHost.states.last().phase)
+    }
+
+    @Test
+    fun `forwards keyboard visibility and handles bubble park-unpark toggle plus unavailable notice safely`() {
+        val app = RuntimeEnvironment.getApplication()
+        val visibilityEvents = mutableListOf<Boolean>()
+        val notices = mutableListOf<String>()
+        var bubbleAvailable = false
+        var parkedState = false
+        val listeners = mutableSetOf<(Boolean) -> Unit>()
+
+        val bridge = RhemaKeyboardHostBridge(
+            context = app,
+            aiPolishAdapter = KeyboardAiPolishAdapter(app),
+            postToMain = { it() },
+            setKeyboardVisibleCallback = { visibilityEvents.add(it) },
+            isBubbleAvailableCallback = { bubbleAvailable },
+            isBubbleParkedCallback = { parkedState },
+            setBubbleParkedCallback = { _, parked ->
+                parkedState = parked
+                listeners.forEach { it(parked) }
+                true
+            },
+            addBubbleParkedListenerCallback = { listeners.add(it) },
+            removeBubbleParkedListenerCallback = { listeners.remove(it) },
+            showBubbleUnavailableNotice = { notices.add(it) },
+        )
+
+        val observedParked = mutableListOf<Boolean>()
+        bridge.setBubbleParkedStateListener { observedParked.add(it) }
+
+        bridge.onKeyboardShown()
+        bridge.onKeyboardHidden()
+        assertEquals(listOf(true, false), visibilityEvents)
+
+        // Service unavailable -> returns false, shows concise notice, never flips parked state
+        assertFalse(bridge.isFloatingBubbleAvailable())
+        assertFalse(bridge.onToggleFloatingBubbleParked())
+        assertFalse(bridge.isFloatingBubbleParked())
+        assertEquals(listOf(RhemaKeyboardHostBridge.BUBBLE_UNAVAILABLE_NOTICE), notices)
+
+        // Service available -> parks and unparks cleanly and notifies registered listener
+        bubbleAvailable = true
+        assertTrue(bridge.isFloatingBubbleAvailable())
+        assertTrue(bridge.onToggleFloatingBubbleParked())
+        assertTrue(bridge.isFloatingBubbleParked())
+        assertTrue(bridge.onToggleFloatingBubbleParked())
+        assertFalse(bridge.isFloatingBubbleParked())
+        assertEquals(listOf(true, false), observedParked)
+
+        // Destroy marks keyboard hidden and unregisters listener
+        bridge.onHostDestroyed()
+        assertEquals(listOf(true, false, false), visibilityEvents)
+        assertTrue(listeners.isEmpty())
     }
 }
