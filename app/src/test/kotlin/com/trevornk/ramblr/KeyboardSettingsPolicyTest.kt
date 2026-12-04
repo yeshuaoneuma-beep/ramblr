@@ -1276,4 +1276,45 @@ class KeyboardSettingsPolicyTest {
         assertEquals("addr", restored.first().shortcut)
         assertEquals(View.GONE, undoBar.visibility)
     }
+
+    @Test
+    fun `v72-A2 uniform monochrome outline icons, muted slate section headers, and monochrome top-bar chrome hold app-wide`() {
+        val drawableDir = File(repoRoot(), "app/src/main/res/drawable")
+        val iconFiles = drawableDir.listFiles { _, name ->
+            (name.startsWith("ic_settings_") || name.startsWith("ic_kb_settings_")) && name.endsWith(".xml")
+        }?.sortedBy { it.name }.orEmpty()
+        assertTrue("Expected at least 40 settings outline vectors", iconFiles.size >= 40)
+        iconFiles.forEach { file ->
+            val xml = file.readText()
+            assertTrue("${file.name} must use viewportWidth=\"24\"", xml.contains("android:viewportWidth=\"24\""))
+            assertTrue("${file.name} must use viewportHeight=\"24\"", xml.contains("android:viewportHeight=\"24\""))
+            assertTrue("${file.name} must use strokeWidth=\"1.8\"", xml.contains("android:strokeWidth=\"1.8\""))
+            assertTrue("${file.name} must use fillColor=\"#00000000\"", xml.contains("android:fillColor=\"#00000000\""))
+            assertFalse("${file.name} must not have solid fillColor=\"#FF000000\"", xml.contains("android:fillColor=\"#FF000000\""))
+        }
+
+        // MainActivity section headers use muted slate sectionHeaderColor (not saturated colorPrimary)
+        val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val expectedHeaderColor = OneUiComponents.sectionHeaderColor(main)
+        val mainPrimary = OneUiComponents.attrColor(main, com.google.android.material.R.attr.colorPrimary)
+        assertTrue("Section header color must differ from saturated colorPrimary", expectedHeaderColor != mainPrimary)
+        val mainHeader = main.window.decorView.allViews()
+            .filterIsInstance<TextView>()
+            .first { it.text.toString() == "Speech and text" }
+        assertEquals(expectedHeaderColor, mainHeader.currentTextColor)
+
+        // CloudProviderActivity top-bar icon is monochrome and section headers are muted slate
+        val cloud = Robolectric.buildActivity(CloudProviderActivity::class.java).setup().get()
+        val expectedMonochrome = OneUiComponents.monochromeIconColor(cloud)
+        val cloudHeaderColor = OneUiComponents.sectionHeaderColor(cloud)
+        val cloudIcons = cloud.window.decorView.allViews().filterIsInstance<ImageView>().toList()
+        assertTrue("Cloud providers must render top-bar leading icon", cloudIcons.isNotEmpty())
+        assertTrue(cloudIcons.all { it.imageTintList?.defaultColor == expectedMonochrome })
+        listOf("Execution order", "Batch providers", "Audio upload").forEach { title ->
+            val header = cloud.window.decorView.allViews()
+                .filterIsInstance<TextView>()
+                .first { it.text.toString() == title }
+            assertEquals("Cloud providers header '$title' must use muted slate", cloudHeaderColor, header.currentTextColor)
+        }
+    }
 }

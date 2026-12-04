@@ -71,6 +71,9 @@ object OneUiComponents {
     fun monochromeIconColor(context: Context): Int =
         resColor(context, R.color.oneui_monochrome_icon)
 
+    fun sectionHeaderColor(context: Context): Int =
+        resColor(context, R.color.oneui_section_header)
+
     fun dp(context: Context, n: Int): Int =
         (n * context.resources.displayMetrics.density).toInt()
 

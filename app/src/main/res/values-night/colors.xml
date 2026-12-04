@@ -8,6 +8,7 @@
     <color name="oneui_canvas">#000000</color>
     <color name="oneui_topbar_surface">#141414</color>
     <color name="oneui_monochrome_icon">#E5E7EB</color>
+    <color name="oneui_section_header">#9CA3AF</color>
     <color name="oneui_fab_squircle">#5B7CFA</color>
     <color name="oneui_card_surface_subtle">#101116</color>
     <color name="oneui_card_surface">#17171A</color>

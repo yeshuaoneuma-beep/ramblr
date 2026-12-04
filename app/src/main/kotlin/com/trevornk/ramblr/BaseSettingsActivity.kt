@@ -69,6 +69,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         view.layoutParams = LinearLayout.LayoutParams(LP_MATCH, 0, 1f)
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@BaseSettingsActivity, R.color.oneui_canvas))
             layoutParams = ViewGroup.LayoutParams(LP_MATCH, LP_MATCH)
             addView(spacer)
             addView(view)
@@ -470,7 +471,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         textSize = 14f
         letterSpacing = 0.02f
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(attrColor(com.google.android.material.R.attr.colorPrimary)) // Neutral Android-like blue
+        setTextColor(OneUiComponents.sectionHeaderColor(this@BaseSettingsActivity))
         setPadding(dp(24), dp(28), dp(24), dp(8))
     }
 
@@ -508,7 +509,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         // step further right than their parent's own text -- not stacked on top of it.
         val accent = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(3), LP_MATCH).apply { marginStart = dp(12) }
-            setBackgroundColor(withAlpha(attrColor(com.google.android.material.R.attr.colorPrimary), 0x33))
+            setBackgroundColor(withAlpha(OneUiComponents.sectionHeaderColor(this@BaseSettingsActivity), 0x44))
         }
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

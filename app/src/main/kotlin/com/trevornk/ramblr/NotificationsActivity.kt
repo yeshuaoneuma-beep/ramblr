@@ -82,7 +82,7 @@ class NotificationsActivity : BaseSettingsActivity() {
 
         val primaryText = attrColor(android.R.attr.textColorPrimary)
         val secondaryText = attrColor(android.R.attr.textColorSecondary)
-        val accent = attrColor(com.google.android.material.R.attr.colorPrimary)
+        val categoryColor = OneUiComponents.sectionHeaderColor(this)
 
         entries.forEachIndexed { idx, entry ->
             val row = LinearLayout(this).apply {
@@ -96,7 +96,7 @@ class NotificationsActivity : BaseSettingsActivity() {
                 text = categoryLabel(entry.category)
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(accent)
+                setTextColor(categoryColor)
                 layoutParams = LinearLayout.LayoutParams(0, LP_WRAP, 1f)
             })
             metaRow.addView(TextView(this).apply {

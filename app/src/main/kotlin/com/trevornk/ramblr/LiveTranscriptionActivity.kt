@@ -273,7 +273,6 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
             }
         )
         bodyContainer.addView(providerRow)
-        bodyContainer.addView(hairlineDivider(24, 24))
 
         val modelDescriptor = ModelCapabilityClassifier.curatedModelById(config.providerId, config.modelId)
         val modelRow = LinearLayout(this).apply {
@@ -312,7 +311,6 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
 
         // Flat hairline Verbatim | Smart segmented selector (NO pills)
         if (config.supportsModeToggle()) {
-            bodyContainer.addView(hairlineDivider(24, 24))
             val modeWrap = vertical(0).apply {
                 setPadding(dp(24), dp(12), dp(24), dp(8))
             }
@@ -379,7 +377,6 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
             bodyContainer.addView(modeWrap)
         }
 
-        bodyContainer.addView(hairlineDivider(24, 24))
         val liveWindowSwitch = MaterialSwitch(this).apply {
             isChecked = config.liveWindowEnabled
             isClickable = false
@@ -394,7 +391,6 @@ class LiveTranscriptionActivity : BaseSettingsActivity() {
             }
         )
 
-        bodyContainer.addView(hairlineDivider(24, 24))
         val initialTransparency = OverlayAppearancePrefs.getLiveWindowTransparencyPercent(this)
         val glassWrap = vertical(0).apply {
             setPadding(dp(24), dp(12), dp(24), dp(14))
