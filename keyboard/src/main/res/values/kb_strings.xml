@@ -19,6 +19,9 @@
     <string name="kb_overflow_tool_autocorrect">Autocorrect</string>
     <string name="kb_overflow_tool_ai_polish">AI Polish</string>
     <string name="kb_overflow_tool_settings">Settings</string>
+    <string name="kb_overflow_tool_emoji">Emoji</string>
+    <string name="kb_overflow_tool_clipboard">Clipboard</string>
+    <string name="kb_overflow_tool_voice">Voice</string>
     <string name="kb_overflow_add_tool">Edit</string>
     <string name="kb_overflow_edit_available">Available buttons</string>
     <string name="kb_overflow_edit_available_empty">All buttons are in the drawer</string>

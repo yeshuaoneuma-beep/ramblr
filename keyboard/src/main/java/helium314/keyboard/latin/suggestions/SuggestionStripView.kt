@@ -149,7 +149,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var predictionsCollapsedByUser = false
     private var pendingRelayoutForWidth = false
     private var lastLaidOutStripWidth = -1
-    private var highlightedSlotIndex = -1
+    private var highlightedSlotKey: ToolbarKey? = null
     private var cachedToolbarVoiceView: View? = null
     private var cachedPinnedVoiceView: View? = null
     private lateinit var listener: Listener
@@ -325,7 +325,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     fun refreshToolbarKeys() {
         val colors = Settings.getValues()?.mColors ?: return
-        highlightedSlotIndex = -1
+        highlightedSlotKey = null
         populateRightToolbarKeys(colors)
         applyProportionalSizing()
         updateVoiceKey()
@@ -334,30 +334,27 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachToolbarKeyDragSupport(button: ImageButton, key: ToolbarKey) {
+        if (key == ToolbarKey.MORE_TOOLS) return
         var downRawX = 0f
         var downRawY = 0f
         var dragStarted = false
         var dragRunnable: Runnable? = null
 
         button.setOnTouchListener { v, event ->
-            if (!isToolsPanelOpen) {
-                dragRunnable?.let { dragHandler.removeCallbacks(it) }
-                dragRunnable = null
-                return@setOnTouchListener false
-            }
+            val handler = toolbarDragHandler ?: return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
                     downRawY = event.rawY
                     dragStarted = false
                     val pending = Runnable {
-                        if (!isToolsPanelOpen) return@Runnable
                         dragStarted = true
                         v.isPressed = false
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                        AudioAndHapticFeedbackManager.getInstance()
-                            .performHapticFeedback(v, HapticEvent.KEY_LONG_PRESS)
-                        toolbarDragHandler?.onToolbarKeyDragStart(key, v, downRawX, downRawY)
+                        runCatching {
+                            AudioAndHapticFeedbackManager.getInstance()
+                                .performHapticFeedback(v, HapticEvent.KEY_LONG_PRESS)
+                        }
+                        handler.onToolbarKeyDragStart(key, v, downRawX, downRawY)
                     }
                     dragRunnable = pending
                     dragHandler.postDelayed(pending, DRAG_HOLD_TIMEOUT_MS)
@@ -379,6 +376,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             }
             false
         }
+    }
+
+    fun triggerToolbarKeyLongClickFallback(key: ToolbarKey) {
+        if (!::listener.isInitialized) return
+        val button = toolbar.findViewWithTag<View>(key) ?: return
+        onLongClickToolbarKey(button)
     }
 
     private val layoutHelper = SuggestionStripLayoutHelper(context, attrs, defStyle, wordViews, dividerViews, debugInfoViews)
@@ -658,56 +661,111 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         updateStripZonesVisibility()
     }
 
-    fun isPointInsideToolbarDropZone(rawX: Float, rawY: Float): Boolean {
+    private fun visibleToolbarKeyChildren(): List<Pair<ToolbarKey, View>> {
+        val result = ArrayList<Pair<ToolbarKey, View>>(toolbar.childCount)
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            if (child.visibility != VISIBLE) continue
+            val key = child.tag as? ToolbarKey ?: continue
+            if (key == ToolbarKey.MORE_TOOLS) continue
+            result.add(key to child)
+        }
+        return result
+    }
+
+    fun isPointInsideToolbarDropZone(rawX: Float, rawY: Float, verticalSlopPx: Int = 0): Boolean {
+        if (visibility != VISIBLE) return false
         val loc = IntArray(2)
         getLocationOnScreen(loc)
-        val top = loc[1]
-        val bottom = top + height
+        val top = loc[1] - verticalSlopPx
+        val bottom = loc[1] + height + verticalSlopPx
         val left = loc[0] + toolsPillButton.right
         val right = loc[0] + width
         return rawX in left.toFloat()..right.toFloat() && rawY in top.toFloat()..bottom.toFloat()
     }
 
-    fun resolveToolbarDropSlotIndex(rawX: Float): Int {
-        if (toolbar.childCount == 0) return -1
+    fun resolveToolbarDirectHitSlotKey(rawX: Float): ToolbarKey? {
+        val visible = visibleToolbarKeyChildren()
+        if (visible.isEmpty()) return null
         val loc = IntArray(2)
-        for (i in 0 until toolbar.childCount) {
-            val child = toolbar.getChildAt(i)
+        for ((key, child) in visible) {
+            if (child.width <= 0) continue
             child.getLocationOnScreen(loc)
             if (rawX >= loc[0] && rawX <= loc[0] + child.width) {
-                return i
+                return key
             }
         }
-        return -1
+        return null
     }
 
-    fun highlightToolbarDropSlot(rawX: Float, rawY: Float): Int {
-        if (!isPointInsideToolbarDropZone(rawX, rawY)) {
+    fun resolveToolbarNearestSlotKey(rawX: Float): ToolbarKey? {
+        val visible = visibleToolbarKeyChildren()
+        if (visible.isEmpty()) return null
+        val loc = IntArray(2)
+        var bestKey: ToolbarKey? = null
+        var bestDist = Float.MAX_VALUE
+        for ((key, child) in visible) {
+            if (child.width <= 0) continue
+            child.getLocationOnScreen(loc)
+            val centerX = loc[0] + child.width * 0.5f
+            val dist = abs(rawX - centerX)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestKey = key
+            }
+        }
+        return bestKey
+    }
+
+    fun resolveToolbarDropSlotIndex(rawX: Float): Int {
+        val visible = visibleToolbarKeyChildren()
+        val hitKey = resolveToolbarDirectHitSlotKey(rawX) ?: return -1
+        return visible.indexOfFirst { it.first == hitKey }
+    }
+
+    fun highlightToolbarDropSlot(
+        rawX: Float,
+        rawY: Float,
+        preferNearest: Boolean = false,
+        verticalSlopPx: Int = 0,
+    ): Int {
+        if (!isPointInsideToolbarDropZone(rawX, rawY, verticalSlopPx)) {
             clearToolbarDropHighlight()
             return -1
         }
-        val targetIndex = resolveToolbarDropSlotIndex(rawX)
-        if (targetIndex == highlightedSlotIndex) return targetIndex
+        val targetKey = if (preferNearest) {
+            resolveToolbarNearestSlotKey(rawX)
+        } else {
+            resolveToolbarDirectHitSlotKey(rawX)
+        }
+        highlightToolbarDropSlotKey(targetKey)
+        if (targetKey == null) return -1
+        return visibleToolbarKeyChildren().indexOfFirst { it.first == targetKey }
+    }
+
+    fun highlightToolbarDropSlotKey(targetKey: ToolbarKey?) {
+        if (targetKey == highlightedSlotKey) return
         clearToolbarDropHighlight()
-        highlightedSlotIndex = targetIndex
-        if (targetIndex in 0 until toolbar.childCount) {
-            val child = toolbar.getChildAt(targetIndex)
-            val accent = Settings.getValues()?.mColors?.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) ?: 0xFF2563EB.toInt()
-            child.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 14f * resources.displayMetrics.density
-                setColor(ColorUtils.setAlphaComponent(accent, 42))
-                setStroke(1.5f.let { (it * resources.displayMetrics.density).toInt().coerceAtLeast(1) }, accent)
+        highlightedSlotKey = targetKey
+        if (targetKey != null) {
+            val child = visibleToolbarKeyChildren().firstOrNull { it.first == targetKey }?.second
+            if (child != null) {
+                val accent = Settings.getValues()?.mColors?.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) ?: 0xFF2563EB.toInt()
+                child.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * resources.displayMetrics.density
+                    setColor(ColorUtils.setAlphaComponent(accent, 42))
+                    setStroke((1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1), accent)
+                }
             }
         }
-        return targetIndex
     }
 
     fun clearToolbarDropHighlight() {
-        val prev = highlightedSlotIndex
-        highlightedSlotIndex = -1
-        if (prev in 0 until toolbar.childCount) {
-            val child = toolbar.getChildAt(prev)
+        val prevKey = highlightedSlotKey
+        highlightedSlotKey = null
+        if (prevKey != null) {
+            val child = toolbar.findViewWithTag<View>(prevKey)
             if (child is ImageButton) {
                 Settings.getValues()?.mColors?.let { applyToolbarKeyVisual(child, it) }
             }

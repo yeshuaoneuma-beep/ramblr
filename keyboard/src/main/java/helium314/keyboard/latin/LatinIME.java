@@ -655,6 +655,7 @@ public class LatinIME extends InputMethodService implements
         mInputLogic.mSuggest.clearNextWordSuggestionsCache();
         mInputLogic.updateEmojiDictionary(locale);
         mStatsUtilsManager.onLoadSettings(this, currentSettingsValues);
+        mClipboardHistoryManager.syncScreenshotObserverState();
         onEngineStatusChanged();
     }
 
@@ -1835,6 +1836,7 @@ public class LatinIME extends InputMethodService implements
             }
         }
         setNavigationBarColor();
+        mClipboardHistoryManager.syncScreenshotObserverState();
     }
 
     protected void clearPersonalizedHistory() {

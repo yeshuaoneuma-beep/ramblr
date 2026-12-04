@@ -76,6 +76,34 @@ public final class InputView extends FrameLayout {
         mKeyboardTopPaddingForwarder.setKeyboardTopPadding(keyboardTopPadding);
     }
 
+    public ToolbarDragSwapController getToolbarDragSwapController() {
+        return mToolbarDragSwapController;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(final MotionEvent ev) {
+        if (mToolbarDragSwapController != null && mToolbarDragSwapController.isDragging()) {
+            return mToolbarDragSwapController.onTouchEvent(ev);
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (mToolbarDragSwapController != null) {
+            mToolbarDragSwapController.cancelDrag();
+        }
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onWindowFocusChanged(final boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus && mToolbarDragSwapController != null) {
+            mToolbarDragSwapController.cancelDrag();
+        }
+    }
+
     @Override
     protected boolean dispatchHoverEvent(final MotionEvent event) {
         if (AccessibilityUtils.Companion.getInstance().isTouchExplorationEnabled()

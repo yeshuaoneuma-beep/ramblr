@@ -222,11 +222,22 @@ app's private storage; it is excluded from Android Auto Backup and device-to-dev
 (see `app/src/main/res/xml/backup_rules.xml` and `app/src/main/res/xml/data_extraction_rules.xml`).
 Clips flagged as sensitive by Android (`EXTRA_IS_SENSITIVE`), or copied while incognito mode or a
 sensitive field (password, PIN, OTP/2FA/CVV, or `IME_FLAG_NO_PERSONALIZED_LEARNING`) is active, are
-never persisted to clipboard history or shown in clipboard suggestion pills. Ephemeral screenshot
-paste never writes images to disk on passive detection; it stages a temporary copy in app-private
-cache (`ephemeral_paste/`) only when you explicitly tap Paste, grants read-only URI access to the
-target app, and sweeps temporary files after paste, when the keyboard hides, and on service startup
-and teardown.
+never persisted to clipboard history or shown in clipboard suggestion pills.
+
+**Auto-detect screenshots (off by default)** is an optional setting under Keyboard settings → Smart
+typing. When you explicitly turn it on and grant full photo access (`READ_MEDIA_IMAGES` on Android
+13+, `READ_MEDIA_VISUAL_USER_SELECTED` to detect Android 14+ limited-access grants, or
+`READ_EXTERNAL_STORAGE` capped at `maxSdkVersion="32"` on Android 12 and below), the keyboard checks
+MediaStore strictly on-device for newly saved screenshots in `DCIM/Screenshots` or
+`Pictures/Screenshots` so it can offer a 1-tap Paste chip in image-capable fields. On Android 14+,
+choosing limited/selected-photos access exposes only already-selected photos and cannot auto-detect
+future screenshots; the keyboard keeps auto-detection off and directs you to App Settings if you
+want to grant full access. Screenshot detection stays inactive while the toggle is off, in
+incognito or sensitive fields, or when permission is revoked, and never sends images off-device.
+Ephemeral screenshot paste never writes images to disk on passive detection; it stages a temporary
+copy in app-private cache (`ephemeral_paste/`) only when you explicitly tap Paste, grants
+read-only URI access to the target app, and sweeps temporary files after paste, when the keyboard
+hides, and on service startup and teardown.
 
 **Keyboard AI Polish** runs only when you explicitly tap AI Polish and choose a rewrite mode, using
 the same on-device or cloud cleanup providers you configured in Settings. It is blocked before

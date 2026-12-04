@@ -143,6 +143,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_SUGGEST_PUNCTUATION = "suggest_punctuation";
     public static final String PREF_PUNCTUATION_SUGGESTIONS = "punctuation_suggestions";
     public static final String PREF_SUGGEST_CLIPBOARD_CONTENT = "suggest_clipboard_content";
+    public static final String PREF_SCREENSHOT_AUTO_CAPTURE = "rhema_kb_screenshot_auto_capture";
     public static final String PREF_GESTURE_INPUT = "gesture_input";
     public static final String PREF_VIBRATION_DURATION_SETTINGS = "vibration_duration_settings";
     public static final String PREF_KEYPRESS_SOUND_VOLUME = "keypress_sound_volume";
@@ -241,7 +242,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,
                  PREF_DONT_SHOW_MISSING_DICTIONARY_DIALOG, PREF_SELECTED_SUBTYPE, PREF_RHEMA_KB_MIGRATION_VERSION,
-                 PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER -> false;
+                 PREF_AUTO_BALANCE_CONTRAST, PREF_OVERFLOW_TOOLS_ORDER, PREF_SCREENSHOT_AUTO_CAPTURE -> false;
             default -> !key.startsWith(PREF_SAVED_APP_SUBTYPE_PREFIX)
                     && !key.startsWith("floating_pos")
                     && !key.startsWith("full_float_pos");
@@ -301,7 +302,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
             try {
                 final helium314.keyboard.keyboard.KeyboardSwitcher switcher =
                         helium314.keyboard.keyboard.KeyboardSwitcher.getInstance();
-                if (switcher.isShowingOverflowToolsPanel()) {
+                if (switcher.hasActiveSuggestionStrip()) {
                     switcher.refreshToolbarKeysInPlace();
                     return;
                 }

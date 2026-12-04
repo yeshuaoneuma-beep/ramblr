@@ -188,6 +188,34 @@ object KeyboardOverflowToolsRegistry {
     )
 
     fun getAllTools(): List<OverflowToolItem> = getDefaultTools() + extensionTools
+
+    fun getToolbarOriginTools(): List<OverflowToolItem> = listOf(
+        OverflowToolItem(
+            id = "emoji",
+            labelRes = R.string.kb_overflow_tool_emoji,
+            labelFallback = "Emoji",
+            iconName = ToolbarKey.EMOJI.name.lowercase(Locale.US),
+            keyCode = KeyCode.EMOJI,
+            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingEmojiPalettes() },
+        ),
+        OverflowToolItem(
+            id = "clipboard",
+            labelRes = R.string.kb_overflow_tool_clipboard,
+            labelFallback = "Clipboard",
+            iconName = ToolbarKey.CLIPBOARD.name.lowercase(Locale.US),
+            keyCode = KeyCode.CLIPBOARD,
+            isActiveProvider = { KeyboardSwitcher.getInstance().isShowingClipboardHistory() },
+        ),
+        OverflowToolItem(
+            id = "voice",
+            labelRes = R.string.kb_overflow_tool_voice,
+            labelFallback = "Voice",
+            iconName = ToolbarKey.VOICE.name.lowercase(Locale.US),
+            keyCode = KeyCode.VOICE_INPUT,
+        ),
+    )
+
+    fun getAllKnownTools(): List<OverflowToolItem> = getAllTools() + getToolbarOriginTools()
 }
 
 /**
@@ -229,8 +257,13 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     private var inactiveDotColor = 0x669CA3AF
 
     private var editActiveCellViews: MutableList<View> = ArrayList()
+    private val normalModeCellsByPage: MutableMap<Int, List<Pair<Int, View>>> = HashMap()
+    private val normalModeAddTileByPage: MutableMap<Int, View> = HashMap()
     private var editActiveTools: List<OverflowToolItem> = emptyList()
     private var highlightedReorderIndex: Int = -1
+    private var highlightedReorderView: View? = null
+    private var pendingEdgePageDirection: Int = 0
+    private var edgePageRunnable: Runnable? = null
 
     private sealed interface DrawerTile {
         data class Tool(val item: OverflowToolItem) : DrawerTile
@@ -272,7 +305,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
             val pageTiles = pagesData.getOrNull(position) ?: return
             val cfg = renderConfig ?: return
-            bindPageGrid(holder.pageGrid, pageTiles, cfg)
+            bindPageGrid(holder.pageGrid, pageTiles, cfg, position)
         }
 
         override fun getItemCount(): Int = pagesData.size
@@ -357,10 +390,11 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     }
 
     private fun resetEditModeOnHide() {
+        cancelDragEdgePaging()
         dragHandler.removeCallbacksAndMessages(null)
+        clearReorderDropHighlight()
         if (isToolsEditMode) {
             isToolsEditMode = false
-            highlightedReorderIndex = -1
             editContainer.visibility = GONE
             normalContainer.visibility = VISIBLE
         }
@@ -368,26 +402,42 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        cancelDragEdgePaging()
         dragHandler.removeCallbacksAndMessages(null)
         isToolsEditMode = false
-        highlightedReorderIndex = -1
+        clearReorderDropHighlight()
+        normalModeCellsByPage.clear()
+        normalModeAddTileByPage.clear()
     }
 
     fun getPageCount(): Int = totalPages
 
     fun getCurrentPageIndex(): Int = currentPageIndex
 
+    internal fun setCurrentPageForTest(pageIndex: Int) {
+        val target = pageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+        currentPageIndex = target
+        viewPager.setCurrentItem(target, false)
+        updatePageDotsColor()
+    }
+
+    internal fun getNormalModeCellsForPageForTest(pageIndex: Int): List<Pair<Int, View>> =
+        normalModeCellsByPage[pageIndex].orEmpty()
+
     fun resolveColumnCount(): Int = UNIFIED_COLUMN_COUNT
 
     fun enterEditMode() {
         if (!isToolsEditMode) {
+            cancelDragEdgePaging()
+            clearReorderDropHighlight()
             isToolsEditMode = true
             refreshTools()
         }
     }
 
     fun exitEditMode(refresh: Boolean = true) {
-        highlightedReorderIndex = -1
+        cancelDragEdgePaging()
+        clearReorderDropHighlight()
         if (isToolsEditMode) {
             isToolsEditMode = false
             if (refresh) {
@@ -399,16 +449,39 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         }
     }
 
-    fun indexOfActiveTool(toolId: String): Int =
-        editActiveTools.indexOfFirst { it.id == toolId }
+    fun indexOfActiveTool(toolId: String): Int {
+        val idx = editActiveTools.indexOfFirst { it.id == toolId }
+        if (idx >= 0) return idx
+        return OverflowToolsLayoutStore.getActiveTools(context).indexOfFirst { it.id == toolId }
+    }
 
-    fun resolveReorderDropIndex(rawX: Float, rawY: Float): Int {
-        if (editActiveCellViews.isEmpty()) return -1
+    private fun activeDropCandidates(): List<Pair<Int, View>> =
+        if (isToolsEditMode) {
+            editActiveCellViews.mapIndexed { idx, view -> idx to view }
+        } else {
+            normalModeCellsByPage[currentPageIndex].orEmpty()
+        }
+
+    fun resolveReorderDropIndex(rawX: Float, rawY: Float): Int =
+        resolveDropIndexInternal(rawX, rawY, appendIndexForAddTile = (editActiveTools.size - 1).coerceAtLeast(0))
+
+    fun resolveInsertDropIndex(rawX: Float, rawY: Float): Int =
+        resolveDropIndexInternal(rawX, rawY, appendIndexForAddTile = editActiveTools.size)
+
+    private fun resolveDropIndexInternal(
+        rawX: Float,
+        rawY: Float,
+        appendIndexForAddTile: Int,
+    ): Int {
+        val candidates = activeDropCandidates()
+        val addTile = if (!isToolsEditMode) normalModeAddTileByPage[currentPageIndex] else null
+        if (candidates.isEmpty() && addTile == null) return -1
+
         val loc = IntArray(2)
         var bestIndex = -1
         var bestDist = Float.MAX_VALUE
-        for (i in editActiveCellViews.indices) {
-            val cell = editActiveCellViews[i]
+
+        for ((globalIdx, cell) in candidates) {
             if (cell.width <= 0 || cell.height <= 0) continue
             cell.getLocationOnScreen(loc)
             val left = loc[0].toFloat()
@@ -416,28 +489,50 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             val right = left + cell.width
             val bottom = top + cell.height
             if (rawX in left..right && rawY in top..bottom) {
-                return i
+                return globalIdx
             }
             val cx = (left + right) * 0.5f
             val cy = (top + bottom) * 0.5f
             val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
             if (dist < bestDist) {
                 bestDist = dist
-                bestIndex = i
+                bestIndex = globalIdx
+            }
+        }
+
+        if (addTile != null && addTile.width > 0 && addTile.height > 0) {
+            addTile.getLocationOnScreen(loc)
+            val left = loc[0].toFloat()
+            val top = loc[1].toFloat()
+            val right = left + addTile.width
+            val bottom = top + addTile.height
+            if (rawX in left..right && rawY in top..bottom) {
+                return appendIndexForAddTile
+            }
+            val cx = (left + right) * 0.5f
+            val cy = (top + bottom) * 0.5f
+            val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
+            if (dist < bestDist) {
+                bestIndex = appendIndexForAddTile
             }
         }
         return bestIndex
     }
 
     fun highlightReorderDropSlot(rawX: Float, rawY: Float): Int {
-        if (!isToolsEditMode) return -1
         val targetIndex = resolveReorderDropIndex(rawX, rawY)
-        if (targetIndex == highlightedReorderIndex) return targetIndex
+        val cell = activeDropCandidates().firstOrNull { it.first == targetIndex }?.second
+            ?: if (!isToolsEditMode && targetIndex == (editActiveTools.size - 1).coerceAtLeast(0)) {
+                normalModeAddTileByPage[currentPageIndex]
+            } else {
+                null
+            }
+        if (targetIndex == highlightedReorderIndex && cell === highlightedReorderView) return targetIndex
         clearReorderDropHighlight()
         highlightedReorderIndex = targetIndex
+        highlightedReorderView = cell
         val cfg = renderConfig ?: return targetIndex
-        if (targetIndex in editActiveCellViews.indices) {
-            val cell = editActiveCellViews[targetIndex]
+        if (cell != null) {
             val density = resources.displayMetrics.density
             cell.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -450,22 +545,78 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
     }
 
     fun clearReorderDropHighlight() {
-        val prev = highlightedReorderIndex
+        val prevView = highlightedReorderView
         highlightedReorderIndex = -1
-        if (prev in editActiveCellViews.indices) {
+        highlightedReorderView = null
+        if (prevView != null) {
             val cfg = renderConfig
-            val cell = editActiveCellViews[prev]
             if (cfg != null) {
                 val cellPressedOverlay = if (cfg.transparencyStyle == KeyboardTransparencyStyle.FROSTED && cfg.effectiveGlassAlphaPercent >= 45) {
                     pressedTint(cfg.badgeColor)
                 } else {
                     ColorUtils.setAlphaComponent(cfg.activeRingColor, 38)
                 }
-                cell.background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
+                prevView.background = buildRoundedOverlay(Color.TRANSPARENT, cellPressedOverlay, 12f)
             } else {
-                cell.background = null
+                prevView.background = null
             }
         }
+    }
+
+    fun handleDragEdgePaging(rawX: Float, rawY: Float) {
+        if (isToolsEditMode || totalPages <= 1 || visibility != VISIBLE) {
+            cancelDragEdgePaging()
+            return
+        }
+        if (viewPager.width <= 0 || viewPager.height <= 0) {
+            cancelDragEdgePaging()
+            return
+        }
+        val loc = IntArray(2)
+        viewPager.getLocationOnScreen(loc)
+        val left = loc[0].toFloat()
+        val top = loc[1].toFloat()
+        val right = left + viewPager.width
+        val bottom = top + viewPager.height
+        if (rawY < top || rawY > bottom) {
+            cancelDragEdgePaging()
+            return
+        }
+        val edgeWidthPx = dp(EDGE_PAGING_ZONE_DP).toFloat()
+        val direction = when {
+            rawX in left..(left + edgeWidthPx) && currentPageIndex > 0 -> -1
+            rawX in (right - edgeWidthPx)..right && currentPageIndex < totalPages - 1 -> 1
+            else -> 0
+        }
+        if (direction == 0) {
+            cancelDragEdgePaging()
+            return
+        }
+        if (direction == pendingEdgePageDirection && edgePageRunnable != null) {
+            return
+        }
+        cancelDragEdgePaging()
+        pendingEdgePageDirection = direction
+        val runnable = Runnable {
+            edgePageRunnable = null
+            pendingEdgePageDirection = 0
+            if (isToolsEditMode || visibility != VISIBLE) return@Runnable
+            val targetPage = (currentPageIndex + direction).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+            if (targetPage != currentPageIndex) {
+                clearReorderDropHighlight()
+                currentPageIndex = targetPage
+                viewPager.setCurrentItem(targetPage, true)
+                updatePageDotsColor()
+            }
+        }
+        edgePageRunnable = runnable
+        dragHandler.postDelayed(runnable, EDGE_PAGING_DELAY_MS)
+    }
+
+    fun cancelDragEdgePaging() {
+        edgePageRunnable?.let { dragHandler.removeCallbacks(it) }
+        edgePageRunnable = null
+        pendingEdgePageDirection = 0
     }
 
     fun refreshTools() {
@@ -540,6 +691,9 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         } else {
             editContainer.visibility = GONE
             normalContainer.visibility = VISIBLE
+            clearReorderDropHighlight()
+            normalModeCellsByPage.clear()
+            normalModeAddTileByPage.clear()
             pagesAdapter.notifyDataSetChanged()
             viewPager.setCurrentItem(currentPageIndex, false)
             rebuildPageDots()
@@ -1031,8 +1185,11 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         pageGrid: LinearLayout,
         pageTiles: List<DrawerTile>,
         cfg: RenderConfig,
+        pageIndex: Int,
     ) {
         pageGrid.removeAllViews()
+        val pageCells = ArrayList<Pair<Int, View>>(pageTiles.size)
+        var addTileView: View? = null
         val gridPad = dp(if (cfg.compact) 6 else 10)
         val gridBottomPad = dp(if (cfg.compact) 4 else 6)
         pageGrid.setPadding(gridPad, gridPad, gridPad, gridBottomPad)
@@ -1052,12 +1209,19 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
             for (col in 0 until UNIFIED_COLUMN_COUNT) {
                 if (index < pageTiles.size) {
                     val tile = pageTiles[index]
-                    row.addView(
-                        when (tile) {
-                            is DrawerTile.Tool -> buildToolCell(item = tile.item, cfg = cfg)
-                            DrawerTile.AddTile -> buildAddTileCell(cfg = cfg)
-                        },
-                    )
+                    val cell = when (tile) {
+                        is DrawerTile.Tool -> {
+                            val built = buildToolCell(item = tile.item, cfg = cfg)
+                            pageCells.add((pageIndex * TOOLS_PER_PAGE + index) to built)
+                            built
+                        }
+                        DrawerTile.AddTile -> {
+                            val built = buildAddTileCell(cfg = cfg)
+                            addTileView = built
+                            built
+                        }
+                    }
+                    row.addView(cell)
                     index++
                 } else {
                     val spacer = Space(context).apply {
@@ -1067,6 +1231,12 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                 }
             }
             pageGrid.addView(row)
+        }
+        normalModeCellsByPage[pageIndex] = pageCells
+        if (addTileView != null) {
+            normalModeAddTileByPage[pageIndex] = addTileView
+        } else {
+            normalModeAddTileByPage.remove(pageIndex)
         }
     }
 
@@ -1313,9 +1483,7 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                 onToolSelected?.invoke(item)
             }
             val toolbarKey = ToolbarDragSwapHelper.toolbarKeyForToolId(item.id)
-            if (toolbarKey != null) {
-                attachDrawerTileDragSupport(cell, toolbarKey, item)
-            }
+            attachDrawerTileDragSupport(cell, toolbarKey, item)
         }
         return cell
     }
@@ -1348,7 +1516,6 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
                     val pending = Runnable {
                         dragStarted = true
                         v.isPressed = false
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
                         runCatching {
                             AudioAndHapticFeedbackManager.getInstance()
                                 .performHapticFeedback(v, HapticEvent.KEY_LONG_PRESS)
@@ -1462,6 +1629,8 @@ class KeyboardOverflowPanelView @JvmOverloads constructor(
         private const val TOOLS_PER_PAGE = 8
         private const val DISABLED_ALPHA = 0.35f
         private const val DRAG_HOLD_TIMEOUT_MS = 350L
+        private const val EDGE_PAGING_ZONE_DP = 40
+        private const val EDGE_PAGING_DELAY_MS = 450L
         private const val REMOVE_BADGE_RED = 0xFFEF4444.toInt()
         const val ADD_TILE_TAG = "kb_overflow_add_tile"
         const val MIN_CONTRAST_RATIO = 4.5

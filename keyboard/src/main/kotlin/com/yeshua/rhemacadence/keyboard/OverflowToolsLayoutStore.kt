@@ -36,29 +36,33 @@ object OverflowToolsLayoutStore {
     fun resolve(
         context: Context,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
     ): ResolvedDrawerTools {
         val raw = prefs(context).getString(
             Settings.PREF_OVERFLOW_TOOLS_ORDER,
             Defaults.PREF_OVERFLOW_TOOLS_ORDER,
         )
-        return resolveFromSerialized(raw, allTools)
+        return resolveFromSerialized(raw, allTools, extraCatalogTools)
     }
 
     fun getActiveTools(
         context: Context,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
-    ): List<OverflowToolItem> = resolve(context, allTools).activeTools
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+    ): List<OverflowToolItem> = resolve(context, allTools, extraCatalogTools).activeTools
 
     fun getHiddenTools(
         context: Context,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
-    ): List<OverflowToolItem> = resolve(context, allTools).hiddenTools
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+    ): List<OverflowToolItem> = resolve(context, allTools, extraCatalogTools).hiddenTools
 
     fun resolveFromSerialized(
         serialized: String?,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
     ): ResolvedDrawerTools {
-        if (allTools.isEmpty()) {
+        if (allTools.isEmpty() && extraCatalogTools.isEmpty()) {
             return ResolvedDrawerTools(emptyList(), emptyList())
         }
         val trimmed = serialized?.trim().orEmpty()
@@ -66,7 +70,13 @@ object OverflowToolsLayoutStore {
             return ResolvedDrawerTools(activeTools = allTools, hiddenTools = emptyList())
         }
 
-        val byId = allTools.associateBy { it.id }
+        val byId = LinkedHashMap<String, OverflowToolItem>(allTools.size + extraCatalogTools.size)
+        for (tool in extraCatalogTools) {
+            byId[tool.id] = tool
+        }
+        for (tool in allTools) {
+            byId[tool.id] = tool
+        }
         val activeIds = LinkedHashSet<String>()
         val hiddenIds = LinkedHashSet<String>()
 
@@ -87,6 +97,7 @@ object OverflowToolsLayoutStore {
                 }
             }
             // Any newly registered default/extension tool not yet present in saved state stays active.
+            // Extra toolbar-origin catalog tools are NOT auto-added unless explicitly persisted.
             for (tool in allTools) {
                 if (tool.id !in activeIds && tool.id !in hiddenIds) {
                     activeIds.add(tool.id)
@@ -130,9 +141,10 @@ object OverflowToolsLayoutStore {
         context: Context,
         toolId: String,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
     ): Boolean {
         if (!isRemovable(toolId)) return false
-        val current = resolve(context, allTools)
+        val current = resolve(context, allTools, extraCatalogTools)
         if (current.activeTools.none { it.id == toolId }) return false
         val nextActive = current.activeTools.map { it.id }.filterNot { it == toolId }
         val nextHidden = (current.hiddenTools.map { it.id } + toolId).distinct()
@@ -144,11 +156,62 @@ object OverflowToolsLayoutStore {
         context: Context,
         toolId: String,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
     ): Boolean {
-        val current = resolve(context, allTools)
+        val current = resolve(context, allTools, extraCatalogTools)
         if (current.activeTools.any { it.id == toolId }) return false
-        if (allTools.none { it.id == toolId }) return false
+        val known = allTools.any { it.id == toolId } || extraCatalogTools.any { it.id == toolId }
+        if (!known) return false
         val nextActive = current.activeTools.map { it.id } + toolId
+        val nextHidden = current.hiddenTools.map { it.id }.filterNot { it == toolId }
+        save(context, nextActive, nextHidden)
+        return true
+    }
+
+    fun insertToolAt(
+        context: Context,
+        toolId: String,
+        targetIndex: Int = -1,
+        allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+    ): Boolean {
+        val known = allTools.any { it.id == toolId } || extraCatalogTools.any { it.id == toolId }
+        if (!known) return false
+        val current = resolve(context, allTools, extraCatalogTools)
+        val activeIds = current.activeTools.map { it.id }.toMutableList()
+        val hiddenIds = current.hiddenTools.map { it.id }.filterNot { it == toolId }
+        val existingIdx = activeIds.indexOf(toolId)
+        if (existingIdx >= 0) {
+            if (targetIndex >= 0) {
+                activeIds.removeAt(existingIdx)
+                val clamped = targetIndex.coerceIn(0, activeIds.size)
+                activeIds.add(clamped, toolId)
+            }
+        } else {
+            if (targetIndex in 0..activeIds.size) {
+                activeIds.add(targetIndex, toolId)
+            } else {
+                activeIds.add(toolId)
+            }
+        }
+        save(context, activeIds, hiddenIds)
+        return true
+    }
+
+    fun removeToolbarOriginTool(
+        context: Context,
+        toolId: String,
+        allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
+    ): Boolean {
+        val isToolbarOriginOnly = extraCatalogTools.any { it.id == toolId } &&
+            allTools.none { it.id == toolId }
+        if (!isToolbarOriginOnly) return false
+        val current = resolve(context, allTools, extraCatalogTools)
+        val inActive = current.activeTools.any { it.id == toolId }
+        val inHidden = current.hiddenTools.any { it.id == toolId }
+        if (!inActive && !inHidden) return false
+        val nextActive = current.activeTools.map { it.id }.filterNot { it == toolId }
         val nextHidden = current.hiddenTools.map { it.id }.filterNot { it == toolId }
         save(context, nextActive, nextHidden)
         return true
@@ -159,8 +222,9 @@ object OverflowToolsLayoutStore {
         fromIndex: Int,
         toIndex: Int,
         allTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getAllTools(),
+        extraCatalogTools: List<OverflowToolItem> = KeyboardOverflowToolsRegistry.getToolbarOriginTools(),
     ): Boolean {
-        val current = resolve(context, allTools)
+        val current = resolve(context, allTools, extraCatalogTools)
         val activeIds = current.activeTools.map { it.id }.toMutableList()
         if (fromIndex !in activeIds.indices || toIndex !in activeIds.indices || fromIndex == toIndex) {
             return false

@@ -283,7 +283,11 @@ class K24DTactileGlassAndModesTest {
         val ime = Robolectric.buildService(TestLatinIME::class.java).create().get()
         val manager = ClipboardHistoryManager(ime)
         manager.onCreate()
-        assertTrue("Screenshot ContentObserver should register onCreate", manager.isScreenshotObserverActive())
+        assertFalse("Screenshot ContentObserver must stay inactive by default (opt-in OFF)", manager.isScreenshotObserverActive())
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.READ_MEDIA_IMAGES)
+        KeyboardSettingsController.setScreenshotAutoCaptureEnabled(context, true)
+        manager.syncScreenshotObserverState()
+        assertTrue("Screenshot ContentObserver should register when opt-in is enabled with full access", manager.isScreenshotObserverActive())
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("text", "  Bubu  "))

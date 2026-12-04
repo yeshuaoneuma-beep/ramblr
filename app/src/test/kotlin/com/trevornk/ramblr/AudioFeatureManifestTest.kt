@@ -10,6 +10,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** #285: the manifest facts that the platform enforces at runtime on Android 14+. */
 @RunWith(RobolectricTestRunner::class)
@@ -41,11 +44,59 @@ class AudioFeatureManifestTest {
         assertTrue("android.permission.FOREGROUND_SERVICE" in requested)
     }
 
-    @Test fun `no storage or media read permissions were added`() {
+    @Test fun `only scoped opt-in screenshot image permissions are declared and no audio, video, or broad storage permissions exist`() {
         @Suppress("DEPRECATION")
         val requested = pm.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions!!.toSet()
-        val banned = listOf("READ_MEDIA_AUDIO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "READ_MEDIA_VIDEO", "READ_MEDIA_IMAGES")
+
+        val allowedMediaOrStorage = setOf(
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+            "android.permission.READ_EXTERNAL_STORAGE",
+        )
+        val banned = listOf(
+            "READ_MEDIA_AUDIO",
+            "READ_MEDIA_VIDEO",
+            "WRITE_EXTERNAL_STORAGE",
+            "MANAGE_EXTERNAL_STORAGE",
+            "ACCESS_MEDIA_LOCATION",
+            "QUERY_ALL_PACKAGES",
+        )
         banned.forEach { b -> assertFalse(b, requested.any { it.endsWith(b) }) }
+
+        val unexpectedMediaOrStorage = requested.filter { perm ->
+            (perm.contains("MEDIA") || perm.contains("STORAGE")) && perm !in allowedMediaOrStorage
+        }
+        assertTrue(
+            "Unexpected media/storage permissions declared: $unexpectedMediaOrStorage",
+            unexpectedMediaOrStorage.isEmpty(),
+        )
+
+        // Verify directly on keyboard/src/main/AndroidManifest.xml that ONLY the 3 scoped
+        // screenshot permissions exist and READ_EXTERNAL_STORAGE is capped at maxSdkVersion="32".
+        val repoRoot = generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "keyboard/src/main/AndroidManifest.xml").isFile }
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(File(repoRoot, "keyboard/src/main/AndroidManifest.xml"))
+        val perms = (0 until doc.getElementsByTagName("uses-permission").length)
+            .map { doc.getElementsByTagName("uses-permission").item(it) as Element }
+        val byName = perms.associateBy { it.getAttributeNS(androidNs, "name") }
+
+        assertTrue("READ_MEDIA_IMAGES must be declared", "android.permission.READ_MEDIA_IMAGES" in byName)
+        assertTrue(
+            "READ_MEDIA_VISUAL_USER_SELECTED must be declared",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" in byName,
+        )
+        val legacyRead = byName["android.permission.READ_EXTERNAL_STORAGE"]
+        assertNotNull("READ_EXTERNAL_STORAGE must be declared for API <= 32", legacyRead)
+        assertEquals(
+            "READ_EXTERNAL_STORAGE must be capped at maxSdkVersion=32",
+            "32",
+            legacyRead!!.getAttributeNS(androidNs, "maxSdkVersion"),
+        )
+        val kbMediaStorageNames = byName.keys.filter { it.contains("MEDIA") || it.contains("STORAGE") }.toSet()
+        assertEquals(allowedMediaOrStorage, kbMediaStorageNames)
     }
 
     @Test fun `share target resolves audio send and is the only new exported surface`() {

@@ -1,6 +1,8 @@
 package com.trevornk.ramblr
 
+import android.Manifest
 import android.app.Application
+import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -27,6 +29,7 @@ import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
+import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
@@ -731,7 +734,125 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 69 are wired`() {
+    fun `screenshot auto-capture defaults OFF, toggles in place with FULL_GRANTED, warns on PARTIAL_LIMITED with App Settings CTA, and handles DENIED without nag loops`() {
+        assertFalse(Defaults.PREF_SCREENSHOT_AUTO_CAPTURE)
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureActive(app))
+        assertFalse(KeyboardSettingsPolicy.shouldShowPartialScreenshotWarning(ScreenshotAccessState.DENIED))
+        assertFalse(KeyboardSettingsPolicy.shouldShowPartialScreenshotWarning(ScreenshotAccessState.FULL_GRANTED))
+        assertTrue(KeyboardSettingsPolicy.shouldShowPartialScreenshotWarning(ScreenshotAccessState.PARTIAL_LIMITED))
+
+        // 1) Default DENIED state: toggle OFF, no partial warning row, zero prompts on launch/resume
+        val deniedController = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
+        val deniedActivity = deniedController.get()
+        val deniedRoot = deniedActivity.window.decorView
+        val deniedToggle = deniedRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        )
+        assertNotNull(deniedToggle)
+        assertFalse(deniedToggle.isChecked)
+        assertEquals(null, deniedRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_PARTIAL_WARNING_ROW))
+        assertEquals(null, ShadowAlertDialog.getLatestAlertDialog())
+
+        // Resume with DENIED must NOT nag
+        deniedController.pause().resume()
+        assertEquals(null, ShadowAlertDialog.getLatestAlertDialog())
+
+        // Tapping toggle while DENIED keeps pref false & toggle OFF and launches runtime permission request
+        val deniedRow = deniedRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_ROW)
+        deniedRow.performClick()
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertFalse(deniedToggle.isChecked)
+        val permIntent = shadowOf(deniedActivity).nextStartedActivity
+        assertNotNull("Tapping toggle under DENIED must launch runtime permissions", permIntent)
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", permIntent.action)
+        deniedActivity.handleScreenshotPermissionResult()
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureActive(app))
+
+        // 2) Android 14+ PARTIAL_LIMITED (READ_MEDIA_VISUAL_USER_SELECTED only): warning row + App Settings primary CTA
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val partialController = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
+        val partialActivity = partialController.get()
+        val partialRoot = partialActivity.window.decorView
+        val partialToggle = partialRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        )
+        val partialWarningRow = partialRoot.findViewWithTag<View>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_PARTIAL_WARNING_ROW,
+        )
+        assertNotNull("PARTIAL_LIMITED must show inline partial warning row", partialWarningRow)
+        assertFalse("PARTIAL_LIMITED must keep toggle OFF", partialToggle.isChecked)
+
+        partialRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_ROW).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertFalse(partialToggle.isChecked)
+
+        val partialDialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertNotNull("Tapping toggle under PARTIAL_LIMITED must show managed dialog", partialDialog)
+        assertTrue(partialDialog.isShowing)
+        assertEquals(
+            "Open App Settings",
+            partialDialog.getButton(DialogInterface.BUTTON_POSITIVE).text.toString(),
+        )
+        val dialogBody = partialDialog.window?.decorView?.allViews()
+            ?.filterIsInstance<TextView>()
+            ?.joinToString("\n") { it.text.toString() }
+            .orEmpty()
+        assertTrue(dialogBody.contains("Photos and videos"))
+
+        // Tapping primary CTA ("Open App Settings") launches ACTION_APPLICATION_DETAILS_SETTINGS
+        partialDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val settingsIntent = shadowOf(partialActivity).nextStartedActivity
+        assertNotNull(settingsIntent)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, settingsIntent.action)
+
+        // Returning from App Settings after granting FULL access auto-enables opt-in pref on onResume()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        partialController.pause().resume()
+        assertTrue(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertTrue(KeyboardSettingsController.isScreenshotAutoCaptureActive(app))
+        val afterResumeRoot = partialActivity.window.decorView
+        assertEquals(
+            "Partial warning row must disappear once FULL_GRANTED",
+            null,
+            afterResumeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_PARTIAL_WARNING_ROW),
+        )
+        val fullToggle = afterResumeRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        )
+        assertTrue(fullToggle.isChecked)
+
+        // 3) FULL_GRANTED toggle OFF / ON works cleanly in place without re-rendering
+        val rendersBefore = partialActivity.renderCount
+        val fullRow = afterResumeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_ROW)
+        fullRow.performClick()
+        assertEquals(rendersBefore, partialActivity.renderCount)
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertFalse(fullToggle.isChecked)
+
+        fullRow.performClick()
+        assertEquals(rendersBefore, partialActivity.renderCount)
+        assertTrue(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
+        assertTrue(fullToggle.isChecked)
+
+        // Revoking permission externally reflects OFF gracefully on onResume() with zero prompts
+        shadowOf(app).denyPermissions(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+        partialController.pause().resume()
+        assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureActive(app))
+        val revokedToggle = partialActivity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        )
+        assertFalse(revokedToggle.isChecked)
+    }
+
+    @Test
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 70 are wired`() {
         assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
@@ -765,6 +886,6 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(69L, pkgInfo.longVersionCode)
+        assertEquals(70L, pkgInfo.longVersionCode)
     }
 }

@@ -2,10 +2,12 @@ package com.trevornk.ramblr
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -17,6 +19,8 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.yeshua.rhemacadence.keyboard.AutoCorrectConfidenceTier
 import com.yeshua.rhemacadence.keyboard.CustomThemeColors
@@ -33,6 +37,8 @@ import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
+import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
+import com.yeshua.rhemacadence.keyboard.ScreenshotPermissionHelper
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
 import helium314.keyboard.latin.utils.MAX_TOOLBAR_ICONS
@@ -73,11 +79,19 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
     private var hasRenderedCurrentPage: Boolean = false
     private var skipNextOnResumeRefresh: Boolean = false
     private var pendingRootScrollRestore: Boolean = false
+    private var hasRequestedScreenshotPermission: Boolean = false
+    private var pendingEnableScreenshotAfterSettings: Boolean = false
     private var activeDialog: AlertDialog? = null
     private var activeSheet: BottomSheetDialog? = null
     private var sizeTestStripView: View? = null
     private var sizeResizeInput: EditText? = null
     private var sizeStyleSelectorHandle: KeyboardSettingsPickers.StyleSelectorHandle? = null
+
+    private val screenshotPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        handleScreenshotPermissionResult()
+    }
 
     private val transparencyStylePrefListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -106,6 +120,10 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         currentPage = restored ?: Page.ROOT
         selectedThemeTab = savedInstanceState?.getInt(STATE_THEME_TAB, 0) ?: 0
         rootScrollY = savedInstanceState?.getInt(STATE_ROOT_SCROLL_Y, 0) ?: 0
+        hasRequestedScreenshotPermission =
+            savedInstanceState?.getBoolean(STATE_HAS_REQUESTED_SCREENSHOT_PERMISSION, false) ?: false
+        pendingEnableScreenshotAfterSettings =
+            savedInstanceState?.getBoolean(STATE_PENDING_ENABLE_SCREENSHOT_AFTER_SETTINGS, false) ?: false
         renderPage(currentPage, restoreRootScroll = (currentPage == Page.ROOT && rootScrollY > 0))
         skipNextOnResumeRefresh = true
     }
@@ -124,6 +142,13 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (pendingEnableScreenshotAfterSettings) {
+            pendingEnableScreenshotAfterSettings = false
+            if (ScreenshotPermissionHelper.hasFullAccess(this)) {
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, true)
+                toast("Auto-detect screenshots enabled")
+            }
+        }
         if (skipNextOnResumeRefresh) {
             skipNextOnResumeRefresh = false
             return
@@ -152,6 +177,8 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         outState.putString(STATE_PAGE, currentPage.name)
         outState.putInt(STATE_THEME_TAB, selectedThemeTab)
         outState.putInt(STATE_ROOT_SCROLL_Y, rootScrollY)
+        outState.putBoolean(STATE_HAS_REQUESTED_SCREENSHOT_PERMISSION, hasRequestedScreenshotPermission)
+        outState.putBoolean(STATE_PENDING_ENABLE_SCREENSHOT_AFTER_SETTINGS, pendingEnableScreenshotAfterSettings)
     }
 
     override fun onDestroy() {
@@ -418,18 +445,54 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
             )
         }
 
-        addFlatRows(
-            root,
-            listOf(
-                predictiveRow,
-                autoReplaceRow,
-                nextWordRow,
-                suggestEmojiRow,
-                shortcutsRow,
-                moreTypingRow,
-                clipboardRetentionRow,
-            ),
+        val screenshotAccessState = KeyboardSettingsController.getScreenshotAccessState(this)
+        val screenshotOptIn = KeyboardSettingsController.isScreenshotAutoCaptureEnabled(this)
+        val screenshotActive = KeyboardSettingsController.isScreenshotAutoCaptureActive(this)
+        lateinit var screenshotAutoCaptureRow: LinearLayout
+        lateinit var screenshotAutoCaptureToggle: OneUiComponents.CobaltRingToggleView
+        val builtScreenshotPair = KeyboardSettingsPickers.switchRow(
+            context = this,
+            title = "Auto-detect screenshots",
+            subtitle = KeyboardSettingsPolicy.screenshotAutoCaptureSubtitle(screenshotOptIn, screenshotAccessState),
+            checked = screenshotActive,
+            icon = R.drawable.ic_settings_shield,
+            switchTag = TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        ) { requestedEnabled ->
+            onScreenshotAutoCaptureToggled(
+                requestedEnabled = requestedEnabled,
+                row = screenshotAutoCaptureRow,
+                toggle = screenshotAutoCaptureToggle,
+            )
+        }
+        screenshotAutoCaptureRow = builtScreenshotPair.first.apply {
+            tag = TAG_SCREENSHOT_AUTO_CAPTURE_ROW
+        }
+        screenshotAutoCaptureToggle = builtScreenshotPair.second
+
+        val smartTypingRows = mutableListOf<View>(
+            predictiveRow,
+            autoReplaceRow,
+            nextWordRow,
+            suggestEmojiRow,
+            shortcutsRow,
+            moreTypingRow,
+            clipboardRetentionRow,
+            screenshotAutoCaptureRow,
         )
+        if (KeyboardSettingsPolicy.shouldShowPartialScreenshotWarning(screenshotAccessState)) {
+            val partialWarningRow = settingsRow(
+                title = "Limited photo access enabled",
+                subtitle = "Selected-photos access will not auto-detect future screenshots. Tap to allow all photos in App Settings.",
+                icon = R.drawable.ic_settings_notifications,
+            ) {
+                showScreenshotPartialAccessDialog()
+            }.apply {
+                tag = TAG_SCREENSHOT_PARTIAL_WARNING_ROW
+            }
+            smartTypingRows.add(partialWarningRow)
+        }
+
+        addFlatRows(root, smartTypingRows)
 
         // 3. Style and layout
         root.addView(sectionHeader("Style and layout"))
@@ -1629,10 +1692,125 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         return root
     }
 
+    private fun onScreenshotAutoCaptureToggled(
+        requestedEnabled: Boolean,
+        row: LinearLayout,
+        toggle: OneUiComponents.CobaltRingToggleView,
+    ) {
+        if (!requestedEnabled) {
+            KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, false)
+            val state = ScreenshotPermissionHelper.getAccessState(this)
+            row.findViewWithTag<TextView>("subtitle")?.text =
+                KeyboardSettingsPolicy.screenshotAutoCaptureSubtitle(false, state)
+            return
+        }
+
+        when (val state = ScreenshotPermissionHelper.getAccessState(this)) {
+            ScreenshotAccessState.FULL_GRANTED -> {
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, true)
+                toggle.isChecked = true
+                row.findViewWithTag<TextView>("subtitle")?.text =
+                    KeyboardSettingsPolicy.screenshotAutoCaptureSubtitle(true, state)
+            }
+            ScreenshotAccessState.PARTIAL_LIMITED -> {
+                toggle.isChecked = false
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, false)
+                row.findViewWithTag<TextView>("subtitle")?.text =
+                    KeyboardSettingsPolicy.screenshotAutoCaptureSubtitle(false, state)
+                showScreenshotPartialAccessDialog()
+            }
+            ScreenshotAccessState.DENIED -> {
+                toggle.isChecked = false
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, false)
+                val required = ScreenshotPermissionHelper.requiredRuntimePermissions()
+                val shouldShowRationale = required.any {
+                    ActivityCompat.shouldShowRequestPermissionRationale(this, it)
+                }
+                if (hasRequestedScreenshotPermission && !shouldShowRationale) {
+                    showScreenshotDeniedSettingsDialog()
+                } else {
+                    hasRequestedScreenshotPermission = true
+                    screenshotPermissionLauncher.launch(required)
+                }
+            }
+        }
+    }
+
+    internal fun handleScreenshotPermissionResult() {
+        when (ScreenshotPermissionHelper.getAccessState(this)) {
+            ScreenshotAccessState.FULL_GRANTED -> {
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, true)
+                toast("Auto-detect screenshots enabled")
+                refreshRootScreenPreservingScroll()
+            }
+            ScreenshotAccessState.PARTIAL_LIMITED -> {
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, false)
+                refreshRootScreenPreservingScroll()
+                showScreenshotPartialAccessDialog()
+            }
+            ScreenshotAccessState.DENIED -> {
+                hasRequestedScreenshotPermission = true
+                KeyboardSettingsController.setScreenshotAutoCaptureEnabled(this, false)
+                refreshRootScreenPreservingScroll()
+            }
+        }
+    }
+
+    private fun refreshRootScreenPreservingScroll() {
+        if (currentPage == Page.ROOT) {
+            captureRootScrollY()
+            renderPage(Page.ROOT, restoreRootScroll = true)
+        }
+    }
+
+    private fun showScreenshotPartialAccessDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Allow all photos for screenshots")
+            .setMessage(
+                "Android's limited photo access only exposes already-selected items and will not auto-detect future screenshots.\n\n" +
+                    "Open App Settings and choose Permissions \u2192 Photos and videos \u2192 Always allow all.",
+            )
+            .setPositiveButton("Open App Settings") { _, _ ->
+                openAppDetailsSettingsForScreenshot()
+            }
+            .setNeutralButton("Manage access") { _, _ ->
+                hasRequestedScreenshotPermission = true
+                screenshotPermissionLauncher.launch(ScreenshotPermissionHelper.requiredRuntimePermissions())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        showManagedDialog(dialog)
+    }
+
+    private fun showScreenshotDeniedSettingsDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Photos permission required")
+            .setMessage(
+                "To auto-detect new screenshots for 1-tap Paste, open App Settings and allow Photos and videos access.",
+            )
+            .setPositiveButton("Open App Settings") { _, _ ->
+                openAppDetailsSettingsForScreenshot()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        showManagedDialog(dialog)
+    }
+
+    private fun openAppDetailsSettingsForScreenshot() {
+        pendingEnableScreenshotAfterSettings = true
+        val intent = Intent(
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }
+    }
+
     companion object {
         private const val STATE_PAGE = "keyboard_settings_page"
         private const val STATE_THEME_TAB = "keyboard_settings_theme_tab"
         private const val STATE_ROOT_SCROLL_Y = "keyboard_settings_root_scroll_y"
+        private const val STATE_HAS_REQUESTED_SCREENSHOT_PERMISSION = "keyboard_settings_has_requested_screenshot_perm"
+        private const val STATE_PENDING_ENABLE_SCREENSHOT_AFTER_SETTINGS = "keyboard_settings_pending_enable_screenshot"
 
         const val TAG_ENGINE_STATUS_FOOTER = "keyboard_engine_status_footer"
         const val TAG_THEME_ROW = "keyboard_theme_row"
@@ -1640,6 +1818,9 @@ class KeyboardSettingsActivity : BaseSettingsActivity() {
         const val TAG_PREDICTIVE_TEXT_SWITCH = "keyboard_predictive_switch"
         const val TAG_AUTO_REPLACE_SWITCH = "keyboard_auto_replace_switch"
         const val TAG_BACKSPACE_REVERTS_SWITCH = "keyboard_backspace_reverts_switch"
+        const val TAG_SCREENSHOT_AUTO_CAPTURE_ROW = "keyboard_screenshot_auto_capture_row"
+        const val TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE = "keyboard_screenshot_auto_capture_toggle"
+        const val TAG_SCREENSHOT_PARTIAL_WARNING_ROW = "keyboard_screenshot_partial_warning_row"
         const val TAG_SHOW_RESIZE_KEYBOARD_BTN = "keyboard_show_resize_btn"
         const val TAG_SIZE_RESIZE_INPUT = "keyboard_size_resize_input"
         const val TAG_SIZE_TRANSPARENCY_STYLE_SELECTOR = "keyboard_size_transparency_style_selector"

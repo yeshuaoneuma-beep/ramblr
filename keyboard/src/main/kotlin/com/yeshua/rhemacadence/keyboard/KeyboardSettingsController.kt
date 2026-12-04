@@ -271,6 +271,23 @@ object KeyboardSettingsController {
         RhemaLatinIME.requestLiveReload()
     }
 
+    fun isScreenshotAutoCaptureEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_SCREENSHOT_AUTO_CAPTURE,
+            Defaults.PREF_SCREENSHOT_AUTO_CAPTURE,
+        )
+
+    fun setScreenshotAutoCaptureEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_SCREENSHOT_AUTO_CAPTURE, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getScreenshotAccessState(context: Context): ScreenshotAccessState =
+        ScreenshotPermissionHelper.getAccessState(context)
+
+    fun isScreenshotAutoCaptureActive(context: Context): Boolean =
+        isScreenshotAutoCaptureEnabled(context) && ScreenshotPermissionHelper.hasFullAccess(context)
+
     fun getClipboardRetentionMinutes(context: Context): Int {
         val raw = prefs(context).getInt(
             Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME,
@@ -350,7 +367,7 @@ object KeyboardSettingsController {
             .joinToString(Separators.ENTRY)
         prefs(context).edit { putString(Settings.PREF_TOOLBAR_KEYS, serialized) }
         val switcher = runCatching { KeyboardSwitcher.getInstance() }.getOrNull()
-        if (switcher?.isShowingOverflowToolsPanel() == true) {
+        if (switcher?.hasActiveSuggestionStrip() == true) {
             switcher.refreshToolbarKeysInPlace()
         } else {
             RhemaLatinIME.requestLiveReload()

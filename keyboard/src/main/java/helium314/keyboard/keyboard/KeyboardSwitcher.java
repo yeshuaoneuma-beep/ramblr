@@ -1051,6 +1051,10 @@ public final class KeyboardSwitcher {
         }
     }
 
+    public boolean hasActiveSuggestionStrip() {
+        return mSuggestionStripView != null;
+    }
+
     public void refreshToolbarKeysInPlace() {
         if (mSuggestionStripView != null) {
             mSuggestionStripView.refreshToolbarKeys();

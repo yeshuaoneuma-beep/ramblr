@@ -48,6 +48,7 @@ import com.yeshua.rhemacadence.keyboard.OneUiPaletteSpec
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
 import com.yeshua.rhemacadence.keyboard.PortraitKeyboardMode
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
+import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
 import helium314.keyboard.latin.R as KeyboardR
 import helium314.keyboard.latin.utils.ToolbarKey
 import java.util.Locale
@@ -219,6 +220,21 @@ object KeyboardSettingsPolicy {
         minutes == 10080 -> "7 days"
         else -> "$minutes minutes"
     }
+
+    fun screenshotAutoCaptureSubtitle(
+        optInEnabled: Boolean,
+        accessState: ScreenshotAccessState,
+    ): String = when {
+        optInEnabled && accessState == ScreenshotAccessState.FULL_GRANTED ->
+            "On \u00b7 Offers a 1-tap Paste chip for recent screenshots"
+        accessState == ScreenshotAccessState.PARTIAL_LIMITED ->
+            "Limited photo access \u00b7 Allow all photos in App Settings to detect new screenshots"
+        else ->
+            "Off \u00b7 Detect new screenshots for 1-tap Paste (optional)"
+    }
+
+    fun shouldShowPartialScreenshotWarning(accessState: ScreenshotAccessState): Boolean =
+        accessState == ScreenshotAccessState.PARTIAL_LIMITED
 
     fun portraitModeLabel(mode: PortraitKeyboardMode): String = when (mode) {
         PortraitKeyboardMode.STANDARD -> "Standard keyboard"
