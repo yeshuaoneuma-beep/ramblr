@@ -137,6 +137,7 @@ class ClipboardAdapter(
         private val selectCheckboxView: ImageView
         private val pinnedIconView: ImageView
         private val contentTextView: TextView
+        private val shortcutBadgeView: TextView
         private val contentImageView: ImageView
 
         init {
@@ -158,6 +159,10 @@ class ClipboardAdapter(
                 setTextColor(itemTextColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize)
                 maxLines = 3
+            }
+            shortcutBadgeView = view.findViewById<TextView>(R.id.kb_clipboard_shortcut_badge).apply {
+                typeface = itemTypeFace
+                visibility = View.GONE
             }
             contentImageView = view.findViewById<ImageView>(R.id.clipboard_entry_image_content).apply {
                 val cornerPx = 8f * view.resources.displayMetrics.density
@@ -195,6 +200,22 @@ class ClipboardAdapter(
             contentTextView.visibility = if (contentTextView.text.isNullOrEmpty()) View.GONE else View.VISIBLE
 
             val colors = Settings.getValues().mColors
+            val shortcutValue = historyEntry.shortcut
+            if (!shortcutValue.isNullOrBlank()) {
+                val accent = colors.get(ColorType.CLIPBOARD_PIN)
+                val density = itemView.resources.displayMetrics.density
+                shortcutBadgeView.visibility = View.VISIBLE
+                shortcutBadgeView.text = shortcutValue
+                shortcutBadgeView.setTextColor(accent)
+                shortcutBadgeView.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(ColorUtils.setAlphaComponent(accent, 34))
+                    setStroke((1f * density).roundToInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(accent, 110))
+                }
+            } else {
+                shortcutBadgeView.visibility = View.GONE
+            }
             colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
             contentTextView.setTextColor(itemTextColor)
             if (colors.needsAdaptiveContrastShadow()) {

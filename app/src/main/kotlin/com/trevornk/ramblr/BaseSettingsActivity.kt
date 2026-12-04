@@ -63,7 +63,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         // wrapped under an opaque status-bar spacer while the bottom stays edge-to-edge.
         val spacer = View(this).apply {
             tag = STATUS_BAR_SPACER_TAG
-            setBackgroundColor(attrColor(android.R.attr.colorBackground))
+            setBackgroundColor(ContextCompat.getColor(this@BaseSettingsActivity, R.color.oneui_canvas))
             layoutParams = LinearLayout.LayoutParams(LP_MATCH, 0)
         }
         view.layoutParams = LinearLayout.LayoutParams(LP_MATCH, 0, 1f)
@@ -78,6 +78,11 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         // Rows appear, disappear and move between sections at runtime (refresh() toggles
         // visibility), so "is this the last row of its list" is re-evaluated on every layout.
         view.viewTreeObserver.addOnGlobalLayoutListener { updateRowDividers(view) }
+    }
+
+    /** Mounts a root view directly without the legacy status-bar spacer wrapper. */
+    protected fun setRawContentView(view: View) {
+        super.setContentView(view)
     }
 
     /** Shows a row's divider only when the next visible sibling is another row: the last row of a
@@ -136,11 +141,11 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * Samsung One UI AMOLED hairline screen frame (Phase 3A.3): sticky top AppBar with back
-     * navigation, optional 24dp cobalt icon, optional trailing action, and 1px hairline divider,
-     * over a scrolling body on `@color/oneui_canvas`.
+     * Builds the Pure-OLED Monochrome minimalist screen frame: subtle dark charcoal top AppBar
+     * (`@color/oneui_topbar_surface`) with monochrome back/icon, optional trailing action, and a
+     * single 1px functional bottom hairline over a pure `@color/oneui_canvas` scrolling body.
      */
-    protected fun setOneUiScreenContent(
+    protected fun buildOneUiScreenView(
         title: String,
         showBack: Boolean = true,
         subtitle: String? = null,
@@ -149,8 +154,11 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         content: View,
         onBack: (() -> Unit)? = null,
         bottomBar: View? = null,
-    ) {
+        scrollBottomPaddingDp: Int = BOTTOM_SPACE_DP,
+    ): LinearLayout {
         val canvasColor = ContextCompat.getColor(this, R.color.oneui_canvas)
+        val topBarColor = ContextCompat.getColor(this, R.color.oneui_topbar_surface)
+        val iconTint = OneUiComponents.monochromeIconColor(this)
         val hairlineColor = withAlpha(attrColor(android.R.attr.textColorPrimary), 0x40)
 
         val root = LinearLayout(this).apply {
@@ -161,7 +169,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
 
         val appBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(canvasColor)
+            setBackgroundColor(topBarColor)
         }
         val barRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -175,7 +183,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
                 textSize = 22f
                 gravity = Gravity.CENTER
                 contentDescription = "Navigate up"
-                setTextColor(attrColor(android.R.attr.textColorPrimary))
+                setTextColor(iconTint)
                 layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
                     marginEnd = dp(4)
                 }
@@ -195,7 +203,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         if (icon != null) {
             barRow.addView(android.widget.ImageView(this).apply {
                 setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(attrColor(com.google.android.material.R.attr.colorPrimary))
+                imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
                 layoutParams = LinearLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP)).apply {
                     marginStart = if (showBack) dp(4) else dp(12)
                     marginEnd = dp(10)
@@ -254,8 +262,6 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
             root.addView(bottomBar)
         }
 
-        super.setContentView(root)
-
         val baseBottomBarLeft = bottomBar?.paddingLeft ?: 0
         val baseBottomBarTop = bottomBar?.paddingTop ?: 0
         val baseBottomBarRight = bottomBar?.paddingRight ?: 0
@@ -276,7 +282,7 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
             )
             appBar.setPadding(p.left, p.top, p.right, 0)
             if (bottomBar != null) {
-                scrollView.setPadding(p.left, dp(4), p.right, dp(16))
+                scrollView.setPadding(p.left, dp(4), p.right, dp(scrollBottomPaddingDp.coerceAtLeast(16)))
                 bottomBar.setPadding(
                     baseBottomBarLeft + p.left,
                     baseBottomBarTop,
@@ -284,12 +290,41 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
                     baseBottomBarBottom + maxOf(ime.bottom, bars.bottom),
                 )
             } else {
-                scrollView.setPadding(p.left, dp(4), p.right, p.bottom + dp(BOTTOM_SPACE_DP))
+                scrollView.setPadding(p.left, dp(4), p.right, p.bottom + dp(scrollBottomPaddingDp))
             }
             insets
         }
-        ViewCompat.requestApplyInsets(root)
         root.viewTreeObserver.addOnGlobalLayoutListener { updateRowDividers(root) }
+        return root
+    }
+
+    /**
+     * Samsung One UI AMOLED hairline screen frame (Phase 3A.3): sticky top AppBar with back
+     * navigation, optional 24dp monochrome icon, optional trailing action, and 1px hairline divider,
+     * over a scrolling body on `@color/oneui_canvas`.
+     */
+    protected fun setOneUiScreenContent(
+        title: String,
+        showBack: Boolean = true,
+        subtitle: String? = null,
+        @androidx.annotation.DrawableRes icon: Int? = null,
+        trailingAction: View? = null,
+        content: View,
+        onBack: (() -> Unit)? = null,
+        bottomBar: View? = null,
+    ) {
+        val root = buildOneUiScreenView(
+            title = title,
+            showBack = showBack,
+            subtitle = subtitle,
+            icon = icon,
+            trailingAction = trailingAction,
+            content = content,
+            onBack = onBack,
+            bottomBar = bottomBar,
+        )
+        super.setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 
     /** Crisp 1px hairline divider matching the Home screen inset-divider formula. */
@@ -396,15 +431,17 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
         if (icon != null) {
             row.addView(android.widget.ImageView(this).apply {
                 setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(attrColor(com.google.android.material.R.attr.colorPrimary))
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    OneUiComponents.monochromeIconColor(this@BaseSettingsActivity),
+                )
                 layoutParams = LinearLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP)).apply { marginEnd = dp(ICON_GAP_DP) }
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             })
         }
         row.addView(textContainer)
         if (widget != null) {
-            // Keep a gap so wrapped text never runs into the switch. With fine print under the
-            // subtitle the row gets tall, so the switch sits beside the title it belongs to
+            // Keep a gap so wrapped text never runs into the control. With fine print under the
+            // subtitle the row gets tall, so the control sits beside the title it belongs to
             // instead of floating in the middle of the paragraph.
             (textContainer.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(16)
             if (details != null) {
@@ -414,21 +451,8 @@ abstract class BaseSettingsActivity : AppCompatActivity() {
             row.addView(widget)
         }
 
-        // Hairline under every row so long lists don't read as one undivided block. Drawn as the
-        // foreground so it never replaces the ripple background above; inset on both sides to
-        // line up with the row's text and right padding, so it never runs to the screen edges.
-        // One physical pixel at a stronger alpha reads as a crisp line instead of a grey band.
-        // updateRowDividers() hides it on the last row of each list.
-        val divider = LayerDrawable(arrayOf(ColorDrawable(withAlpha(attrColor(android.R.attr.textColorPrimary), 0x40)))).apply {
-            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
-            setLayerHeight(0, 1)
-            // Starts under the text, past the icon when there is one (Material inset-divider style).
-            setLayerInsetStart(0, dp(24) + dp(INDENT_STEP_DP) * indent + if (icon != null) dp(ICON_DP + ICON_GAP_DP) else 0)
-            setLayerInsetEnd(0, dp(24))
-        }
-        row.foreground = divider
-        row.setTag(R.id.settings_row_divider, divider)
-
+        // Borderless Pure-OLED minimalist row rhythm: decorative inter-row dividers are omitted
+        // so rows breathe cleanly on `#000000` with structural hairlines placed only at true boundaries.
         return row
     }
 

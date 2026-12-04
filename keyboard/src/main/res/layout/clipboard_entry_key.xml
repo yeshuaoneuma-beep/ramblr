@@ -52,6 +52,17 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="3" />
+        <TextView
+            android:id="@+id/kb_clipboard_shortcut_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="1dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="11sp"
+            android:visibility="gone" />
     </LinearLayout>
 
 </LinearLayout>

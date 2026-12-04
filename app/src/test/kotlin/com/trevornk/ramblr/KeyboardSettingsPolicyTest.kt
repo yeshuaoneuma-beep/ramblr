@@ -7,9 +7,12 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings as AndroidSettings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CompoundButton
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.SeekBar
@@ -28,9 +31,11 @@ import com.yeshua.rhemacadence.keyboard.KeyboardTransparencyStyle
 import com.yeshua.rhemacadence.keyboard.MainDictStatus
 import com.yeshua.rhemacadence.keyboard.OneUiKeyCapStyle
 import com.yeshua.rhemacadence.keyboard.OneUiThemeMode
+import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridge
 import com.yeshua.rhemacadence.keyboard.RhemaKeyboardBridgeRegistry
 import com.yeshua.rhemacadence.keyboard.RhemaLatinIME
 import com.yeshua.rhemacadence.keyboard.ScreenshotAccessState
+import helium314.keyboard.latin.database.ClipboardDao
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.DeviceProtectedUtils
@@ -39,6 +44,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,6 +55,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -66,6 +73,15 @@ class KeyboardSettingsPolicyTest {
             WorkManager.initialize(app, Configuration.Builder().build())
         }
         DeviceProtectedUtils.getSharedPreferences(app).edit().clear().commit()
+        AndroidSettings.Global.putFloat(
+            app.contentResolver,
+            AndroidSettings.Global.ANIMATOR_DURATION_SCALE,
+            0f,
+        )
+        ClipboardDao.getInstance(app)?.let { dao ->
+            dao.clear()
+            dao.awaitPendingIoForTest()
+        }
         RhemaLatinIME.clearPendingResizeMode()
         RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
         RhemaLatinIME.setSizePreviewLiftListener(null)
@@ -77,6 +93,10 @@ class KeyboardSettingsPolicyTest {
         BaseSettingsActivity.cancelPendingForegroundClear()
         WhisperAccessibilityService.setMainActivityForeground(false)
         DeviceProtectedUtils.getSharedPreferences(app).edit().clear().commit()
+        ClipboardDao.getInstance(app)?.let { dao ->
+            dao.clear()
+            dao.awaitPendingIoForTest()
+        }
         RhemaLatinIME.clearPendingResizeMode()
         RhemaLatinIME.clearSizePreviewLift(notifyListener = false)
         RhemaLatinIME.setSizePreviewLiftListener(null)
@@ -121,38 +141,37 @@ class KeyboardSettingsPolicyTest {
         KeyboardSettingsController.setThemeMode(app, OneUiThemeMode.LIGHT)
         controller.pause().resume()
 
-        val root = activity.window.decorView
-        val themeRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_ROW)
-        val hcSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_HIGH_CONTRAST_SWITCH)
+        // Navigate into Themes -> High Contrast filter
+        activity.window.decorView.findClickableRow("Themes").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        activity.window.decorView.findViewWithTag<View>(
+            KeyboardSettingsActivity.TAG_THEME_FILTER_PREFIX + KeyboardSettingsPolicy.ThemeGalleryFilter.HIGH_CONTRAST.key,
+        ).performClick()
 
-        assertTrue(themeRow.isEnabled)
-        assertEquals("Titanium Light", themeRow.findViewWithTag<TextView>("subtitle").text.toString())
-
-        hcSwitch.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertTrue(KeyboardSettingsController.isHighContrastEnabled(app))
-        assertFalse(themeRow.isEnabled)
-        assertEquals(
-            "Turn off High contrast keyboard to select a theme.",
-            themeRow.findViewWithTag<TextView>("subtitle").text.toString(),
+        val hcSwitch = activity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_HIGH_CONTRAST_SWITCH,
         )
+        assertNotNull(hcSwitch)
+        assertFalse(hcSwitch.isChecked)
 
-        themeRow.performClick()
-        assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
-
-        hcSwitch.performClick()
+        // Turning ON High contrast preserves underlying OneUiThemeMode.LIGHT
+        (hcSwitch.parent as View).performClick()
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(KeyboardSettingsController.isHighContrastEnabled(app))
+        assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(app))
 
+        // Turning OFF High contrast restores Titanium Light intact
+        (hcSwitch.parent as View).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         assertFalse(KeyboardSettingsController.isHighContrastEnabled(app))
-        assertTrue(themeRow.isEnabled)
-        assertEquals("Titanium Light", themeRow.findViewWithTag<TextView>("subtitle").text.toString())
         assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(app))
     }
 
     @Test
     fun `auto replace toggles independently of predictive text without altering PREF_MORE_AUTO_CORRECTION`() {
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Typing").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.TYPING, activity.currentPage)
         val root = activity.window.decorView
         val predictiveSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_PREDICTIVE_TEXT_SWITCH)
         val autoReplaceSwitch = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(KeyboardSettingsActivity.TAG_AUTO_REPLACE_SWITCH)
@@ -187,6 +206,7 @@ class KeyboardSettingsPolicyTest {
     @Test
     fun `more typing options exposes K24A confidence tiers and backspace reverts autocorrect`() {
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Typing").performClick()
         activity.window.decorView.findClickableRow("More typing options").performClick()
         assertEquals(KeyboardSettingsActivity.Page.MORE_TYPING_OPTIONS, activity.currentPage)
 
@@ -283,6 +303,7 @@ class KeyboardSettingsPolicyTest {
     fun `size and transparency renders 3-way style selector, TEST strip, Show keyboard pill, zero locking Activate toggle, and zero SeekBars`() {
         val controller = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
         val activity = controller.get()
+        activity.window.decorView.findClickableRow("Layout & keys").performClick()
         activity.window.decorView.findClickableRow("Size and transparency").performClick()
         assertEquals(KeyboardSettingsActivity.Page.SIZE_AND_TRANSPARENCY, activity.currentPage)
 
@@ -369,21 +390,24 @@ class KeyboardSettingsPolicyTest {
         RhemaLatinIME.clearPendingResizeMode()
 
         activity.navigateBack()
+        assertEquals(KeyboardSettingsActivity.Page.LAYOUT_AND_KEYS, activity.currentPage)
+        activity.navigateBack()
         assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
     }
 
     @Test
-    fun `high contrast tile tap and font size reset update in place and mount sticky test bar`() {
+    fun `high contrast tile tap, emoji size, and font size reset update in place with global Try FAB`() {
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
 
-        // High contrast: sticky test bar mounted & tapping a tile does NOT rebuild page
-        activity.window.decorView.findClickableRow("High contrast keyboard").performClick()
-        assertEquals(KeyboardSettingsActivity.Page.HIGH_CONTRAST, activity.currentPage)
-        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_STICKY_TEST_BAR))
+        // High contrast in Themes gallery: Try FAB mounted & tapping an HC card updates in-place
+        activity.window.decorView.findClickableRow("Themes").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_TRY_FAB))
         val hcRendersBefore = activity.renderCount
-        val whiteOnBlueTile = activity.window.decorView.allViews().first { v ->
-            v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "White on blue" }
-        }
+        val whiteOnBlueTile = activity.window.decorView.findViewWithTag<View>(
+            "hc_tile_${HighContrastPalette.WHITE_ON_BLUE.key}",
+        )
+        assertNotNull(whiteOnBlueTile)
         whiteOnBlueTile.performClick()
         assertEquals("High Contrast tile selection must update in-place", hcRendersBefore, activity.renderCount)
         assertEquals(HighContrastPalette.WHITE_ON_BLUE, KeyboardSettingsController.getHighContrastPalette(app))
@@ -392,20 +416,17 @@ class KeyboardSettingsPolicyTest {
         activity.navigateBack()
         KeyboardSettingsController.setHighContrastEnabled(app, false)
 
-        // Font size: root subtitle shows active Emoji size, sticky test bar mounted, 4-pill Emoji size
-        // updates in-place without calling renderPage(), and inline Reset resets both Font size & Emoji size.
-        KeyboardSettingsController.setFontSizeScale(app, 1.25f)
+        // Emoji page: 4-pill Emoji size updates in-place without calling renderPage(), and inline Reset resets Emoji size.
         KeyboardSettingsController.setEmojiSizeTier(app, EmojiSizeTier.DEFAULT)
-        val fontSizeRootRow = activity.window.decorView.findClickableRow("Font size")
+        val emojiRootRow = activity.window.decorView.findClickableRow("Emoji")
         assertTrue(
-            "Font size root subtitle must display active Emoji size",
-            fontSizeRootRow.findViewWithTag<TextView>("subtitle").text.toString().contains("Emoji: Default"),
+            "Emoji root subtitle must display active Emoji size",
+            emojiRootRow.findViewWithTag<TextView>("subtitle").text.toString().contains("Size: Default"),
         )
-        fontSizeRootRow.performClick()
-        assertEquals(KeyboardSettingsActivity.Page.FONT_SIZE, activity.currentPage)
-        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_STICKY_TEST_BAR))
+        emojiRootRow.performClick()
+        assertEquals(KeyboardSettingsActivity.Page.EMOJI, activity.currentPage)
         assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_SELECTOR))
-        val fontRendersBefore = activity.renderCount
+        val emojiRendersBefore = activity.renderCount
 
         val smallPill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_SMALL)
         val defaultPill = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_DEFAULT)
@@ -418,36 +439,44 @@ class KeyboardSettingsPolicyTest {
         assertTrue(defaultPill.isSelected)
 
         xlPill.performClick()
-        assertEquals("Emoji size pill selection must update in-place without closing test keyboard", fontRendersBefore, activity.renderCount)
+        assertEquals("Emoji size pill selection must update in-place", emojiRendersBefore, activity.renderCount)
         assertEquals(EmojiSizeTier.XL, KeyboardSettingsController.getEmojiSizeTier(app))
         assertTrue(xlPill.isSelected)
         assertFalse(defaultPill.isSelected)
 
         smallPill.performClick()
-        assertEquals(fontRendersBefore, activity.renderCount)
+        assertEquals(emojiRendersBefore, activity.renderCount)
         assertEquals(EmojiSizeTier.SMALL, KeyboardSettingsController.getEmojiSizeTier(app))
         assertTrue(smallPill.isSelected)
 
         largePill.performClick()
-        assertEquals(fontRendersBefore, activity.renderCount)
+        assertEquals(emojiRendersBefore, activity.renderCount)
         assertEquals(EmojiSizeTier.LARGE, KeyboardSettingsController.getEmojiSizeTier(app))
         assertTrue(largePill.isSelected)
 
-        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_FONT_SIZE_RESET_BTN).performClick()
-        assertEquals("Font size Reset must update in-place", fontRendersBefore, activity.renderCount)
-        assertEquals(1.0f, KeyboardSettingsController.getFontSizeScale(app), 0.001f)
+        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_EMOJI_SIZE_RESET_BTN).performClick()
+        assertEquals("Emoji size Reset must update in-place", emojiRendersBefore, activity.renderCount)
         assertEquals(EmojiSizeTier.DEFAULT, KeyboardSettingsController.getEmojiSizeTier(app))
         assertTrue(defaultPill.isSelected)
         assertFalse(largePill.isSelected)
 
-        // Confirm returning to ROOT reflects updated Emoji size in subtitle
         xlPill.performClick()
         activity.navigateBack()
         assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
         assertTrue(
-            activity.window.decorView.findClickableRow("Font size")
-                .findViewWithTag<TextView>("subtitle").text.toString().contains("Emoji: XL"),
+            activity.window.decorView.findClickableRow("Emoji")
+                .findViewWithTag<TextView>("subtitle").text.toString().contains("Size: XL"),
         )
+
+        // Font size page under Layout & keys: inline Reset updates in-place
+        KeyboardSettingsController.setFontSizeScale(app, 1.25f)
+        activity.window.decorView.findClickableRow("Layout & keys").performClick()
+        activity.window.decorView.findClickableRow("Font size").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.FONT_SIZE, activity.currentPage)
+        val fontRendersBefore = activity.renderCount
+        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_FONT_SIZE_RESET_BTN).performClick()
+        assertEquals("Font size Reset must update in-place", fontRendersBefore, activity.renderCount)
+        assertEquals(1.0f, KeyboardSettingsController.getFontSizeScale(app), 0.001f)
     }
 
     @Test
@@ -459,8 +488,8 @@ class KeyboardSettingsPolicyTest {
         scrollView.scrollTo(0, 640)
         assertEquals(640, scrollView.scrollY)
 
-        activity.window.decorView.findClickableRow("Layout").performClick()
-        assertEquals(KeyboardSettingsActivity.Page.LAYOUT, activity.currentPage)
+        activity.window.decorView.findClickableRow("Layout & keys").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.LAYOUT_AND_KEYS, activity.currentPage)
         assertEquals(640, activity.rootScrollY)
 
         activity.navigateBack()
@@ -520,12 +549,14 @@ class KeyboardSettingsPolicyTest {
         assertTrue(ColorUtils.calculateContrast(balancedLight.label, balancedLight.keyFill) >= 7.0)
         assertTrue(ColorUtils.calculateContrast(balancedLight.label, balancedLight.functionalKey) >= 4.5)
 
-        // End-to-end Theme page: sticky bar + auto-activate CUSTOM on Auto-balance & Key Style & Transparency
+        // End-to-end Theme Studio page: navigate Themes -> Create -> Page.THEME_STUDIO
         KeyboardSettingsController.setThemeMode(app, OneUiThemeMode.SOLID_DARK)
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
-        activity.window.decorView.findClickableRow("Theme").performClick()
+        activity.window.decorView.findClickableRow("Themes").performClick()
         assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
-        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_STICKY_TEST_BAR))
+        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_CREATE_BTN).performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME_STUDIO, activity.currentPage)
+        assertNotNull(activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_TRY_FAB))
 
         // Auto-balance contrast renders CobaltRingToggleView, toggles ON/OFF, and auto-activates CUSTOM when turned ON
         val autoBalanceRow = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_AUTO_BALANCE_CONTRAST)
@@ -547,7 +578,6 @@ class KeyboardSettingsPolicyTest {
         )
         assertTrue(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
         assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
-        assertTrue(activity.window.decorView.findViewWithTag<View>("theme_tile_custom").isSelected)
 
         // Switching tabs & re-rendering editor preserves Auto-balance toggle checked visual state
         activity.window.decorView.findClickableWithText("Key Style").performClick()
@@ -562,9 +592,8 @@ class KeyboardSettingsPolicyTest {
         assertEquals(0.0f, autoBalanceToggle.renderedCoreProgress, 0.001f)
         assertFalse(KeyboardSettingsController.isAutoBalanceContrastEnabled(app))
 
-        // Switch back to Titanium Light, then switch to Key Style tab and pick Glass -> auto-activates CUSTOM
-        activity.window.decorView.findViewWithTag<View>("theme_tile_light").performClick()
-        assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(app))
+        // Pick Glass in Key Style tab -> auto-activates CUSTOM
+        KeyboardSettingsController.setThemeMode(app, OneUiThemeMode.LIGHT)
         activity.window.decorView.findClickableWithText("Key Style").performClick()
         val glassChip = activity.window.decorView.allViews().first { v ->
             v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Glass" }
@@ -572,16 +601,13 @@ class KeyboardSettingsPolicyTest {
         glassChip.performClick()
         assertEquals(OneUiKeyCapStyle.GLASS, KeyboardSettingsController.getKeyCapStyle(app))
         assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
-        assertTrue(activity.window.decorView.findViewWithTag<View>("theme_tile_custom").isSelected)
 
-        // Switch back to Cadence Obsidian, then adjust Key fill transparency slider -> auto-activates CUSTOM
-        activity.window.decorView.findViewWithTag<View>("theme_tile_dark").performClick()
-        assertEquals(OneUiThemeMode.DARK, KeyboardSettingsController.getThemeMode(app))
+        // Adjust Key fill transparency slider -> auto-activates CUSTOM
+        KeyboardSettingsController.setThemeMode(app, OneUiThemeMode.DARK)
         val minusBtn = activity.window.decorView.findClickableWithText("\u2212")
         minusBtn.performClick()
         assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
         assertTrue(KeyboardSettingsController.getKeyFillAlphaPercent(app) < 100)
-        assertTrue(activity.window.decorView.findViewWithTag<View>("theme_tile_custom").isSelected)
     }
 
     @Test
@@ -680,29 +706,19 @@ class KeyboardSettingsPolicyTest {
             it is RadioButton || it is RadioGroup || it is CompoundButton
         }.toList()
         assertTrue(rootForbidden.isEmpty())
-        assertTrue(
-            "Root settings page must use CobaltRingToggleView",
-            activity.window.decorView.allViews().any { it is OneUiComponents.CobaltRingToggleView },
-        )
 
-        listOf(
-            "More typing options",
-            "Theme",
-            "Mode",
-            "Size and transparency",
-            "Layout",
-            "Font size",
-            "High contrast keyboard",
-            "Keyboard toolbar",
-            "Keyboard swipe controls",
-            "Reset to default settings",
-        ).forEach { title ->
-            activity.window.decorView.findClickableRow(title).performClick()
+        KeyboardSettingsActivity.Page.entries.forEach { page ->
+            activity.navigateTo(page)
             val subForbidden = activity.window.decorView.allViews().filter {
                 it is RadioButton || it is RadioGroup || it is CompoundButton
             }.toList()
-            assertTrue("Sub-page '$title' must have zero RadioButton/RadioGroup/CompoundButton", subForbidden.isEmpty())
-            activity.navigateBack()
+            assertTrue("Page '$page' must have zero RadioButton/RadioGroup/CompoundButton", subForbidden.isEmpty())
+            if (page == KeyboardSettingsActivity.Page.TYPING || page == KeyboardSettingsActivity.Page.CLIPBOARD) {
+                assertTrue(
+                    "Page '$page' must use CobaltRingToggleView",
+                    activity.window.decorView.allViews().any { it is OneUiComponents.CobaltRingToggleView },
+                )
+            }
         }
     }
 
@@ -724,6 +740,8 @@ class KeyboardSettingsPolicyTest {
         assertEquals("7 days", KeyboardSettingsPolicy.clipboardRetentionLabel(10080))
 
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Clipboard").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.CLIPBOARD, activity.currentPage)
         val retentionRow = activity.window.decorView.findClickableRow("Clipboard retention")
         assertEquals("Keep until cleared", retentionRow.findViewWithTag<TextView>("subtitle").text.toString())
 
@@ -759,6 +777,7 @@ class KeyboardSettingsPolicyTest {
         // 1) Default DENIED state: toggle OFF, no partial warning row, zero prompts on launch/resume
         val deniedController = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
         val deniedActivity = deniedController.get()
+        deniedActivity.window.decorView.findClickableRow("Clipboard").performClick()
         val deniedRoot = deniedActivity.window.decorView
         val deniedToggle = deniedRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
             KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
@@ -773,10 +792,13 @@ class KeyboardSettingsPolicyTest {
         assertEquals(null, ShadowAlertDialog.getLatestAlertDialog())
 
         // Tapping toggle while DENIED keeps pref false & toggle OFF and launches runtime permission request
-        val deniedRow = deniedRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_ROW)
+        val deniedRow = deniedActivity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_ROW)
         deniedRow.performClick()
         assertFalse(KeyboardSettingsController.isScreenshotAutoCaptureEnabled(app))
-        assertFalse(deniedToggle.isChecked)
+        val deniedToggleAfter = deniedActivity.window.decorView.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
+        )
+        assertFalse(deniedToggleAfter.isChecked)
         val permIntent = shadowOf(deniedActivity).nextStartedActivity
         assertNotNull("Tapping toggle under DENIED must launch runtime permissions", permIntent)
         assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", permIntent.action)
@@ -788,6 +810,7 @@ class KeyboardSettingsPolicyTest {
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
         val partialController = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup()
         val partialActivity = partialController.get()
+        partialActivity.window.decorView.findClickableRow("Clipboard").performClick()
         val partialRoot = partialActivity.window.decorView
         val partialToggle = partialRoot.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
             KeyboardSettingsActivity.TAG_SCREENSHOT_AUTO_CAPTURE_TOGGLE,
@@ -866,7 +889,7 @@ class KeyboardSettingsPolicyTest {
     }
 
     @Test
-    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 71 are wired`() {
+    fun `entry points, adjustResize manifest config, back navigation, AI Polish toolbar label, and versionCode 72 are wired`() {
         assertEquals("AI Polish", KeyboardSettingsPolicy.toolbarKeyLabel(ToolbarKey.AI_POLISH))
         assertTrue(ToolbarKey.AI_POLISH in KeyboardSettingsController.getAvailableToolbarKeys())
 
@@ -876,8 +899,11 @@ class KeyboardSettingsPolicyTest {
         assertEquals(KeyboardSettingsActivity::class.java.name, startedFromMain.component?.className)
 
         val settingsActivity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        settingsActivity.window.decorView.findClickableRow("Layout & keys").performClick()
         settingsActivity.window.decorView.findClickableRow("Mode").performClick()
         assertEquals(KeyboardSettingsActivity.Page.MODE, settingsActivity.currentPage)
+        settingsActivity.onBackPressedDispatcher.onBackPressed()
+        assertEquals(KeyboardSettingsActivity.Page.LAYOUT_AND_KEYS, settingsActivity.currentPage)
         settingsActivity.onBackPressedDispatcher.onBackPressed()
         assertEquals(KeyboardSettingsActivity.Page.ROOT, settingsActivity.currentPage)
         assertFalse(settingsActivity.isFinishing)
@@ -900,7 +926,7 @@ class KeyboardSettingsPolicyTest {
 
         @Suppress("DEPRECATION")
         val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals(71L, pkgInfo.longVersionCode)
+        assertEquals(72L, pkgInfo.longVersionCode)
     }
 
     @Test
@@ -908,8 +934,9 @@ class KeyboardSettingsPolicyTest {
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
         val root = activity.window.decorView
 
-        // 1) 4-level Key-press vibration picker
-        val vibRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VIBRATION_LEVEL_ROW)
+        // 1) 4-level Key-press vibration picker inside Sound & vibration
+        root.findClickableRow("Sound & vibration").performClick()
+        val vibRow = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VIBRATION_LEVEL_ROW)
         assertNotNull(vibRow)
         assertEquals("Off", vibRow.findViewWithTag<TextView>("subtitle").text.toString())
         vibRow.performClick()
@@ -926,9 +953,10 @@ class KeyboardSettingsPolicyTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(KeyVibrationLevel.STRONG, KeyboardSettingsController.getKeyVibrationLevel(app))
         assertEquals("Strong", vibRow.findViewWithTag<TextView>("subtitle").text.toString())
+        activity.navigateBack()
 
         // 2) Voice & AI engines cross-link -> MainActivity with CLEAR_TOP | SINGLE_TOP
-        val voiceAiRow = root.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VOICE_AI_ENGINES_ROW)
+        val voiceAiRow = activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_VOICE_AI_ENGINES_ROW)
         assertNotNull(voiceAiRow)
         voiceAiRow.performClick()
         val mainIntent = shadowOf(activity).nextStartedActivity
@@ -937,16 +965,17 @@ class KeyboardSettingsPolicyTest {
         assertTrue((mainIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
         assertTrue((mainIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
 
-        // 3) Theme page: preview toolbar spacer + 4 saved slots + Key-press accent glow under Key Style
-        root.findClickableRow("Theme").performClick()
-        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        // 3) Theme Studio page: preview toolbar spacer + 4 saved slots + Key-press accent glow under Key Style
+        activity.window.decorView.findClickableRow("Themes").performClick()
+        activity.window.decorView.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_CREATE_BTN).performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME_STUDIO, activity.currentPage)
         val themeRoot = activity.window.decorView
 
         val spacer = themeRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_PREVIEW_TOOLBAR_SPACER)
         assertNotNull("Theme preview toolbar must include flexible spacer aligning icons right", spacer)
         assertEquals(1f, (spacer.layoutParams as android.widget.LinearLayout.LayoutParams).weight, 0.001f)
 
-        // Save Emerald Slate preset into Slot 1, then Midnight Cobalt into Slot 2, then load Slot 1 back
+        // Save Emerald Slate preset into Slot 1, then Sunset Ember into Slot 2, then load Slot 1 back
         val emeraldChip = themeRoot.allViews().first { v ->
             v.isClickable && v.allViews().filterIsInstance<TextView>().any { it.text.toString() == "Emerald Slate" }
         }
@@ -993,12 +1022,13 @@ class KeyboardSettingsPolicyTest {
         assertFalse(KeyboardSettingsController.isAiIdleWritingCheckEnabled(app))
 
         val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Typing").performClick()
         val root = activity.window.decorView
 
         val toggle = root.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
             KeyboardSettingsActivity.TAG_AI_IDLE_WRITING_CHECK_TOGGLE,
         )
-        assertNotNull("AI idle writing check CobaltRingToggleView must render in Smart typing", toggle)
+        assertNotNull("AI idle writing check CobaltRingToggleView must render in Typing", toggle)
         assertFalse(toggle.isChecked)
 
         val row = root.findClickableRow("AI writing check while typing")
@@ -1012,5 +1042,238 @@ class KeyboardSettingsPolicyTest {
         row.performClick()
         assertFalse(toggle.isChecked)
         assertFalse(KeyboardSettingsController.isAiIdleWritingCheckEnabled(app))
+    }
+
+    @Test
+    fun `v72-A monochrome Category Hub and global Squircle Try FAB morph, open Try bar, and Back closes bar first`() {
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        val decor = activity.window.decorView
+
+        // Monochrome icon tint check on root Category Hub
+        val expectedTint = OneUiComponents.monochromeIconColor(activity)
+        val icons = decor.allViews().filterIsInstance<ImageView>().filter {
+            it.tag != KeyboardSettingsActivity.TAG_TRY_FAB_ICON
+        }.toList()
+        assertTrue("Category hub must render monochrome icons", icons.isNotEmpty())
+        assertTrue(icons.all { it.imageTintList?.defaultColor == expectedTint })
+
+        // Root hub rows present
+        val expectedCategories = listOf(
+            "Languages",
+            "Themes",
+            "Typing",
+            "Emoji",
+            "Voice & AI",
+            "Layout & keys",
+            "Sound & vibration",
+            "Clipboard",
+            "Reset",
+        )
+        expectedCategories.forEach { title ->
+            assertNotNull("Root hub must contain category '$title'", decor.findClickableRow(title))
+        }
+
+        // Global Squircle FAB is compact on ROOT (Try now label GONE)
+        val fab = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_TRY_FAB)
+        val fabLabel = decor.findViewWithTag<TextView>(KeyboardSettingsActivity.TAG_TRY_FAB_LABEL)
+        val tryBar = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_TRY_BAR)
+        val tryInput = decor.findViewWithTag<EditText>(KeyboardSettingsActivity.TAG_TRY_INPUT)
+        assertNotNull(fab)
+        assertEquals(View.GONE, fabLabel.visibility)
+        assertEquals(View.GONE, tryBar.visibility)
+        assertEquals("Try out your setup", tryInput.hint.toString())
+
+        // Navigate to Page.THEME -> FAB morphs into extended "Try now" pill
+        decor.findClickableRow("Themes").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        assertEquals(View.VISIBLE, fabLabel.visibility)
+        assertEquals("Try now", fabLabel.text.toString())
+
+        // Tap FAB -> opens Try bar immediately (scale == 0f), hides label, morphs to down-chevron
+        fab.performClick()
+        assertTrue(activity.isTryBarOpen)
+        assertEquals(View.VISIBLE, tryBar.visibility)
+        assertEquals(View.GONE, fabLabel.visibility)
+        assertEquals("Close test keyboard", fab.contentDescription.toString())
+
+        // Back closes Try bar FIRST while staying on Page.THEME
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertFalse(activity.isTryBarOpen)
+        assertEquals(View.GONE, tryBar.visibility)
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        assertEquals(View.VISIBLE, fabLabel.visibility)
+
+        // Second Back returns to ROOT
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertEquals(KeyboardSettingsActivity.Page.ROOT, activity.currentPage)
+        assertEquals(View.GONE, fabLabel.visibility)
+    }
+
+    @Test
+    fun `v72-A Filter-Chip Theme Gallery filters, sheet Reset and Apply, Yours shelf, split Match system, Spotlight, and Create studio work`() {
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java).setup().get()
+        activity.window.decorView.findClickableRow("Themes").performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+        val decor = activity.window.decorView
+
+        // Verify all 7 filter chips render
+        KeyboardSettingsPolicy.ThemeGalleryFilter.entries.forEach { filter ->
+            assertNotNull(
+                "Filter chip '${filter.label}' must render",
+                decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_FILTER_PREFIX + filter.key),
+            )
+        }
+
+        // All view shows Yours (+ Create custom), split Match system preview, High Contrast, and Spotlight
+        assertNotNull(decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_CREATE_CARD))
+        assertNotNull(decor.findViewWithTag<View>("split_system_preview"))
+        val rendersBeforeSelect = activity.renderCount
+
+        // Tapping a Spotlight preset selects CUSTOM in-place without calling renderPage()
+        val spotlightCard = decor.findViewWithTag<View>("spotlight_tile_carbon_cobalt")
+        assertNotNull(spotlightCard)
+        spotlightCard.performClick()
+        assertEquals("Theme selection must stay in-place", rendersBeforeSelect, activity.renderCount)
+        assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
+        assertFalse(KeyboardSettingsController.isHighContrastEnabled(app))
+        assertTrue(spotlightCard.isSelected)
+
+        // Tapping an HC card enables High Contrast without overwriting underlying theme mode
+        val hcCard = decor.findViewWithTag<View>("hc_tile_${HighContrastPalette.YELLOW_ON_BLACK.key}")
+        hcCard.performClick()
+        assertTrue(KeyboardSettingsController.isHighContrastEnabled(app))
+        assertEquals(HighContrastPalette.YELLOW_ON_BLACK, KeyboardSettingsController.getHighContrastPalette(app))
+        assertEquals(OneUiThemeMode.CUSTOM, KeyboardSettingsController.getThemeMode(app))
+        assertTrue(hcCard.isSelected)
+        assertFalse(spotlightCard.isSelected)
+
+        // Tapping a non-HC card exits High Contrast automatically
+        val lightCard = decor.findViewWithTag<View>("theme_tile_${OneUiThemeMode.LIGHT.key}")
+        lightCard.performClick()
+        assertFalse(KeyboardSettingsController.isHighContrastEnabled(app))
+        assertEquals(OneUiThemeMode.LIGHT, KeyboardSettingsController.getThemeMode(app))
+        assertTrue(lightCard.isSelected)
+
+        // Filter bottom sheet: choose Spotlight -> Apply Filter -> Reset back to All (ZERO forbidden widgets)
+        decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_FILTER_BTN).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val sheet = ShadowDialog.getLatestDialog()
+        assertNotNull(sheet)
+        assertTrue(sheet.isShowing)
+        val sheetRoot = sheet.window!!.decorView
+        assertTrue(sheetRoot.allViews().none { it is RadioButton || it is RadioGroup || it is CompoundButton })
+        sheetRoot.findViewWithTag<View>("sheet_filter_spotlight").performClick()
+        sheetRoot.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_FILTER_SHEET_APPLY).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(KeyboardSettingsPolicy.ThemeGalleryFilter.SPOTLIGHT, activity.selectedThemeFilter)
+        assertNull(decor.findViewWithTag<View>("theme_tile_${OneUiThemeMode.LIGHT.key}"))
+        assertNotNull(decor.findViewWithTag<View>("spotlight_tile_pure_frost"))
+
+        // Re-open Filter sheet and tap Reset -> restores ALL
+        decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_FILTER_BTN).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        ShadowDialog.getLatestDialog()!!.window!!.decorView
+            .findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_FILTER_SHEET_RESET).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(KeyboardSettingsPolicy.ThemeGalleryFilter.ALL, activity.selectedThemeFilter)
+        assertNotNull(decor.findViewWithTag<View>("theme_tile_${OneUiThemeMode.LIGHT.key}"))
+
+        // Top-bar Create pill opens Page.THEME_STUDIO and Back returns to Page.THEME
+        decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_THEME_CREATE_BTN).performClick()
+        assertEquals(KeyboardSettingsActivity.Page.THEME_STUDIO, activity.currentPage)
+        activity.navigateBack()
+        assertEquals(KeyboardSettingsActivity.Page.THEME, activity.currentPage)
+    }
+
+    @Test
+    fun `v72-A Clipboard manager CRUD, validation, pin toggle, swipe Undo delete, empty tips, and bridge deep-link work`() {
+        // 1) RhemaKeyboardHostBridge deep-link to Page.CLIPBOARD
+        val bridge = RhemaKeyboardHostBridge(app, KeyboardAiPolishAdapter(app))
+        bridge.onOpenKeyboardSettingsPage(RhemaKeyboardBridge.SETTINGS_PAGE_CLIPBOARD)
+        val deepLinkIntent = shadowOf(app).nextStartedActivity
+        assertNotNull(deepLinkIntent)
+        assertEquals(KeyboardSettingsActivity::class.java.name, deepLinkIntent.component?.className)
+        assertEquals(
+            RhemaKeyboardBridge.SETTINGS_PAGE_CLIPBOARD,
+            deepLinkIntent.getStringExtra(KeyboardSettingsActivity.EXTRA_INITIAL_PAGE),
+        )
+
+        val activity = Robolectric.buildActivity(KeyboardSettingsActivity::class.java, deepLinkIntent).setup().get()
+        assertEquals(KeyboardSettingsActivity.Page.CLIPBOARD, activity.currentPage)
+        val decor = activity.window.decorView
+
+        // Empty-state tip cards appear when zero clips exist
+        assertNotNull(decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIPBOARD_EMPTY_TIPS))
+
+        // Remember copied items toggle persists
+        val historyToggle = decor.findViewWithTag<OneUiComponents.CobaltRingToggleView>(
+            KeyboardSettingsActivity.TAG_CLIPBOARD_HISTORY_TOGGLE,
+        )
+        assertNotNull(historyToggle)
+        val beforeHistory = KeyboardSettingsController.isClipboardHistoryEnabled(app)
+        (historyToggle.parent as View).performClick()
+        assertEquals(!beforeHistory, KeyboardSettingsController.isClipboardHistoryEnabled(app))
+        (historyToggle.parent as View).performClick()
+        assertEquals(beforeHistory, KeyboardSettingsController.isClipboardHistoryEnabled(app))
+
+        // + Add a new clip validates blank content and invalid shortcut with spaces, then saves valid clip
+        decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIPBOARD_ADD_BTN).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val addDialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertNotNull(addDialog)
+        val addRoot = addDialog.window!!.decorView
+        val contentInput = addRoot.findViewWithTag<EditText>(KeyboardSettingsActivity.TAG_CLIP_EDITOR_CONTENT)
+        val shortcutInput = addRoot.findViewWithTag<EditText>(KeyboardSettingsActivity.TAG_CLIP_EDITOR_SHORTCUT)
+        val errorView = addRoot.findViewWithTag<TextView>(KeyboardSettingsActivity.TAG_CLIP_EDITOR_ERROR)
+
+        // Blank content rejected
+        addDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        assertTrue(addDialog.isShowing)
+        assertEquals(View.VISIBLE, errorView.visibility)
+
+        // Shortcut containing spaces rejected
+        contentInput.setText("221B Baker Street")
+        shortcutInput.setText("my addr")
+        addDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        assertTrue(addDialog.isShowing)
+        assertEquals(View.VISIBLE, errorView.visibility)
+
+        // Valid content + single-word shortcut saves & dismisses
+        shortcutInput.setText("addr")
+        addDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        ClipboardDao.getInstance(app)!!.awaitPendingIoForTest()
+        assertFalse(addDialog.isShowing)
+
+        val savedClips = KeyboardSettingsController.getClipboardClips(app)
+        assertEquals(1, savedClips.size)
+        val clip = savedClips.first()
+        assertEquals("221B Baker Street", clip.text)
+        assertEquals("addr", clip.shortcut)
+        assertTrue(clip.isPinned)
+        assertNull("Empty tips must disappear once a clip is saved", decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIPBOARD_EMPTY_TIPS))
+
+        // Pin/unpin toggle updates clip state
+        val pinBtn = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIP_PIN_PREFIX + clip.id)
+        assertNotNull(pinBtn)
+        pinBtn.performClick()
+        ClipboardDao.getInstance(app)!!.awaitPendingIoForTest()
+        assertFalse(KeyboardSettingsController.getClipboardClips(app).first().isPinned)
+
+        // Swipe-to-delete removes clip and shows inline Undo delete bar immediately -> Undo restores exact clip
+        val undoBar = decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIPBOARD_UNDO_BAR)
+        assertEquals(View.GONE, undoBar.visibility)
+        activity.triggerClipSwipeDeleteForTest(clip.id)
+        ClipboardDao.getInstance(app)!!.awaitPendingIoForTest()
+        assertTrue(KeyboardSettingsController.getClipboardClips(app).isEmpty())
+        assertEquals(View.VISIBLE, undoBar.visibility)
+
+        decor.findViewWithTag<View>(KeyboardSettingsActivity.TAG_CLIPBOARD_UNDO_BTN).performClick()
+        ClipboardDao.getInstance(app)!!.awaitPendingIoForTest()
+        val restored = KeyboardSettingsController.getClipboardClips(app)
+        assertEquals(1, restored.size)
+        assertEquals(clip.id, restored.first().id)
+        assertEquals("221B Baker Street", restored.first().text)
+        assertEquals("addr", restored.first().shortcut)
+        assertEquals(View.GONE, undoBar.visibility)
     }
 }

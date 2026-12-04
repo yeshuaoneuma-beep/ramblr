@@ -50,6 +50,9 @@ interface KeyboardVoiceHost {
 interface RhemaKeyboardBridge {
     fun onVoiceKeyTapped()
     fun onOpenKeyboardSettings()
+    fun onOpenKeyboardSettingsPage(pageKey: String) {
+        onOpenKeyboardSettings()
+    }
     fun onEditorChanged(packageName: String?, inputType: Int, imeOptions: Int)
     fun onKeyboardShown() = Unit
     fun onKeyboardHidden()
@@ -70,6 +73,8 @@ interface RhemaKeyboardBridge {
     fun onHostDestroyed() = Unit
 
     companion object {
+        const val SETTINGS_PAGE_CLIPBOARD = "clipboard"
+
         val NO_OP: RhemaKeyboardBridge = object : RhemaKeyboardBridge {
             override fun onVoiceKeyTapped() = Unit
             override fun onOpenKeyboardSettings() = Unit

@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.PathInterpolator
 import android.widget.Checkable
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -46,6 +47,29 @@ object OneUiComponents {
 
     private const val LP_MATCH = LinearLayout.LayoutParams.MATCH_PARENT
     private const val LP_WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+
+    val ENTER_INTERPOLATOR = PathInterpolator(0.2f, 0f, 0f, 1f)
+    val EXIT_INTERPOLATOR = PathInterpolator(0.3f, 0f, 1f, 1f)
+
+    const val DURATION_BAR_ENTER_MS = 200L
+    const val DURATION_BAR_EXIT_MS = 160L
+    const val DURATION_FAB_MORPH_MS = 150L
+    const val DURATION_SWIPE_OUT_MS = 150L
+    const val DURATION_UNDO_FADE_MS = 140L
+
+    fun areAnimationsEnabled(context: Context): Boolean {
+        val scale = runCatching {
+            AndroidSettings.Global.getFloat(
+                context.contentResolver,
+                AndroidSettings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+        return scale != 0f && ValueAnimator.areAnimatorsEnabled()
+    }
+
+    fun monochromeIconColor(context: Context): Int =
+        resColor(context, R.color.oneui_monochrome_icon)
 
     fun dp(context: Context, n: Int): Int =
         (n * context.resources.displayMetrics.density).toInt()

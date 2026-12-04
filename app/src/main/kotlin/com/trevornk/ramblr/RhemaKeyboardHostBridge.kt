@@ -166,6 +166,18 @@ class RhemaKeyboardHostBridge internal constructor(
         appContext.startActivity(intent)
     }
 
+    override fun onOpenKeyboardSettingsPage(pageKey: String) {
+        val intent = Intent(appContext, KeyboardSettingsActivity::class.java).apply {
+            putExtra(KeyboardSettingsActivity.EXTRA_INITIAL_PAGE, pageKey)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        }
+        appContext.startActivity(intent)
+    }
+
     override fun attachVoiceHost(host: KeyboardVoiceHost?) {
         synchronized(lifecycleLock) {
             if (host == null) {

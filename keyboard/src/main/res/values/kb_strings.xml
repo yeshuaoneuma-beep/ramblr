@@ -62,6 +62,9 @@
     <string name="kb_clipboard_delete_confirm_one">Delete 1 item?</string>
     <string name="kb_clipboard_delete_confirm_many">Delete %1$d items?</string>
     <string name="kb_clipboard_cancel">Cancel</string>
+    <string name="kb_clipboard_manage">Manage</string>
+    <string name="kb_clipboard_deleted_notice">Clip deleted</string>
+    <string name="kb_clipboard_undo_delete">Undo delete</string>
     <string name="kb_paste_label">Paste</string>
     <string name="kb_remove_suggestion_prompt">Remove \"%1$s\"?</string>
     <string name="kb_remove_suggestion_confirm">Remove</string>

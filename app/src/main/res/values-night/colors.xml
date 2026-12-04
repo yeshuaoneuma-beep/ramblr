@@ -6,6 +6,10 @@
 
     <!-- Samsung One UI AMOLED semantic surface & status tokens (Phase 3A.1, Night). -->
     <color name="oneui_canvas">#000000</color>
+    <color name="oneui_topbar_surface">#141414</color>
+    <color name="oneui_monochrome_icon">#E5E7EB</color>
+    <color name="oneui_fab_squircle">#5B7CFA</color>
+    <color name="oneui_card_surface_subtle">#101116</color>
     <color name="oneui_card_surface">#17171A</color>
     <color name="oneui_card_border">#2A2A30</color>
     <color name="oneui_accent_cobalt">#3B82F6</color>

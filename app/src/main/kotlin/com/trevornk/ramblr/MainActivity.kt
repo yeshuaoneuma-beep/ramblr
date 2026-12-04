@@ -106,6 +106,7 @@ class MainActivity : BaseSettingsActivity() {
         val statusRow = settingsRow("Status", "Checking...") { onStatusRowTapped() }
         statusSubtitle = statusRow.findViewWithTag("subtitle")
         root.addView(statusRow)
+        root.addView(hairlineDivider(24, 24))
 
         sections = vertical(0, 0)
         root.addView(sections)
@@ -276,7 +277,7 @@ class MainActivity : BaseSettingsActivity() {
         }
 
         setContentView(ScrollView(this).apply {
-            setBackgroundColor(attrColor(android.R.attr.colorBackground))
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.oneui_canvas))
             addView(root)
         })
 

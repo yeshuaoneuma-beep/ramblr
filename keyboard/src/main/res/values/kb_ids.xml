@@ -25,6 +25,14 @@
     <item name="kb_clipboard_confirm_label" type="id" />
     <item name="kb_clipboard_confirm_cancel_btn" type="id" />
     <item name="kb_clipboard_confirm_delete_btn" type="id" />
+    <item name="kb_clipboard_manage_btn" type="id" />
+    <item name="kb_clipboard_shortcut_badge" type="id" />
+    <item name="kb_clipboard_undo_bar" type="id" />
+    <item name="kb_clipboard_undo_label" type="id" />
+    <item name="kb_clipboard_undo_btn" type="id" />
+    <item name="kb_clipboard_shortcut_chip" type="id" />
+    <item name="kb_clipboard_shortcut_text" type="id" />
+    <item name="kb_clipboard_shortcut_dismiss" type="id" />
     <item name="kb_overflow_page_dots" type="id" />
     <item name="kb_overflow_header_hint" type="id" />
     <item name="kb_overflow_pager" type="id" />

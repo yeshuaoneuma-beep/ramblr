@@ -648,6 +648,44 @@ class ClipboardHistoryManager(
         suppressAndClearMatchingPrimaryClip(listOf(removed), forceClearPrimaryClip = false)
     }
 
+    fun removeEntryForUndo(index: Int): ClipboardHistoryEntry? {
+        if (!canRemove(index)) return null
+        val removed = clipboardDao?.deleteClipAt(index, deleteFileImmediately = false) ?: return null
+        suppressAndClearMatchingPrimaryClip(listOf(removed), forceClearPrimaryClip = false)
+        return removed
+    }
+
+    fun restoreDeletedEntry(entry: ClipboardHistoryEntry): Boolean {
+        val restored = clipboardDao?.restoreEntry(entry) ?: false
+        if (restored) {
+            clearDeletedSuppressionForRestoredEntry(entry)
+        }
+        return restored
+    }
+
+    fun finalizeDeletedEntry(entry: ClipboardHistoryEntry) {
+        clipboardDao?.deleteOrphanedClipFile(entry.filename)
+    }
+
+    fun resolveShortcutExpansion(typedToken: String?, editorInfo: EditorInfo?): ClipboardHistoryEntry? {
+        val currentSettings = latinIME.mSettings.current ?: return null
+        if (currentSettings.mIncognitoModeEnabled) return null
+        if (KeyboardSensitiveFieldGuard.isSensitiveEditor(editorInfo)) return null
+        if (typedToken.isNullOrBlank() || typedToken.any { it.isWhitespace() }) return null
+        return clipboardDao?.findByShortcut(typedToken)
+    }
+
+    private fun clearDeletedSuppressionForRestoredEntry(entry: ClipboardHistoryEntry) {
+        val text = entry.text
+        synchronized(deletedClipFingerprints) {
+            if (!text.isNullOrEmpty()) {
+                val exact = "text:$text"
+                val prefix = "text:$text|"
+                deletedClipFingerprints.removeAll { it == exact || it.startsWith(prefix) }
+            }
+        }
+    }
+
     /**
      * Batch-deletes all unpinned entries matching [ids], suppresses active system clipboard
      * ghosting if any deleted item matches `clipboardManager.primaryClip`, and returns the number

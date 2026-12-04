@@ -161,6 +161,10 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var isExternalSuggestionVisible = false
     private var inlineRemovalBar: LinearLayout? = null
     private var pendingRemovalWord: String? = null
+    private var clipboardShortcutView: View? = null
+    private var pendingClipboardShortcut: String? = null
+    private var pendingClipboardShortcutText: String? = null
+    private var pendingClipboardShortcutAccept: (() -> Unit)? = null
     private var aiPolishOverlayView: View? = null
     private var voiceOverlayView: View? = null
     private var writingReviewCount: Int = 0
@@ -253,6 +257,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             child.setPadding(keyPad, keyPad, keyPad, keyPad)
         }
         pendingRemovalWord?.let { showInlineRemovalBar(it) }
+        val activeShortcut = pendingClipboardShortcut
+        val activeShortcutText = pendingClipboardShortcutText
+        val activeShortcutAccept = pendingClipboardShortcutAccept
+        if (activeShortcut != null && activeShortcutText != null && activeShortcutAccept != null) {
+            setClipboardShortcutExpansion(activeShortcut, activeShortcutText, activeShortcutAccept)
+        }
     }
 
     init {
@@ -361,6 +371,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             }
         }
         pendingRemovalWord?.let { showInlineRemovalBar(it) }
+        val activeShortcut = pendingClipboardShortcut
+        val activeShortcutText = pendingClipboardShortcutText
+        val activeShortcutAccept = pendingClipboardShortcutAccept
+        if (activeShortcut != null && activeShortcutText != null && activeShortcutAccept != null) {
+            setClipboardShortcutExpansion(activeShortcut, activeShortcutText, activeShortcutAccept)
+        }
     }
 
     fun refreshToolbarKeys() {
@@ -465,6 +481,160 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     fun isAiPanelOpen(): Boolean = isAiPanelOpen
 
     fun isInlineRemovalBarVisible(): Boolean = inlineRemovalBar != null && inlineRemovalBar?.isVisible == true
+
+    fun isClipboardShortcutVisible(): Boolean = clipboardShortcutView?.visibility == VISIBLE
+
+    fun setClipboardShortcutExpansion(
+        shortcut: String,
+        expandedText: String,
+        onAccept: () -> Unit,
+    ) {
+        clearClipboardShortcutExpansionSilent()
+        pendingClipboardShortcut = shortcut
+        pendingClipboardShortcutText = expandedText
+        pendingClipboardShortcutAccept = onAccept
+
+        val colors = Settings.getValues().mColors
+        val compact = isCompactWidthMode()
+        val density = resources.displayMetrics.density
+        val isHighContrast = (colors as? OneUiKeyboardColors)?.spec?.isHighContrast == true
+        val stripBg = colors.get(ColorType.STRIP_BACKGROUND)
+        val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+        val labelColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(
+            preferred = colors.get(ColorType.SUGGESTED_WORD),
+            surfaceColor = stripBg,
+        )
+        val chipBgColor = if (isHighContrast) {
+            colors.get(ColorType.KEY_BACKGROUND)
+        } else {
+            ColorUtils.blendARGB(ColorUtils.setAlphaComponent(stripBg, 0xFF), accentColor, 0.18f)
+        }
+        val chipTextColor = KeyboardOverflowPanelView.resolveContrastSafeTextColor(labelColor, chipBgColor)
+        val chipStrokeColor = if (isHighContrast) accentColor else ColorUtils.setAlphaComponent(accentColor, 140)
+        val pillHeight = (if (compact) 28 else 32).dpToPx(resources)
+        val cornerPx = 15f * density
+        val strokePx = (if (isHighContrast) 1.4f else 1f) * density
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL,
+            )
+            setPadding(2.dpToPx(resources), 0, 2.dpToPx(resources), 0)
+        }
+
+        val chip = LinearLayout(context).apply {
+            id = R.id.kb_clipboard_shortcut_chip
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            val padH = (if (compact) 8 else 10).dpToPx(resources)
+            setPadding(padH, 0, padH, 0)
+            layoutParams = LinearLayout.LayoutParams(0, pillHeight, 1f).apply {
+                marginEnd = 4.dpToPx(resources)
+            }
+            val normal = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerPx
+                setColor(chipBgColor)
+                setStroke(strokePx.toInt().coerceAtLeast(1), chipStrokeColor)
+            }
+            val pressed = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerPx
+                setColor(ColorUtils.blendARGB(chipBgColor, accentColor, 0.25f))
+                setStroke(strokePx.toInt().coerceAtLeast(1), accentColor)
+            }
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
+            }
+            setOnClickListener { btn ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
+                onAccept()
+            }
+        }
+
+        val pasteIcon = ImageView(context).apply {
+            val iconSize = (if (compact) 14 else 16).dpToPx(resources)
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                marginEnd = 6.dpToPx(resources)
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            ContextCompat.getDrawable(context, R.drawable.kb_ic_clipboard)?.mutate()?.let { d ->
+                d.colorFilter = BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
+                    accentColor,
+                    BlendModeCompat.SRC_IN,
+                )
+                setImageDrawable(d)
+            }
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        val textView = TextView(context).apply {
+            id = R.id.kb_clipboard_shortcut_text
+            text = expandedText
+            setTextColor(chipTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        chip.addView(pasteIcon)
+        chip.addView(textView)
+
+        val dismissBtn = ImageButton(context, null, 0).apply {
+            id = R.id.kb_clipboard_shortcut_dismiss
+            val btnSize = (if (compact) 28 else 32).dpToPx(resources)
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = 6.dpToPx(resources)
+            setPadding(pad, pad, pad, pad)
+            contentDescription = context.getString(R.string.kb_overflow_close)
+            val closeIcon = ContextCompat.getDrawable(context, R.drawable.kb_ic_close)?.mutate()
+            setImageDrawable(closeIcon)
+            setOnClickListener { btn ->
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, btn, HapticEvent.KEY_PRESS)
+                clearClipboardShortcutExpansion()
+            }
+        }
+        applyToolbarKeyVisual(dismissBtn, colors)
+
+        container.addView(chip)
+        container.addView(dismissBtn)
+        commandCenterSlot.addView(container)
+        clipboardShortcutView = container
+        updateStripZonesVisibility()
+    }
+
+    fun clearClipboardShortcutExpansion() {
+        if (clearClipboardShortcutExpansionSilent()) {
+            updateStripZonesVisibility()
+        }
+    }
+
+    private fun clearClipboardShortcutExpansionSilent(): Boolean {
+        val view = clipboardShortcutView
+        val hadState = view != null || pendingClipboardShortcut != null
+        if (view != null) {
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        clipboardShortcutView = null
+        pendingClipboardShortcut = null
+        pendingClipboardShortcutText = null
+        pendingClipboardShortcutAccept = null
+        return hadState
+    }
 
     fun setWritingReviewBadge(count: Int, onClick: (() -> Unit)?) {
         val clamped = count.coerceAtLeast(0)
@@ -581,11 +751,13 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val showVoice = voiceOverlayView != null
         val showAiPolish = !showVoice && aiPolishOverlayView != null
         val showInlineRemoval = !showVoice && !showAiPolish && !isAiPanelOpen && inlineRemovalBar != null
-        val showExternal = !showVoice && !showAiPolish && !isAiPanelOpen && !showInlineRemoval && isExternalSuggestionVisible
+        val showClipboardShortcut = !showVoice && !showAiPolish && !isAiPanelOpen && !showInlineRemoval && clipboardShortcutView != null
+        val showExternal = !showVoice && !showAiPolish && !isAiPanelOpen && !showInlineRemoval && !showClipboardShortcut && isExternalSuggestionVisible
         val showLivePredictions = !showVoice &&
             !showAiPolish &&
             !isAiPanelOpen &&
             !showInlineRemoval &&
+            !showClipboardShortcut &&
             !showExternal &&
             !isToolsPanelOpen &&
             !predictionsCollapsedByUser &&
@@ -596,6 +768,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             !showAiPolish &&
             !isAiPanelOpen &&
             !showInlineRemoval &&
+            !showClipboardShortcut &&
             !showExternal &&
             !isToolsPanelOpen
 
@@ -616,29 +789,40 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             voiceOverlayView?.isVisible = true
             aiPolishOverlayView?.isVisible = false
             inlineRemovalBar?.isVisible = false
+            clipboardShortcutView?.isVisible = false
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = false
             suggestionsStrip.isVisible = false
         } else if (showAiPolish) {
             aiPolishOverlayView?.isVisible = true
             inlineRemovalBar?.isVisible = false
+            clipboardShortcutView?.isVisible = false
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = false
             suggestionsStrip.isVisible = false
         } else if (showInlineRemoval) {
             inlineRemovalBar?.isVisible = true
+            clipboardShortcutView?.isVisible = false
+            toolbarContainer.isVisible = false
+            collapseSuggestionsButton.isVisible = false
+            suggestionsStrip.isVisible = false
+        } else if (showClipboardShortcut) {
+            clipboardShortcutView?.isVisible = true
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = false
             suggestionsStrip.isVisible = false
         } else if (showExternal) {
+            clipboardShortcutView?.isVisible = false
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = false
             suggestionsStrip.isVisible = true
         } else if (showLivePredictions) {
+            clipboardShortcutView?.isVisible = false
             toolbarContainer.isVisible = false
             collapseSuggestionsButton.isVisible = true
             suggestionsStrip.isVisible = true
         } else {
+            clipboardShortcutView?.isVisible = false
             val showRightActions = autoShowToolbar && !toolbarHiddenMode
             toolbarContainer.isVisible = showRightActions
             collapseSuggestionsButton.isVisible = false
@@ -744,6 +928,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     fun setExternalSuggestionView(view: View?, addCloseButton: Boolean) {
         if (isVoiceOverlayActive() || isAiPolishOverlayActive() || isAiPanelOpen) return
         dismissInlineRemovalBarSilent()
+        clearClipboardShortcutExpansionSilent()
         clear()
         isExternalSuggestionVisible = true
 

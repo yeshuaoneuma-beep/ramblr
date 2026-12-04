@@ -52,7 +52,7 @@ class ClipboardDao private constructor(private val db: Database) {
     private val cache = mutableListOf<ClipboardHistoryEntry>().apply {
         db.readableDatabase.query(
             TABLE,
-            arrayOf(COLUMN_ID, COLUMN_TIMESTAMP, COLUMN_PINNED, COLUMN_TEXT, COLUMN_FILE, COLUMN_MIME_TYPE),
+            arrayOf(COLUMN_ID, COLUMN_TIMESTAMP, COLUMN_PINNED, COLUMN_TEXT, COLUMN_FILE, COLUMN_MIME_TYPE, COLUMN_SHORTCUT),
             null,
             null,
             null,
@@ -67,6 +67,7 @@ class ClipboardDao private constructor(private val db: Database) {
                     it.getStringOrNull(3),
                     it.getStringOrNull(4),
                     it.getStringOrNull(5)?.split('§')?.filter { it.isNotEmpty() },
+                    normalizeShortcut(it.getStringOrNull(6)),
                 ))
             }
         }
@@ -196,17 +197,49 @@ class ClipboardDao private constructor(private val db: Database) {
         }
     }
 
+    private fun clearConflictingShortcutLocked(shortcut: String, excludeId: Long) {
+        val conflictingIds = mutableListOf<Long>()
+        cache.forEach { existing ->
+            if (existing.id != excludeId &&
+                existing.shortcut != null &&
+                existing.shortcut.equals(shortcut, ignoreCase = true)
+            ) {
+                existing.shortcut = null
+                conflictingIds.add(existing.id)
+            }
+        }
+        if (conflictingIds.isNotEmpty()) {
+            val idsClause = conflictingIds.joinToString(",")
+            enqueueIo {
+                val cv = ContentValues(1).apply { putNull(COLUMN_SHORTCUT) }
+                db.writableDatabase.update(TABLE, cv, "$COLUMN_ID IN ($idsClause)", null)
+            }
+        }
+    }
+
     /** only public for restoring backups */
-    fun insertNewEntry(timestamp: Long, pinned: Boolean, text: String?, filename: String?, mimeTypes: List<String>?, context: Context?) = synchronized(this) {
+    fun insertNewEntry(
+        timestamp: Long,
+        pinned: Boolean,
+        text: String?,
+        filename: String?,
+        mimeTypes: List<String>?,
+        context: Context?,
+        shortcut: String? = null,
+    ): ClipboardHistoryEntry = synchronized(this) {
         val rowId = ++lastAssignedId
-        val entry = ClipboardHistoryEntry(rowId, timestamp, pinned, text, filename, mimeTypes)
+        val normalizedShortcut = normalizeShortcut(shortcut)
+        if (normalizedShortcut != null) {
+            clearConflictingShortcutLocked(normalizedShortcut, excludeId = rowId)
+        }
+        val entry = ClipboardHistoryEntry(rowId, timestamp, pinned, text, filename, mimeTypes, normalizedShortcut)
         if (filename != null && context != null)
             deleteIfSizeExceeded(context.prefs())
         cache.add(entry)
         cache.sort()
         listener?.onClipInserted(cache.indexOf(entry))
 
-        val cv = ContentValues(6).apply {
+        val cv = ContentValues(7).apply {
             put(COLUMN_ID, rowId)
             put(COLUMN_TIMESTAMP, timestamp)
             put(COLUMN_PINNED, pinned)
@@ -214,6 +247,7 @@ class ClipboardDao private constructor(private val db: Database) {
             put(COLUMN_FILE, filename)
             // § should be a safe separator, not allowed in mime types: https://datatracker.ietf.org/doc/html/rfc6838#section-4.2
             put(COLUMN_MIME_TYPE, mimeTypes?.joinToString("§"))
+            put(COLUMN_SHORTCUT, normalizedShortcut)
         }
         enqueueIo {
             db.writableDatabase.insertWithOnConflict(TABLE, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
@@ -221,6 +255,54 @@ class ClipboardDao private constructor(private val db: Database) {
 
         if (!pinned && filename == null) {
             evictExcessUnpinnedTextClipsLocked()
+        }
+        entry
+    }
+
+    fun addManualClip(
+        text: String,
+        shortcut: String? = null,
+        pinned: Boolean = true,
+        timestamp: Long = System.currentTimeMillis(),
+    ): ClipboardHistoryEntry? = synchronized(this) {
+        if (text.isBlank() || !isValidOptionalShortcut(shortcut)) return@synchronized null
+        insertNewEntry(
+            timestamp = timestamp,
+            pinned = pinned,
+            text = text,
+            filename = null,
+            mimeTypes = null,
+            context = null,
+            shortcut = normalizeShortcut(shortcut),
+        )
+    }
+
+    fun updateClip(id: Long, text: String, shortcut: String?): ClipboardHistoryEntry? = synchronized(this) {
+        if (text.isBlank() || !isValidOptionalShortcut(shortcut)) return@synchronized null
+        val entry = cache.firstOrNull { it.id == id } ?: return@synchronized null
+        val normalizedShortcut = normalizeShortcut(shortcut)
+        if (normalizedShortcut != null) {
+            clearConflictingShortcutLocked(normalizedShortcut, excludeId = id)
+        }
+        entry.text = text
+        entry.shortcut = normalizedShortcut
+        enqueueIo {
+            val cv = ContentValues(2).apply {
+                put(COLUMN_TEXT, text)
+                put(COLUMN_SHORTCUT, normalizedShortcut)
+            }
+            db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ?", arrayOf(id.toString()))
+        }
+        entry
+    }
+
+    fun findByShortcut(token: String): ClipboardHistoryEntry? = synchronized(this) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return@synchronized null
+        cache.firstOrNull { entry ->
+            !entry.text.isNullOrBlank() &&
+                entry.shortcut != null &&
+                entry.shortcut.equals(trimmed, ignoreCase = true)
         }
     }
 
@@ -285,11 +367,73 @@ class ClipboardDao private constructor(private val db: Database) {
     }
 
     // RecyclerView initiates this, so we don't call listener (or we'll get an IndexOutOfRangeException from RecyclerView)
-    fun deleteClipAt(index: Int): ClipboardHistoryEntry? = synchronized(this) {
+    fun deleteClipAt(index: Int, deleteFileImmediately: Boolean = true): ClipboardHistoryEntry? = synchronized(this) {
         val entry = cache.getOrNull(index) ?: return@synchronized null
         if (entry.isPinned) return@synchronized null
-        delete(listOf(entry))
+        delete(listOf(entry), deleteFiles = deleteFileImmediately)
         entry
+    }
+
+    fun deleteClipById(
+        id: Long,
+        allowPinned: Boolean = false,
+        deleteFileImmediately: Boolean = true,
+    ): ClipboardHistoryEntry? = synchronized(this) {
+        val index = cache.indexOfFirst { it.id == id }
+        if (index < 0) return@synchronized null
+        val entry = cache[index]
+        if (entry.isPinned && !allowPinned) return@synchronized null
+        delete(listOf(entry), deleteFiles = deleteFileImmediately)
+        listener?.onClipsRemoved(index, 1)
+        entry
+    }
+
+    fun restoreEntry(entry: ClipboardHistoryEntry): Boolean = synchronized(this) {
+        val normalizedShortcut = normalizeShortcut(entry.shortcut)
+        if (normalizedShortcut != null) {
+            clearConflictingShortcutLocked(normalizedShortcut, excludeId = entry.id)
+        }
+        cache.removeAll { it.id == entry.id }
+        val restored = ClipboardHistoryEntry(
+            id = entry.id,
+            timeStamp = entry.timeStamp,
+            isPinned = entry.isPinned,
+            text = entry.text,
+            filename = entry.filename,
+            mimeTypes = entry.mimeTypes,
+            shortcut = normalizedShortcut,
+        )
+        if (restored.id > lastAssignedId) {
+            lastAssignedId = restored.id
+        }
+        cache.add(restored)
+        cache.sort()
+        val pos = cache.indexOfFirst { it.id == restored.id }
+        if (pos >= 0) {
+            listener?.onClipInserted(pos)
+        }
+        val cv = ContentValues(7).apply {
+            put(COLUMN_ID, restored.id)
+            put(COLUMN_TIMESTAMP, restored.timeStamp)
+            put(COLUMN_PINNED, restored.isPinned)
+            put(COLUMN_TEXT, restored.text)
+            put(COLUMN_FILE, restored.filename)
+            put(COLUMN_MIME_TYPE, restored.mimeTypes?.joinToString("§"))
+            put(COLUMN_SHORTCUT, restored.shortcut)
+        }
+        enqueueIo {
+            db.writableDatabase.insertWithOnConflict(TABLE, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        true
+    }
+
+    fun deleteOrphanedClipFile(filename: String?) = synchronized(this) {
+        if (filename.isNullOrBlank()) return@synchronized
+        if (cache.any { it.filename == filename }) return@synchronized
+        val filesDir = clipFilesDirOrNull() ?: return@synchronized
+        enqueueIo {
+            File(filesDir, filename).delete()
+        }
     }
 
     /** Batch-deletes unpinned clips matching [ids] from cache and schedules serialized SQLite + file deletion. */
@@ -301,16 +445,16 @@ class ClipboardDao private constructor(private val db: Database) {
         toRemove
     }
 
-    private fun delete(entries: List<ClipboardHistoryEntry>) = synchronized(this) {
+    private fun delete(entries: List<ClipboardHistoryEntry>, deleteFiles: Boolean = true) = synchronized(this) {
         if (entries.isEmpty()) return@synchronized
         val idSet = entries.mapTo(HashSet()) { it.id }
         cache.removeAll { it.id in idSet }
         val idsClause = idSet.joinToString(",")
-        val filesToDelete = entries.mapNotNull { it.filename }
+        val filesToDelete = if (deleteFiles) entries.mapNotNull { it.filename } else emptyList()
         val filesDir = clipFilesDirOrNull()
         enqueueIo {
             db.writableDatabase.delete(TABLE, "$COLUMN_ID IN ($idsClause)", null)
-            if (filesDir != null) {
+            if (filesDir != null && filesToDelete.isNotEmpty()) {
                 filesToDelete.forEach { filename -> File(filesDir, filename).delete() }
             }
         }
@@ -390,7 +534,18 @@ class ClipboardDao private constructor(private val db: Database) {
     companion object {
         private const val TAG = "ClipboardDao"
         const val MAX_UNPINNED_TEXT_CLIPS = 200
+        const val MAX_SHORTCUT_LENGTH = 32
         private val SAFE_EXT_REGEX = Regex("^[a-z0-9]{1,8}$")
+
+        fun isValidOptionalShortcut(raw: String?): Boolean =
+            raw.isNullOrBlank() || !raw.trim().any { it.isWhitespace() }
+
+        fun normalizeShortcut(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val trimmed = raw.trim()
+            if (trimmed.any { it.isWhitespace() }) return null
+            return trimmed.take(MAX_SHORTCUT_LENGTH)
+        }
 
         /**
          * Allowlists image MIME types (prefix `image/`) and derives a safe `[a-z0-9]` extension (never `".null"`).
@@ -429,6 +584,7 @@ class ClipboardDao private constructor(private val db: Database) {
         private const val COLUMN_TEXT = "TEXT" // we could enforce unique text, but that's only necessary if we can drop the cache (later)
         private const val COLUMN_FILE = "FILE" // path relative to files dir
         private const val COLUMN_MIME_TYPE = "MIME_TYPE" // for files, actually a list of mime types according to clipboard description
+        const val COLUMN_SHORTCUT = "SHORTCUT"
         const val CREATE_TABLE = """
             CREATE TABLE $TABLE (
                 $COLUMN_ID INTEGER PRIMARY KEY,
@@ -440,6 +596,7 @@ class ClipboardDao private constructor(private val db: Database) {
 
         const val ADD_FILE_COLUMN = "ALTER TABLE $TABLE ADD COLUMN $COLUMN_FILE TEXT"
         const val ADD_MIME_TYPE_COLUMN = "ALTER TABLE $TABLE ADD COLUMN $COLUMN_MIME_TYPE TEXT"
+        const val ADD_SHORTCUT_COLUMN = "ALTER TABLE $TABLE ADD COLUMN $COLUMN_SHORTCUT TEXT"
 
         private var instance: ClipboardDao? = null
         lateinit var clipFilesDir: File
@@ -447,6 +604,8 @@ class ClipboardDao private constructor(private val db: Database) {
 
         private fun clipFilesDirOrNull(): File? =
             if (::clipFilesDir.isInitialized) clipFilesDir else null
+
+        internal fun createForTest(db: Database): ClipboardDao = ClipboardDao(db)
 
         /** Returns the instance or creates a new one. Returns null if instance can't be created (e.g. no access to db due to device being locked) */
         fun getInstance(context: Context): ClipboardDao? {

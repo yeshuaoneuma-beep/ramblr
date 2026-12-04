@@ -1213,6 +1213,9 @@ public class LatinIME extends InputMethodService implements
             mHandler.cancelUpdateSuggestionStrip();
             setNeutralSuggestionStrip();
         }
+        if (hasSuggestionStripView()) {
+            mSuggestionStripView.clearClipboardShortcutExpansion();
+        }
         mClipboardHistoryManager.checkFreshClipboardImageOnInputStart(editorInfo);
 
         mainKeyboardView.setMainDictionaryAvailability(mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
@@ -1250,6 +1253,7 @@ public class LatinIME extends InputMethodService implements
         mClipboardHistoryManager.onWindowHidden();
         if (hasSuggestionStripView()) {
             mSuggestionStripView.dismissInlineRemovalBar();
+            mSuggestionStripView.clearClipboardShortcutExpansion();
         }
         mKeyboardSwitcher.dismissOverflowToolsPanel();
         mKeyboardSwitcher.dismissAiPolishPanelImmediate();
@@ -1274,6 +1278,9 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
+        if (hasSuggestionStripView()) {
+            mSuggestionStripView.clearClipboardShortcutExpansion();
+        }
         mKeyboardSwitcher.exitEmojiSearchMode(false);
         mKeyboardSwitcher.dismissOverflowToolsPanel();
         mKeyboardSwitcher.dismissAiPolishPanelImmediate();
@@ -1702,6 +1709,7 @@ public class LatinIME extends InputMethodService implements
             mKeyboardSwitcher.dismissOverflowToolsPanelImmediate();
             if (hasSuggestionStripView()) {
                 mSuggestionStripView.dismissInlineRemovalBar();
+                mSuggestionStripView.clearClipboardShortcutExpansion();
             }
             mAiPolishController.onAiPolishInvoked();
             return;
@@ -1709,6 +1717,7 @@ public class LatinIME extends InputMethodService implements
         if (KeyCode.MORE_TOOLS == event.getKeyCode()) {
             if (hasSuggestionStripView()) {
                 mSuggestionStripView.dismissInlineRemovalBar();
+                mSuggestionStripView.clearClipboardShortcutExpansion();
             }
             mAiPolishController.onUserKeyEvent(KeyCode.MORE_TOOLS);
             mKeyboardSwitcher.toggleOverflowToolsPanel();
@@ -1720,6 +1729,9 @@ public class LatinIME extends InputMethodService implements
         mAiPolishController.onUserKeyEvent(event.getKeyCode());
         onVoiceUserKeyEvent(event.getKeyCode());
         if (KeyCode.VOICE_INPUT == event.getKeyCode()) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
             mAiPolishController.cancelIdleWritingCheck(true);
             onVoiceInputKeyTapped();
         }
@@ -1830,6 +1842,54 @@ public class LatinIME extends InputMethodService implements
                 mSuggestionStripView.setToolbarVisibility(false);
             }
         }
+
+        final String typedWord = suggestedWords.mTypedWordInfo != null
+                ? suggestedWords.mTypedWordInfo.mWord
+                : null;
+        if (typedWord != null && !typedWord.trim().isEmpty() && !suggestedWords.isPunctuationSuggestions()) {
+            final ClipboardHistoryEntry matchedShortcut =
+                    mClipboardHistoryManager.resolveShortcutExpansion(typedWord, getCurrentInputEditorInfo());
+            final String expandedText = matchedShortcut != null ? matchedShortcut.getText() : null;
+            if (expandedText != null && !expandedText.trim().isEmpty()) {
+                mSuggestionStripView.setClipboardShortcutExpansion(typedWord, expandedText, () -> {
+                    applyClipboardShortcutExpansion(typedWord, expandedText);
+                    return kotlin.Unit.INSTANCE;
+                });
+            } else {
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+        } else {
+            mSuggestionStripView.clearClipboardShortcutExpansion();
+        }
+    }
+
+    private void applyClipboardShortcutExpansion(@NonNull final String typedWord, @NonNull final String expandedText) {
+        final SettingsValues currentSettingsValues = mSettings.getCurrent();
+        if (currentSettingsValues == null || currentSettingsValues.mIncognitoModeEnabled) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            return;
+        }
+        if (com.yeshua.rhemacadence.keyboard.KeyboardSensitiveFieldGuard.isSensitiveEditor(getCurrentInputEditorInfo())) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            return;
+        }
+        final CharSequence before = getTextBeforeCursorForBridge(typedWord.length());
+        if (before == null || before.length() != typedWord.length()
+                || !before.toString().equalsIgnoreCase(typedWord)) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.clearClipboardShortcutExpansion();
+            }
+            return;
+        }
+        replaceSurroundingForBridge(typedWord.length(), 0, expandedText);
+        if (hasSuggestionStripView()) {
+            mSuggestionStripView.clearClipboardShortcutExpansion();
+        }
+        setNeutralSuggestionStrip();
     }
 
     @Override

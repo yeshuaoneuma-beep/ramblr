@@ -8,8 +8,10 @@ import androidx.core.content.edit
 import helium314.keyboard.keyboard.KeyboardActionListener
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.KeyboardTheme
+import helium314.keyboard.latin.ClipboardHistoryEntry
 import helium314.keyboard.latin.RichInputMethodManager
 import helium314.keyboard.latin.common.Constants.Separators
+import helium314.keyboard.latin.database.ClipboardDao
 import helium314.keyboard.latin.personalization.PersonalizationHelper
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
@@ -74,6 +76,17 @@ enum class EmojiSizeTier(val scale: Float, val label: String) {
         }
     }
 }
+
+data class ClipboardClipItem(
+    val id: Long,
+    val timeStamp: Long,
+    val isPinned: Boolean,
+    val text: String?,
+    val shortcut: String?,
+    val hasImage: Boolean,
+    val filename: String?,
+    val mimeTypes: List<String>?,
+)
 
 /**
  * Clean Kotlin settings facade over HeliBoard's DeviceProtected SharedPreferences for `:app`.
@@ -271,6 +284,97 @@ object KeyboardSettingsController {
         prefs(context).edit { putBoolean(Settings.PREF_SUGGEST_CLIPBOARD_CONTENT, enabled) }
         RhemaLatinIME.requestLiveReload()
     }
+
+    fun isClipboardHistoryEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(
+            Settings.PREF_ENABLE_CLIPBOARD_HISTORY,
+            Defaults.PREF_ENABLE_CLIPBOARD_HISTORY,
+        )
+
+    fun setClipboardHistoryEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(Settings.PREF_ENABLE_CLIPBOARD_HISTORY, enabled) }
+        RhemaLatinIME.requestLiveReload()
+    }
+
+    fun getClipboardClips(context: Context): List<ClipboardClipItem> =
+        ClipboardDao.getInstance(context)?.getAll()?.map { it.toClipboardClipItem() } ?: emptyList()
+
+    fun addManualClip(
+        context: Context,
+        content: String,
+        shortcut: String? = null,
+        pinned: Boolean = true,
+    ): ClipboardClipItem? =
+        ClipboardDao.getInstance(context)?.addManualClip(
+            text = content,
+            shortcut = shortcut,
+            pinned = pinned,
+        )?.toClipboardClipItem()
+
+    fun updateClip(
+        context: Context,
+        id: Long,
+        content: String,
+        shortcut: String?,
+    ): ClipboardClipItem? =
+        ClipboardDao.getInstance(context)?.updateClip(
+            id = id,
+            text = content,
+            shortcut = shortcut,
+        )?.toClipboardClipItem()
+
+    fun togglePinClip(context: Context, id: Long): Boolean {
+        val dao = ClipboardDao.getInstance(context) ?: return false
+        if (dao.get(id) == null) return false
+        dao.togglePinned(id)
+        return true
+    }
+
+    fun deleteClip(
+        context: Context,
+        id: Long,
+        allowPinned: Boolean = true,
+        deleteFileImmediately: Boolean = false,
+    ): ClipboardClipItem? =
+        ClipboardDao.getInstance(context)?.deleteClipById(
+            id = id,
+            allowPinned = allowPinned,
+            deleteFileImmediately = deleteFileImmediately,
+        )?.toClipboardClipItem()
+
+    fun restoreDeletedClip(context: Context, clip: ClipboardClipItem): Boolean {
+        val dao = ClipboardDao.getInstance(context) ?: return false
+        return dao.restoreEntry(
+            ClipboardHistoryEntry(
+                id = clip.id,
+                timeStamp = clip.timeStamp,
+                isPinned = clip.isPinned,
+                text = clip.text,
+                filename = clip.filename,
+                mimeTypes = clip.mimeTypes,
+                shortcut = clip.shortcut,
+            ),
+        )
+    }
+
+    fun finalizeDeletedClipFile(context: Context, clip: ClipboardClipItem) {
+        ClipboardDao.getInstance(context)?.deleteOrphanedClipFile(clip.filename)
+    }
+
+    fun isValidOptionalShortcut(raw: String?): Boolean =
+        ClipboardDao.isValidOptionalShortcut(raw)
+
+    private fun ClipboardHistoryEntry.toClipboardClipItem(): ClipboardClipItem =
+        ClipboardClipItem(
+            id = id,
+            timeStamp = timeStamp,
+            isPinned = isPinned,
+            text = text,
+            shortcut = shortcut,
+            hasImage = filename != null,
+            filename = filename,
+            mimeTypes = mimeTypes,
+        )
 
     fun isScreenshotAutoCaptureEnabled(context: Context): Boolean =
         prefs(context).getBoolean(
